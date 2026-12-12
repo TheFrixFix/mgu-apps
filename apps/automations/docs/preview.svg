@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="460" viewBox="0 0 960 460" font-family="Helvetica, Arial, sans-serif">
+  <!-- Approximate iDrive 7 look (after robertn_waze_cluster/docs/main-general.png); master on, hook not loaded yet. Not a car screenshot. -->
+  <defs>
+    <linearGradient id="hl" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5a2a0c"/><stop offset="0.5" stop-color="#3a1806"/><stop offset="1" stop-color="#5a2a0c"/>
+    </linearGradient>
+  </defs>
+  <rect width="960" height="460" fill="#000"/>
+  <path d="M10 28 l11 -10 l11 10 v12 h-7 v-7 h-8 v7 h-7 z" fill="#fff"/>
+  <text x="56" y="28" fill="#f26e21" font-size="22">Automations</text>
+  <text x="900" y="27" fill="#ccc" font-size="16">--:--</text>
+  <path d="M0 40 H945" stroke="#ddd" stroke-width="2"/>
+  <path d="M30 190 l-8 9 l8 9" fill="none" stroke="#f26e21" stroke-width="3"/>
+  <rect x="54" y="48" width="894" height="50" fill="url(#hl)"/>
+  <path d="M54 48 H948 M54 98 H948" stroke="#f26e21" stroke-width="2"/>
+  <rect x="70" y="64" width="18" height="18" fill="#fff"/>
+  <path d="M73 73 l5 5 l8 -10" fill="none" stroke="#f26e21" stroke-width="3"/>
+  <text x="101" y="81" fill="#fff" font-size="22">Automations on</text>
+  <text x="70" y="128" fill="#aaa" font-size="19">Takes effect after the next head-unit restart</text>
+  <path d="M54 150 H948" stroke="#333"/>
+  <text x="70" y="182" fill="#f26e21" font-size="22">Steering wheel</text>
+  <rect x="70" y="211" width="18" height="18" fill="#fff"/>
+  <path d="M73 220 l5 5 l8 -10" fill="none" stroke="#f26e21" stroke-width="3"/>
+  <text x="101" y="228" fill="#fff" font-size="22">Roller controls volume</text>
+  <text x="70" y="270" fill="#aaa" font-size="19">Needs a head-unit restart</text>
+  <path d="M54 292 H948" stroke="#333"/>
+  <text x="70" y="440" fill="#444" font-size="13">Approximate preview drawn from uiDescription.json. Not a car screenshot.</text>
+</svg>

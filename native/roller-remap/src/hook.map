@@ -1,0 +1,7 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Only the overridden CommonAPI-SomeIP function is exported: the libstdc++ template code the hook instantiates
+   must not interpose the HMI's own. */
+{
+  global: _ZN9CommonAPI6SomeIP10Connection18handleProxyReceiveERKSt10shared_ptrIN7vsomeip7messageEE;
+  local: *;
+};

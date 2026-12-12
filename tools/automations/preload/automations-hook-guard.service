@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# DRAFT, untested. Decides at boot whether the HMI loads libroller-remap-hook.so.
+[Unit]
+Description=Automations roller-remap hook boot guard
+DefaultDependencies=no
+RequiresMountsFor=/var/opt/automations
+After=mgu-inputgate-guard.service
+Before=hmi.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=10
+ExecStart=/bin/sh /var/opt/automations/current/guard.sh boot

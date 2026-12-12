@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Robert Nisipeanu (fake-SDK approach of apps/robertn_waze_cluster/tools/test_page.js and fakes.js, robertnisipeanu/idrive-apps)
+'use strict';
+/**
+ * Test stand-ins.
+ *
+ * FakeBackend: the Automations backend's control socket, with the master
+ * switch (feature sets refused with "master off" while it is off)
+ * (docs/automations-protocol.md). Sends the whole state on connect and after
+ * each change; answers get/set; keeps every line received in `received`.
+ *
+ * fakeSdk(ui): a fake oap-sdk (OnlineApp, logging) whose RhmiApplication is
+ * built from the shipped uiDescription.json; each component records what
+ * the app writes (enabled, visible, cells) and can be pressed.
+ *
+ *   node tools/fakes.js [socket]   runs a FakeBackend for desk tests
+ */
+const EventEmitter = require('events');
+const fs = require('fs');
+const net = require('net');
+
+class FakeBackend extends EventEmitter {
+    constructor(socketPath, state) {
+        super();
+        this.socketPath = socketPath;
+        this.state = state || { version: 1, rollerRemap: { enabled: false, status: 'off', detail: '' } };
+        if (!this.state.master) this.state.master = { enabled: true, hookLoaded: true, restartNeeded: false };
+        this.received = [];
+        this.clients = new Set();
+    }
+
+    listen() {
+        try { fs.unlinkSync(this.socketPath); } catch (e) { /* none */ }
+        this.server = net.createServer((sock) => this._client(sock));
+        return new Promise((resolve) => this.server.listen(this.socketPath, resolve));
+    }
+
+    _client(sock) {
+        this.clients.add(sock);
+        sock.setEncoding('utf8');
+        let buf = '';
+        sock.on('data', (d) => {
+            buf += d;
+            let nl;
+            while ((nl = buf.indexOf('\n')) >= 0) {
+                const line = buf.slice(0, nl);
+                buf = buf.slice(nl + 1);
+                this._line(sock, line);
+            }
+        });
+        sock.on('close', () => this.clients.delete(sock));
+        sock.on('error', () => {});
+        this._send(sock, { state: this.state });
+        this.emit('client');
+    }
+
+    _line(sock, line) {
+        this.received.push(line);
+        this.emit('line', line);
+        let m;
+        try { m = JSON.parse(line); } catch (e) { return; }
+        if (m.cmd === 'get') {
+            this._send(sock, { state: this.state });
+            this._send(sock, { ok: true, id: m.id });
+        } else if (m.cmd === 'set' && m.feature === 'master') {
+            this._send(sock, { ok: true, id: m.id });
+            const loaded = this.state.master.hookLoaded;
+            const r = this.state.rollerRemap;
+            this.push({ status: !m.enabled ? 'master-off' : (!r.enabled ? 'off' : (loaded ? 'starting' : 'no-hook')) },
+                { enabled: m.enabled, hookLoaded: loaded, restartNeeded: m.enabled !== loaded });
+        } else if (m.cmd === 'set' && m.feature === 'rollerRemap' && !this.state.master.enabled) {
+            this._send(sock, { ok: false, id: m.id, error: 'master off' });
+        } else if (m.cmd === 'set' && m.feature === 'rollerRemap') {
+            this._send(sock, { ok: true, id: m.id });
+            const r = this.state.rollerRemap;
+            this.push({ enabled: m.enabled, status: m.enabled ? 'starting' : 'off', detail: r.detail });
+        } else {
+            this._send(sock, { ok: false, id: m.id, error: m.cmd === 'set' ? 'unknown feature' : 'unknown command' });
+        }
+    }
+
+    /* Changes rollerRemap and pushes the whole state to every client. */
+    push(roller, master) {
+        this.state = { version: 1, master: Object.assign({}, this.state.master, master),
+            rollerRemap: Object.assign({}, this.state.rollerRemap, roller) };
+        this.clients.forEach((s) => this._send(s, { state: this.state }));
+    }
+
+    _send(sock, obj) {
+        sock.write(JSON.stringify(obj) + '\n');
+    }
+
+    close() {
+        this.clients.forEach((s) => s.destroy());
+        this.clients.clear();
+        return new Promise((resolve) => this.server.close(() => resolve()));
+    }
+}
+
+class FakeComponent extends EventEmitter {
+    constructor(id, desc) {
+        super();
+        this.id = id;
+        this.name = desc.name;
+        this.type = desc.type;
+        const p = desc.properties || {};
+        this.enabled = !p.Enabled || p.Enabled.value !== 0;
+        this.visible = !p.Visible || p.Visible.value === 1;
+        this.rows = JSON.parse(JSON.stringify(desc.rows || [])).map((r) => {
+            const o = {};
+            Object.keys(r).forEach((k) => { o[k] = r[k].value; });
+            return o;
+        });
+        this.writes = [];
+    }
+    getId() { return this.id; }
+    setEnabled(v) { this.enabled = !!v; this.writes.push(['enabled', !!v]); return Promise.resolve(); }
+    setVisible(v) { this.visible = !!v; this.writes.push(['visible', !!v]); return Promise.resolve(); }
+    setValue(row, cell, value) { this.rows[row][cell] = value; this.writes.push([cell, value]); return Promise.resolve(); }
+    updateResources() { return Promise.resolve(); }
+    /* a controller press as the HMI delivers it: a checkbox flips its own tick */
+    press() {
+        if (this.type === 'checkBox') this.rows[0].eParam_RowSelected = !this.rows[0].eParam_RowSelected;
+        this.emit('action', {});
+    }
+    text() { return this.rows[0] && this.rows[0].Text; }
+    checked() { return !!this.rows[0].eParam_RowSelected; }
+}
+
+function fakeSdk(ui, appDescription) {
+    const logs = [];
+    const holder = {};
+    const logger = {};
+    ['info', 'warn', 'error', 'debug'].forEach((l) => { logger[l] = (msg) => logs.push(`${l} ${msg}`); });
+    const byName = {};
+    Object.keys(ui.containers).forEach((cid) => {
+        const c = ui.containers[cid];
+        const state = new FakeComponent(cid, { name: c.name, type: c.type });
+        byName[c.name] = state;
+        Object.keys(c.components).forEach((id) => { byName[c.components[id].name] = new FakeComponent(id, c.components[id]); });
+    });
+    const rhmi = new EventEmitter();
+    rhmi.getByName = (n) => byName[n];
+    rhmi.mapped = [];
+    rhmi.opened = [];
+    rhmi.mapEntryState = (uuid, st) => { rhmi.mapped.push([uuid, st.name]); return Promise.resolve(); };
+    rhmi.openEntryState = (uuid) => { rhmi.opened.push(uuid); return Promise.resolve(); };
+    const entryPoints = appDescription.application.entryPoints.map((d) => ({
+        availability: null,
+        getDescription: () => d,
+        init: () => Promise.resolve(),
+        setAvailability(a) { this.availability = a; return Promise.resolve(); }
+    }));
+
+    class OnlineApp extends EventEmitter {
+        constructor() {
+            super();
+            this.rhmiApplication = rhmi;
+            this.appDescription = appDescription;
+            this._initialized = false;
+            holder.app = this;
+        }
+        start() { setImmediate(() => this.emit('initialized')); return Promise.resolve(); }
+        initialized() { this._initialized = true; this.emit('test:ready'); return Promise.resolve(); }
+        getEntryPoints() { return entryPoints; }
+        destroyBundles() { return Promise.resolve(); }
+    }
+    const modules = {
+        'oap-sdk/src/core/OnlineApp.js': OnlineApp,
+        'oap-sdk/src/logging/logging': { getSDKLogger: () => logger }
+    };
+    return { modules, rhmi, byName, entryPoints, logs, OnlineApp, holder };
+}
+
+module.exports = { FakeBackend, fakeSdk };
+
+if (require.main === module) {
+    const b = new FakeBackend(process.argv[2] || '/tmp/automations-ctl.sock');
+    b.on('line', (l) => console.log(`<- ${l}`));
+    b.listen().then(() => console.log(`fake backend on ${b.socketPath}`));
+}

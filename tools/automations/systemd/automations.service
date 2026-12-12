@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# DRAFT, untested on the car. Automations backend (tools/automations/): the root service behind the
+# Automations app; runs roller-remap-helper while the roller remap is on.
+[Unit]
+Description=Automations backend
+After=local-fs.target
+RequiresMountsFor=/var/opt/automations
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/node /var/opt/automations/current/automations.js
+Environment=AUTOMATIONS_SETTINGS=/var/opt/automations/settings.json
+# /run/automations (ctl.sock) is made at start and removed when the service stops; the helper's own
+# /run/roller-remap (roller.sock) is made by the helper and is a separate runtime directory.
+RuntimeDirectory=automations roller-remap
+RuntimeDirectoryMode=0755
+Restart=always
+RestartSec=5
+# the backend gives the helper 3 s after SIGTERM, then SIGKILL; stopping the unit stops the whole group anyway
+KillMode=control-group
+TimeoutStopSec=10s
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,42 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+# roller-remap
+
+The steering-wheel roller steps the volume exactly like the center-console knob (stage 1: volume only; the
+roller press is untouched). Two pieces:
+
+- **`libroller-remap-hook.so`** (`src/hook.cpp`): preloaded into the HMI (`HmiMain3D`). Overrides
+  `CommonAPI::SomeIP::Connection::handleProxyReceive` and sends each roller turn notification (`0xB505`/`0x8007`)
+  as a 3-byte datagram (`'R'`, `0x07`, value; `src/protocol.h`) to `/run/roller-remap/roller.sock`, non-blocking.
+  If the send fails (no helper, socket gone, queue full) the message goes on to the HMI as stock. Chains with
+  `mgu-inputgate.so` through `RTLD_NEXT`; exports only that one symbol (`src/hook.map`).
+- **`roller-remap-helper`** (`src/helper.cpp`): a vsomeip 3 app. Each datagram becomes
+  `CommandControl.volumeStep(sink 1, value - 0x7f)` (`0xB020`, instance 1, method 4), the call the knob ends in.
+  Logs `AudioManager CommandControl available` / `not available` on stderr (the Automations backend reads these).
+  Run by `tools/automations/`.
+
+## Build and test
+
+On the Mac, with Docker (colima) running:
+
+```
+./build.sh          # build/libroller-remap-hook.so, build/roller-remap-helper
+./build.sh test     # plus every test
+```
+
+`build.sh` runs `make` in an Ubuntu 18.04 amd64 image (`docker/Dockerfile`: gcc 7.5, glibc 2.27, as the car),
+with a time limit (`TEST_TIMEOUT`, default 600 s; each test has its own), `--rm`, and removes the container if
+interrupted. `CAR_LIBS` (default `../../../temp/car-libs`, i.e. the workspace's `temp/car-libs`) must hold the car's
+`libvsomeip3.so.3.1.34`, `libvsomeip3-cfg.so.3.1.34`, `libvsomeip3-sd.so.3.1.34`, `libvsomeip2.so`,
+`libCommonAPI-SomeIP.so.3.1.12` and `mgu-inputgate.so` (not in git).
+
+Tests (`make test`):
+- `check-symbol`: the hook exports the car's mangled symbol and nothing else (2 checks).
+- `hook_test` against a fake CommonAPI, three times: alone, preloaded before and after the car's
+  `mgu-inputgate.so` (20 checks each).
+- `helper_test.sh`: the helper against `fake_audiomanager` on the car's own libvsomeip3 (16 checks).
+
+## Status
+
+Bench-tested only (2026-12-11: 78/78 checks pass). The `volumeStep` call itself was car-tested by hand; the
+hook and helper have not run on the car. Installing the preload is issue 09 (draft in
+`tools/automations/preload/`, untested).

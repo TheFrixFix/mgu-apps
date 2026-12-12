@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# DRAFT, untested. Resets the hook's strikes once the HMI has run with it; never exits.
+[Unit]
+Description=Automations roller-remap hook check
+After=hmi.service
+RequiresMountsFor=/var/opt/automations
+
+[Service]
+Type=simple
+ExecStart=/bin/sh /var/opt/automations/current/guard.sh check

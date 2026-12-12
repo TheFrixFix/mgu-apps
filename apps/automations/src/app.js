@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Robert Nisipeanu (RHMI wiring patterns)
+// Adapted from apps/robertn_waze_cluster/src/robertn_waze_cluster.js in robertnisipeanu/idrive-apps:
+// isTrue, press de-dupe, userEvent fallback, entry-point registration, visibility reports, shutdown.
+'use strict';
+/**
+ * Automations: the iDrive page for the Automations backend. One native list
+ * page (rhmiData/uiDescriptions/ID7): the title, a "Steering wheel" header,
+ * the "Roller controls volume" checkbox and a status line under it.
+ *
+ * Master switch: the first row, "Automations on", with its own status row
+ * shown only while a head-unit restart is needed. While it is off the
+ * roller checkbox is greyed, keeps its setting and says "Automations are off".
+ *
+ * The backend's state decides everything the page shows (src/view.js). While
+ * there is no state (no backend, or the connection is gone) the checkbox is
+ * greyed and the status line says so. A press on the checkbox sends
+ * {"cmd":"set","feature":"rollerRemap","enabled":<the opposite of the
+ * backend's setting>}; the HMI ticks the box itself, and the next state push
+ * writes the backend's answer over it.
+ */
+const OnlineApp = require('oap-sdk/src/core/OnlineApp.js');
+const logging = require('oap-sdk/src/logging/logging');
+const { BackendClient } = require('./backend_client.js');
+const { rollerView, masterView } = require('./view.js');
+
+const logger = logging.getSDKLogger();
+
+const STATE_NAME = 'ST_OnlineApps_Automations';
+const ROLLER_NAME = 'autoRoller';
+const STATUS_NAME = 'autoRollerStatus';
+const MASTER_NAME = 'autoMaster';
+const MASTER_STATUS_NAME = 'autoMasterStatus';
+const FEATURE = 'rollerRemap';
+const PRESS_DEDUPE_MS = 400;
+
+/* RHMI event values arrive as booleans, or as 1/0 on some HMIs. */
+function isTrue(raw) {
+    return raw === true || raw === 'true' || raw === 1 || raw === '1';
+}
+
+class AutomationsApp extends OnlineApp {
+    constructor(opts) {
+        super();
+        this._client = new BackendClient(Object.assign({ log: logger }, opts && opts.client));
+        this._client.on('state', () => this._render());
+        this._components = {};
+        this._written = {};
+        this._lastPress = {};
+        this._rhmiReady = false;
+        this._shutdown = null;
+        this.on('initialized', () => {
+            this._onInitialized().catch((err) => logger.error(`automations init failed: ${err && err.message}`));
+        });
+        this.on('entryPointExecute', (uuid) => this._openPage(uuid));
+        this.on('shutdown', (reason) => this._onShutdown(reason));
+        this.on('error', (err) => logger.warn(`OnlineApp error: ${err && err.message}`));
+    }
+
+    _onInitialized() {
+        this._client.start();
+        if (!this.rhmiApplication) {
+            logger.info('no RhmiApplication for this start; running without a page');
+            return Promise.resolve(this.initialized());
+        }
+        return this._setupPage()
+            .then(() => this._registerEntryPoint())
+            .then(() => this.initialized());
+    }
+
+    _setupPage() {
+        const rhmi = this.rhmiApplication;
+        this._state = rhmi.getByName(STATE_NAME);
+        const names = [MASTER_NAME, MASTER_STATUS_NAME, ROLLER_NAME, STATUS_NAME];
+        names.forEach((name) => { this._components[name] = rhmi.getByName(name); });
+        if (!this._state || names.some((name) => !this._components[name])) {
+            return Promise.reject(new Error('uiDescription lacks the Automations page'));
+        }
+        /* checkbox name -> [feature, view] */
+        const boxes = {};
+        boxes[MASTER_NAME] = ['master', masterView];
+        boxes[ROLLER_NAME] = [FEATURE, rollerView];
+        const byId = {};
+        Object.keys(boxes).forEach((name) => {
+            const comp = this._components[name];
+            comp.on('action', () => this._onPress(name, boxes[name][0], boxes[name][1]));
+            try {
+                byId[Number(comp.getId())] = name;
+            } catch (e) {
+                /* no id: action events only */
+            }
+        });
+        /* some HMIs deliver presses only as the application's userEvent */
+        rhmi.on('userEvent', (ev) => {
+            const name = ev && ev.eventType === 'ACTION' && byId[Number(ev.sourceId)];
+            if (name) {
+                this._onPress(name, boxes[name][0], boxes[name][1]);
+            }
+        });
+        rhmi.on('restoreHmi', () => {
+            this._written = {};
+            this._render();
+        });
+        this._state.on('visible', (ev) => {
+            if (isTrue(ev && ev.visible)) {
+                this._reportVisible(true);
+                /* a fresh state each time the page shows */
+                this._client.get();
+            } else {
+                this._reportVisible(false);
+            }
+        });
+        return Promise.resolve(this._state.updateResources ? this._state.updateResources() : null).then(() => {
+            this._rhmiReady = true;
+            this._render();
+        });
+    }
+
+    _registerEntryPoint() {
+        const described = (this.appDescription && this.appDescription.application.entryPoints) || [];
+        const ours = (this.getEntryPoints() || []).find(
+            (ep) => described.some((d) => d.uuid === ep.getDescription().uuid));
+        if (!ours) {
+            return Promise.reject(new Error('no entry point handed over by the app manager'));
+        }
+        const uuid = ours.getDescription().uuid;
+        return Promise.resolve(ours.init())
+            .then(() => this.rhmiApplication.mapEntryState(uuid, this._state))
+            .then(() => ours.setAvailability('ENABLED'));
+    }
+
+    _openPage(uuid) {
+        if (this._shutdown || !this.rhmiApplication || !uuid) {
+            return Promise.resolve();
+        }
+        return Promise.resolve(this.rhmiApplication.openEntryState(uuid))
+            .catch((err) => logger.warn(`openEntryState failed: ${err && err.message}`));
+    }
+
+    _onPress(name, feature, viewOf) {
+        const now = Date.now();
+        if (now - (this._lastPress[name] || 0) < PRESS_DEDUPE_MS) {
+            return;
+        }
+        this._lastPress[name] = now;
+        /* the HMI flipped the tick itself: write the backend's value again */
+        delete this._written[`${name}:checked`];
+        const view = viewOf(this._client.state);
+        if (!view.available) {
+            logger.info(`${name} pressed while unavailable; ignored`);
+            this._render();
+            return;
+        }
+        const id = this._client.set(feature, !view.checked);
+        logger.info(`set ${feature} ${!view.checked} (id ${id})`);
+    }
+
+    _render() {
+        if (!this._rhmiReady) {
+            return;
+        }
+        const state = this._client.state;
+        this._renderBox(MASTER_NAME, MASTER_STATUS_NAME, masterView(state));
+        this._renderBox(ROLLER_NAME, STATUS_NAME, rollerView(state));
+    }
+
+    _renderBox(boxName, statusName, view) {
+        const box = this._components[boxName];
+        const status = this._components[statusName];
+        this._write(`${boxName}:enabled`, view.available, (v) =>
+            (box.setEnabled ? box.setEnabled(v) : box.setProperty('Enabled', v ? 1 : 0, 'UInt')));
+        this._write(`${boxName}:checked`, view.checked, (v) => box.setValue(0, 'eParam_RowSelected', v, 'Bool'));
+        this._write(`${statusName}:text`, view.status, (v) => status.setValue(0, 'Text', v, 'Text'));
+        this._write(`${statusName}:visible`, view.status !== '', (v) => status.setVisible(v));
+    }
+
+    /* Writes a widget value unless the page shows it already. */
+    _write(key, value, fn) {
+        if (this._written[key] === value) {
+            return;
+        }
+        this._written[key] = value;
+        Promise.resolve().then(() => fn(value)).catch((err) => {
+            delete this._written[key];
+            logger.warn(`writing ${key} failed: ${err && err.message}`);
+        });
+    }
+
+    _reportVisible(visible) {
+        if (!this._initialized || !this._appStatusService) {
+            return;
+        }
+        const calls = visible ? ['registerActive', 'registerHmiVisible'] : ['unregisterHmiVisible', 'registerInactive'];
+        calls.forEach((name) => {
+            if (typeof this[name] === 'function') {
+                Promise.resolve(this[name]()).catch((err) => logger.warn(`${name} failed: ${err && err.message}`));
+            }
+        });
+    }
+
+    _onShutdown(reason) {
+        if (this._shutdown) {
+            return this._shutdown;
+        }
+        logger.info(`automations shutdown: ${JSON.stringify(reason)}`);
+        this._client.stop();
+        this._shutdown = Promise.resolve()
+            .then(() => (this.destroyBundles ? this.destroyBundles() : null))
+            .catch((err) => logger.info(`destroyBundles: ${err && err.message}`))
+            .then(() => process.exit(0));
+        return this._shutdown;
+    }
+}
+
+module.exports = { AutomationsApp, STATE_NAME, ROLLER_NAME, STATUS_NAME, MASTER_NAME, MASTER_STATUS_NAME };

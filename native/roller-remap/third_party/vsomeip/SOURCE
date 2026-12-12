@@ -1,0 +1,1 @@
+COVESA/vsomeip tag 3.1.37.1 (commit 0403c36f9aeb1fb0c332b6482e87b445621eeaf9), interface/ only. The car runs 3.1.34; interface/ is identical across 3.1.20.3..3.1.37.1 except plugins (unused).

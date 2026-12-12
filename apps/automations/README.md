@@ -1,0 +1,77 @@
+# Automations (iDrive app)
+
+The iDrive front end of Automations: a native BMW list page (title bar, section header, checkbox row, status line), drawn by the HMI from an RHMI UI description, in the style of "Maps on cluster". It has a master switch and one setting:
+
+- **Automations on**: the master switch. Off stops every automation at once and keeps the HMI hook out after the next head-unit restart, without uninstalling; the features keep their own settings.
+- **Steering wheel → Roller controls volume**: turns the roller-to-volume remap on or off.
+
+It is UI only. The work is done by the backend tool `automations` (`../../tools/automations/`), reached over `/run/automations/ctl.sock` as `../../docs/automations-protocol.md` specifies.
+
+![preview](docs/preview.png) (an approximation drawn from the UI description, not a car screenshot; regenerate from `docs/preview.svg` with `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --hide-scrollbars --force-device-scale-factor=2 --window-size=960,460 --screenshot="$PWD/docs/preview.png" "file://$PWD/docs/preview.svg"`)
+
+**Status: bench-tested only (Node 23 and Node 8.16.2). Never installed on the car.**
+
+## Layout
+
+| Path | What |
+|---|---|
+| `mgu-app.json` | source-package manifest: id `luca_automations`, the modules (entry first), the oap-sdk names the unit's link resolves |
+| `release.json` | catalog entry draft: `build: unit`, `requires: { automations }`, ID7 only |
+| `package/` | the OAP package tree: `package.json`, `manifest.json` (SOME/IP proxies), `permissions.json` (joynr ACL), `rhmiData/` |
+| `package/rhmiData/uiDescriptions/ID7/` | `application.xml` (layout, widgets, focus) and `uiDescription.json` (names, texts, initial values) of the one page |
+| `src/main.js` | entry: starts the app |
+| `src/app.js` | OnlineApp glue: finds the widgets, maps the entry point, checkbox press → `set`, state → widgets |
+| `src/backend_client.js` | socket client, newline JSON, reconnect every 2 s |
+| `src/view.js` | state → `{available, checked, status}` for the master switch and the roller (pure) |
+| `tools/build.js` | packs `dist/luca_automations@<v>.src.tgz`; with `--sdk <donor>` also the linked OAP tgz |
+| `tools/vendor/` | `oap_link.js`, `oap_pack.js` vendored unchanged from robertnisipeanu/idrive-apps (GPL-3.0-or-later) |
+| `tools/fakes.js` | fake backend socket and fake oap-sdk/RHMI built from the shipped uiDescription |
+| `tools/test.js` | the bench test |
+| `tools/make_icon.js` | writes the 140×140 entry icon |
+
+## What the page shows
+
+Master switch (first row; its status row shows only while `master.restartNeeded`):
+
+| Backend | "Automations on" | Status row |
+|---|---|---|
+| no connection / no state | greyed, unticked | "Automations service not running" |
+| on, hook loaded | ticked | (hidden) |
+| on, hook not loaded | ticked | "Takes effect after the next head-unit restart" |
+| off, hook still loaded | unticked | "Fully off after the next head-unit restart" |
+| off, hook not loaded | unticked | (hidden) |
+
+Roller (under "Steering wheel"):
+
+| Backend | Checkbox | Status line |
+|---|---|---|
+| no connection / no state | greyed, unticked | "Automations service not running" |
+| `off` | unticked | (hidden) |
+| `starting` | ticked | "Starting…" |
+| `active` | ticked | (hidden) |
+| `no-hook` | ticked | "Needs a head-unit restart" |
+| `error` | ticked | "Not working" (`detail` goes to the log only) |
+| master off (`master-off`) | greyed, showing the kept setting | "Automations are off" |
+
+A press sends `{"cmd":"set","id":n,"feature":"master"|"rollerRemap","enabled":<opposite of the backend's enabled>}`; a press on a greyed row sends nothing. A refused set (`"master off"`) is logged. The HMI flips the tick itself; the next state push writes the backend's value over it. Showing the page sends `{"cmd":"get"}`.
+
+## Build, test, pack
+
+```sh
+node tools/test.js                                   # Mac
+docker run --rm -v "$PWD":/app:ro -w /app node:8.16.2-slim node tools/test.js   # car's Node
+node tools/build.js                                  # dist/luca_automations@0.1.0.src.tgz
+node tools/build.js --sdk <donor.tgz>                # also the OAP tgz (donor from the unit)
+```
+
+The catalog publishes the `.src.tgz` with `"build": "unit"`; the head unit's deploy tool links it against its own oap-sdk, as for Maps on cluster.
+
+## To check on the car
+
+- The app starts and the tile "Automations" appears (entry `insertionStateId` 20974 copied from Maps on cluster), with the icon.
+- The reduced `manifest.json` proxies and `permissions.json` (no HMIContext, PrivateEntryPoint, AppStart, Vehicle, Provisioning, SessionManager) are enough for the oap-sdk to start.
+- `setEnabled(false)` really greys an `LT_CheckBox_1Row`, and a press on a greyed row sends no event.
+- The checkbox press arrives as `action` (or `userEvent`), and writing `eParam_RowSelected` fixes the tick.
+- `setVisible` on the status row hides it without a gap.
+- The app's OAP uid can connect to the backend's `0666` socket under `/run/automations/` (directory must be searchable for that uid; sandbox may block `/run`).
+- Whether the app manager keeps the app running in the background (otherwise it connects only while the page is open, which is enough for this UI).

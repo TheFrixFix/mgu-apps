@@ -1,0 +1,6 @@
+{
+  "build": "unit",
+  "requires": { "automations": "0.1.0" },
+  "uninstallable": true,
+  "mguHmi": ["ID7"]
+}

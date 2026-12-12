@@ -1,0 +1,415 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Automations backend tests: the real automations.js against test/fake-helper.js and a fake /proc tree.
+// Plain node, no dependencies; runs on the Mac's node and on the car's Node 8.16.2 (test/node8.sh).
+'use strict';
+
+const assert = require('assert');
+const childProcess = require('child_process');
+const fs = require('fs');
+const net = require('net');
+const os = require('os');
+const path = require('path');
+
+const ROOT = path.join(__dirname, '..');
+const FAKE = path.join(__dirname, 'fake-helper.js');
+const TIMING = JSON.stringify({ backoffMinMs: 100, backoffMaxMs: 400, stableMs: 5000, errorAfter: 3, stopTimeoutMs: 500 });
+
+let passed = 0;
+let failed = 0;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function tmpdir() { return fs.mkdtempSync(path.join(os.tmpdir(), 'automations-test-')); }
+function rmrf(p) {
+  if (!fs.existsSync(p)) return;
+  if (fs.lstatSync(p).isDirectory()) { fs.readdirSync(p).forEach((f) => rmrf(path.join(p, f))); fs.rmdirSync(p); }
+  else fs.unlinkSync(p);
+}
+
+// A fake /proc with an HMI (pid 1234) whose maps list the hook or not, and an unrelated process.
+function fakeProc(dir, hmi) {
+  const proc = path.join(dir, 'proc');
+  fs.mkdirSync(proc);
+  fs.mkdirSync(path.join(proc, '1'));
+  fs.writeFileSync(path.join(proc, '1', 'comm'), 'systemd\n');
+  fs.writeFileSync(path.join(proc, 'self'), '');
+  if (hmi) {
+    fs.mkdirSync(path.join(proc, '1234'));
+    fs.writeFileSync(path.join(proc, '1234', 'comm'), 'HmiMain3D\n');
+    setMaps(proc, hmi === 'hook');
+  }
+  return proc;
+}
+function setMaps(proc, withHook) {
+  const lines = ['7f0000000000-7f0000001000 r-xp 00000000 b3:07 12 /var/opt/mgu-inputgate/versions/1.2.1/mgu-inputgate.so'];
+  if (withHook) lines.push('7f0000002000-7f0000003000 r-xp 00000000 b3:0a 34 /var/opt/automations/versions/0.1.0/libroller-remap-hook.so');
+  fs.writeFileSync(path.join(proc, '1234', 'maps'), lines.join('\n') + '\n');
+}
+
+class Backend {
+  constructor(opts) {
+    this.dir = opts.dir;
+    this.sock = path.join(this.dir, 'run', 'automations', 'ctl.sock');
+    this.settings = path.join(this.dir, 'var', 'settings.json');
+    this.modeFile = path.join(this.dir, 'mode');
+    this.helperLog = path.join(this.dir, 'helper.log');
+    this.flag = path.join(this.dir, 'var', 'hook-disabled');
+    this.proc = opts.proc;
+    this.helper = FAKE;
+    this.out = '';
+  }
+  mode(m) { fs.writeFileSync(this.modeFile, m); }
+  start() {
+    const env = Object.assign({}, process.env, {
+      AUTOMATIONS_SOCKET: this.sock, AUTOMATIONS_SETTINGS: this.settings, AUTOMATIONS_HELPER: this.helper, AUTOMATIONS_HOOK_FLAG: this.flag,
+      AUTOMATIONS_PROC: this.proc, AUTOMATIONS_HOOK_POLL_MS: '100', AUTOMATIONS_TIMING: TIMING,
+      FAKE_HELPER_MODE_FILE: this.modeFile, FAKE_HELPER_LOG: this.helperLog,
+    });
+    this.p = childProcess.spawn(process.execPath, [path.join(ROOT, 'automations.js')], { env: env, stdio: ['ignore', 'ignore', 'pipe'] });
+    this.p.stderr.on('data', (d) => { this.out += d; });
+    this.exited = new Promise((r) => this.p.on('exit', (code, sig) => r({ code: code, sig: sig })));
+    return waitFor(() => fs.existsSync(this.sock), 'socket appears');
+  }
+  helperPids(kind) {
+    let s = '';
+    try { s = fs.readFileSync(this.helperLog, 'utf8'); } catch (e) { return []; }
+    return s.split('\n').filter((l) => l.indexOf(kind + ' ') === 0).map((l) => parseInt(l.split(' ')[1], 10));
+  }
+  stop() {
+    if (this.p.exitCode !== null || this.p.signalCode !== null) return this.exited;
+    this.p.kill('SIGTERM');
+    return this.exited;
+  }
+}
+
+async function waitFor(fn, what, ms) {
+  const end = Date.now() + (ms || 5000);
+  while (Date.now() < end) { if (fn()) return; await sleep(20); }
+  throw new Error('timed out waiting: ' + what);
+}
+
+class Client {
+  constructor(sock) {
+    this.lines = [];
+    this.buf = '';
+    this.c = net.connect(sock);
+    this.c.setEncoding('utf8');
+    this.c.on('data', (d) => {
+      this.buf += d;
+      let i;
+      while ((i = this.buf.indexOf('\n')) >= 0) { this.lines.push(JSON.parse(this.buf.slice(0, i))); this.buf = this.buf.slice(i + 1); }
+    });
+    this.closed = new Promise((r) => this.c.on('close', r));
+    this.c.on('error', () => {});
+  }
+  send(o) { this.c.write((typeof o === 'string' ? o : JSON.stringify(o)) + '\n'); }
+  states() { return this.lines.filter((l) => l.state).map((l) => l.state); }
+  last() { const s = this.states(); return s[s.length - 1]; }
+  async waitStatus(status, ms) {
+    await waitFor(() => { const l = this.last(); return l && l.rollerRemap.status === status; }, 'status ' + status, ms);
+    return this.last();
+  }
+  async reply(id) {
+    await waitFor(() => this.lines.some((l) => l.id === id && 'ok' in l), 'reply ' + id);
+    return this.lines.filter((l) => l.id === id && 'ok' in l)[0];
+  }
+  end() { this.c.end(); }
+}
+
+function alive(pid) { try { process.kill(pid, 0); return true; } catch (e) { return false; } }
+
+const tests = [];
+function test(name, fn) { tests.push({ name: name, fn: fn }); }
+
+test('first start: state sent on connect, off, socket mode 0666', async (t) => {
+  await t.b.start();
+  assert.strictEqual(fs.statSync(t.b.sock).mode & 0o777, 0o666);
+  const c = t.client();
+  await waitFor(() => c.states().length === 1, 'first state');
+  assert.deepStrictEqual(c.last(), { version: 1, master: { enabled: true, hookLoaded: true, restartNeeded: false }, rollerRemap: { enabled: false, status: 'off', detail: '' } });
+  assert.ok(!fs.existsSync(t.b.flag), 'no flag file');
+  assert.deepStrictEqual(t.b.helperPids('start'), []);
+});
+
+test('set on: ok reply, starting then active; setting saved atomically', async (t) => {
+  await t.b.start();
+  const c = t.client();
+  await waitFor(() => c.states().length === 1, 'first state');
+  c.send({ cmd: 'set', id: 7, feature: 'rollerRemap', enabled: true });
+  assert.deepStrictEqual(await t.c(c).reply(7), { ok: true, id: 7 });
+  await c.waitStatus('active');
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(t.b.settings, 'utf8')).rollerRemap, { enabled: true });
+  assert.deepStrictEqual(fs.readdirSync(path.dirname(t.b.settings)), ['settings.json']);
+  assert.strictEqual(t.b.helperPids('start').length, 1);
+});
+
+test('a second client gets the change too; get sends state then reply; id optional', async (t) => {
+  await t.b.start();
+  const a = t.client();
+  const b = t.client();
+  await waitFor(() => a.states().length && b.states().length, 'first states');
+  a.send({ cmd: 'set', feature: 'rollerRemap', enabled: true });
+  await waitFor(() => a.lines.some((l) => l.ok === true && !('id' in l)), 'reply without id');
+  await b.waitStatus('active');
+  const n = b.lines.length;
+  b.send({ cmd: 'get', id: 'x' });
+  await b.reply('x');
+  assert.ok(b.lines[n].state, 'state before the reply');
+  assert.deepStrictEqual(b.lines[n + 1], { ok: true, id: 'x' });
+});
+
+test('setting persists across restarts; restart with it on starts the helper', async (t) => {
+  fs.mkdirSync(path.join(t.dir, 'var'));
+  fs.writeFileSync(t.b.settings, JSON.stringify({ version: 1, rollerRemap: { enabled: true }, future: { x: 1 } }));
+  await t.b.start();
+  const c = t.client();
+  await c.waitStatus('active');
+  c.send({ cmd: 'set', id: 1, feature: 'rollerRemap', enabled: false });
+  await c.waitStatus('off');
+  const saved = JSON.parse(fs.readFileSync(t.b.settings, 'utf8'));
+  assert.deepStrictEqual(saved.future, { x: 1 }, 'unknown fields kept');
+  assert.strictEqual(saved.rollerRemap.enabled, false);
+});
+
+test('a corrupt settings file means defaults (off), no crash', async (t) => {
+  fs.mkdirSync(path.join(t.dir, 'var'));
+  fs.writeFileSync(t.b.settings, '{"rollerRemap": ');
+  await t.b.start();
+  const c = t.client();
+  await c.waitStatus('off');
+});
+
+test('set off stops the helper with SIGTERM; same value again is ok', async (t) => {
+  await t.b.start();
+  const c = t.client();
+  c.send({ cmd: 'set', id: 1, feature: 'rollerRemap', enabled: true });
+  await c.waitStatus('active');
+  const pid = t.b.helperPids('start')[0];
+  c.send({ cmd: 'set', id: 2, feature: 'rollerRemap', enabled: false });
+  await c.waitStatus('off');
+  await waitFor(() => !alive(pid), 'helper gone');
+  assert.deepStrictEqual(t.b.helperPids('term'), [pid]);
+  c.send({ cmd: 'set', id: 3, feature: 'rollerRemap', enabled: false });
+  assert.deepStrictEqual(await c.reply(3), { ok: true, id: 3 });
+});
+
+test('quick off/on: one helper ends up running', async (t) => {
+  await t.b.start();
+  const c = t.client();
+  c.send({ cmd: 'set', id: 1, feature: 'rollerRemap', enabled: true });
+  await c.waitStatus('active');
+  c.send({ cmd: 'set', id: 2, feature: 'rollerRemap', enabled: false });
+  c.send({ cmd: 'set', id: 3, feature: 'rollerRemap', enabled: true });
+  await c.reply(3);
+  await sleep(500);
+  await c.waitStatus('active');
+  const running = t.b.helperPids('start').filter(alive);
+  assert.strictEqual(running.length, 1);
+});
+
+test('helper waiting for the AudioManager: starting; flapping: starting then active again', async (t) => {
+  t.b.mode('wait');
+  await t.b.start();
+  const c = t.client();
+  c.send({ cmd: 'set', id: 1, feature: 'rollerRemap', enabled: true });
+  await c.waitStatus('starting');
+  await sleep(300);
+  assert.strictEqual(c.last().rollerRemap.status, 'starting');
+  c.send({ cmd: 'set', id: 2, feature: 'rollerRemap', enabled: false });
+  await c.waitStatus('off');
+  t.b.mode('flap');
+  c.send({ cmd: 'set', id: 3, feature: 'rollerRemap', enabled: true });
+  await c.waitStatus('active');
+  await c.waitStatus('starting');
+  await c.waitStatus('active');
+});
+
+test('helper keeps crashing: restarted with backoff, then error with the reason; recovers', async (t) => {
+  t.b.mode('crash');
+  await t.b.start();
+  const c = t.client();
+  c.send({ cmd: 'set', id: 1, feature: 'rollerRemap', enabled: true });
+  const s = await c.waitStatus('error');
+  assert.ok(/exit code 1: vsomeip init failed/.test(s.rollerRemap.detail), s.rollerRemap.detail);
+  assert.ok(t.b.helperPids('start').length >= 3);
+  t.b.mode('ok');
+  await c.waitStatus('active', 3000);
+  assert.strictEqual(c.last().rollerRemap.detail, '');
+});
+
+test('missing helper binary: error, no crash of the backend', async (t) => {
+  t.b.helper = path.join(t.dir, 'no-such-helper');
+  await t.b.start();
+  const c = t.client();
+  c.send({ cmd: 'set', id: 1, feature: 'rollerRemap', enabled: true });
+  const s = await c.waitStatus('error');
+  assert.ok(/ENOENT/.test(s.rollerRemap.detail), s.rollerRemap.detail);
+});
+
+test('no-hook when the HMI maps lack the hook; active once it is there; no HMI at all is no-hook', async (t) => {
+  setMaps(t.proc, false);
+  await t.b.start();
+  const c = t.client();
+  c.send({ cmd: 'set', id: 1, feature: 'rollerRemap', enabled: true });
+  const s = await c.waitStatus('no-hook');
+  assert.ok(/pid 1234/.test(s.rollerRemap.detail));
+  await waitFor(() => t.b.helperPids('start').length === 1, 'helper runs anyway');
+  setMaps(t.proc, true);
+  await c.waitStatus('active');
+  rmrf(path.join(t.proc, '1234'));
+  const s2 = await c.waitStatus('no-hook');
+  assert.strictEqual(s2.rollerRemap.detail, 'HMI process not found');
+});
+
+test('protocol errors: unknown command, unknown feature, bad enabled, not JSON; connection stays open', async (t) => {
+  await t.b.start();
+  const c = t.client();
+  c.send({ cmd: 'reboot', id: 1 });
+  c.send({ cmd: 'set', id: 2, feature: 'nope', enabled: true });
+  c.send({ cmd: 'set', id: 3, feature: 'rollerRemap', enabled: 'yes' });
+  c.send('this is not json');
+  c.send('[1,2]');
+  c.send({ cmd: 'get', id: 4 });
+  assert.deepStrictEqual(await c.reply(1), { ok: false, id: 1, error: 'unknown command' });
+  assert.deepStrictEqual(await c.reply(2), { ok: false, id: 2, error: 'unknown feature' });
+  assert.strictEqual((await c.reply(3)).ok, false);
+  assert.deepStrictEqual(await c.reply(4), { ok: true, id: 4 });
+  assert.ok(/not JSON/.test(t.b.out));
+});
+
+test('broadcasts are coalesced (at most one per 100 ms)', async (t) => {
+  t.b.mode('wait');
+  await t.b.start();
+  const c = t.client();
+  await waitFor(() => c.states().length === 1, 'first state');
+  const t0 = Date.now();
+  for (let i = 0; i < 10; i++) c.send({ cmd: 'set', feature: 'rollerRemap', enabled: i % 2 === 0 });
+  await sleep(450);
+  const n = c.states().length - 1;
+  assert.ok(n >= 1 && n <= Math.ceil((Date.now() - t0) / 100) + 1, n + ' broadcasts');
+});
+
+test('SIGTERM: helper stopped first, socket removed, exit 0', async (t) => {
+  await t.b.start();
+  const c = t.client();
+  c.send({ cmd: 'set', id: 1, feature: 'rollerRemap', enabled: true });
+  await c.waitStatus('active');
+  const pid = t.b.helperPids('start')[0];
+  const r = await t.b.stop();
+  assert.deepStrictEqual(r, { code: 0, sig: null });
+  assert.ok(!alive(pid), 'helper gone');
+  assert.ok(!fs.existsSync(t.b.sock), 'socket removed');
+});
+
+test('SIGTERM with a helper that ignores it: SIGKILL after the stop timeout, exit 0', async (t) => {
+  t.b.mode('stubborn');
+  await t.b.start();
+  const c = t.client();
+  c.send({ cmd: 'set', id: 1, feature: 'rollerRemap', enabled: true });
+  await c.waitStatus('active');
+  const pid = t.b.helperPids('start')[0];
+  const t0 = Date.now();
+  const r = await t.b.stop();
+  assert.strictEqual(r.code, 0);
+  assert.ok(Date.now() - t0 >= 400, 'waited for the stop timeout');
+  assert.ok(!alive(pid), 'helper killed');
+});
+
+test('master off: helper stopped, then flag written; status master-off with the kept setting', async (t) => {
+  await t.b.start();
+  const c = t.client();
+  c.send({ cmd: 'set', id: 1, feature: 'rollerRemap', enabled: true });
+  await c.waitStatus('active');
+  const pid = t.b.helperPids('start')[0];
+  c.send({ cmd: 'set', id: 2, feature: 'master', enabled: false });
+  assert.deepStrictEqual(await c.reply(2), { ok: true, id: 2 });
+  const s = await c.waitStatus('master-off');
+  assert.strictEqual(s.rollerRemap.enabled, true, 'feature setting kept');
+  await waitFor(() => !alive(pid) && fs.existsSync(t.b.flag), 'helper gone and flag written');
+  assert.deepStrictEqual(t.b.helperPids('term'), [pid]);
+  assert.deepStrictEqual(fs.readdirSync(path.dirname(t.b.flag)).sort(), ['hook-disabled', 'settings.json']);
+  const saved = JSON.parse(fs.readFileSync(t.b.settings, 'utf8'));
+  assert.deepStrictEqual([saved.master.enabled, saved.rollerRemap.enabled], [false, true]);
+  await waitFor(() => c.last().master.restartNeeded === true, 'restartNeeded (off, hook still loaded)');
+});
+
+test('master off refuses feature sets; master on removes the flag and restarts the helper', async (t) => {
+  fs.mkdirSync(path.join(t.dir, 'var'));
+  fs.writeFileSync(t.b.settings, JSON.stringify({ version: 1, master: { enabled: false }, rollerRemap: { enabled: true } }));
+  await t.b.start();
+  const c = t.client();
+  await c.waitStatus('master-off');
+  await waitFor(() => fs.existsSync(t.b.flag), 'flag written at start while master is off');
+  assert.deepStrictEqual(t.b.helperPids('start'), []);
+  c.send({ cmd: 'set', id: 1, feature: 'rollerRemap', enabled: false });
+  assert.deepStrictEqual(await c.reply(1), { ok: false, id: 1, error: 'master off' });
+  c.send({ cmd: 'set', id: 2, feature: 'master', enabled: false });
+  assert.deepStrictEqual(await c.reply(2), { ok: true, id: 2 });
+  c.send({ cmd: 'set', id: 3, feature: 'master', enabled: true });
+  assert.deepStrictEqual(await c.reply(3), { ok: true, id: 3 });
+  await c.waitStatus('active');
+  assert.ok(!fs.existsSync(t.b.flag), 'flag removed');
+  assert.strictEqual(t.b.helperPids('start').length, 1);
+  assert.deepStrictEqual(c.last().master, { enabled: true, hookLoaded: true, restartNeeded: false });
+});
+
+test('restartNeeded both ways from the HMI maps', async (t) => {
+  setMaps(t.proc, false);
+  await t.b.start();
+  const c = t.client();
+  await waitFor(() => c.last() && c.last().master.restartNeeded === true, 'on, hook not loaded');
+  assert.deepStrictEqual(c.last().master, { enabled: true, hookLoaded: false, restartNeeded: true });
+  setMaps(t.proc, true);
+  await waitFor(() => c.last().master.restartNeeded === false, 'on, hook loaded');
+  c.send({ cmd: 'set', id: 1, feature: 'master', enabled: false });
+  await waitFor(() => c.last().master.enabled === false && c.last().master.restartNeeded === true, 'off, hook loaded');
+  setMaps(t.proc, false);
+  await waitFor(() => c.last().master.restartNeeded === false, 'off, hook gone');
+  assert.deepStrictEqual(c.last().master, { enabled: false, hookLoaded: false, restartNeeded: false });
+});
+
+test('a settings file from before the master switch reads as master on', async (t) => {
+  fs.mkdirSync(path.join(t.dir, 'var'));
+  fs.writeFileSync(t.b.settings, JSON.stringify({ version: 1, rollerRemap: { enabled: true } }));
+  await t.b.start();
+  const c = t.client();
+  const s = await c.waitStatus('active');
+  assert.strictEqual(s.master.enabled, true);
+  assert.ok(!fs.existsSync(t.b.flag));
+});
+
+async function main() {
+  const only = process.argv[2];
+  for (const tc of tests) {
+    if (only && tc.name.indexOf(only) < 0) continue;
+    const dir = tmpdir();
+    const proc = fakeProc(dir, 'hook');
+    const b = new Backend({ dir: dir, proc: proc });
+    b.mode('ok');
+    const clients = [];
+    const t = { dir: dir, proc: proc, b: b, client: () => { const c = new Client(b.sock); clients.push(c); return c; }, c: (c) => c };
+    let timer;
+    try {
+      await Promise.race([tc.fn(t), new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('test timed out')), 15000); })]);
+      console.log('ok   ' + tc.name);
+      passed++;
+    } catch (e) {
+      console.log('FAIL ' + tc.name + '\n     ' + (e && e.stack || e).toString().split('\n').slice(0, 3).join('\n     '));
+      console.log('     backend log:\n' + b.out.split('\n').slice(-15).map((l) => '       ' + l).join('\n'));
+      failed++;
+    } finally {
+      clearTimeout(timer);
+      clients.forEach((c) => c.c.destroy());
+      if (b.p) {
+        if (b.p.exitCode === null && b.p.signalCode === null) b.p.kill('SIGKILL');
+        await b.exited;
+      }
+      b.helperPids('start').forEach((pid) => { if (alive(pid)) process.kill(pid, 'SIGKILL'); });
+      rmrf(dir);
+    }
+  }
+  console.log((failed ? 'FAILED' : 'PASSED') + ': ' + passed + ' passed, ' + failed + ' failed (node ' + process.version + ')');
+  process.exit(failed ? 1 : 0);
+}
+
+main();
