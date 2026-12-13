@@ -4,7 +4,7 @@
 // this test can leave out, and takes exactly that off again. Runs ON THE HEAD UNIT (Node 8.16.2), streamed from the
 // Mac with its files inside (tools/automations/visit/bundle.js builds out/automations-visit.js):
 //
-//   hu 'node - check'            < luca-car-apps-dev/tools/automations/visit/out/automations-visit.js   read-only
+//   hu 'node - check'            < thefrixfix-car-apps-dev/tools/automations/visit/out/automations-visit.js   read-only
 //   hu 'node - install'          < …   dry run: prints every path it would write, writes nothing
 //   hu 'node - install --go'     < …   writes them (/ remounted read-write only for the three /etc files)
 //   hu 'node - status'           < …   read-only: what of it is there, whether the HMI has the hook

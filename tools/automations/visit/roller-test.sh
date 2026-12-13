@@ -2,7 +2,7 @@
 # Roller remap, first car test: the helper run by hand for a fixed time, with the roller (0xB505) and the
 # AudioManager (0xB020) watched throughout and for a while after the helper stops. Streamed, writes nothing:
 #
-#   hu 'sh -s 180 90' < luca-car-apps-dev/tools/automations/visit/roller-test.sh \
+#   hu 'sh -s 180 90' < thefrixfix-car-apps-dev/tools/automations/visit/roller-test.sh \
 #       | node car-probes/decode-audio.js --stamp --marks > temp/visit4/roller-test.tsv
 #
 #   $1  seconds with the helper running (default 180)    $2  seconds after it stops (default 90); each at most 600

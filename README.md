@@ -1,4 +1,4 @@
-# luca-car-apps-dev
+# thefrixfix-car-apps-dev
 
 My own apps and tools for the car (BMW M440i, MGU head unit, iDrive 7, firmware P18_23w44.2-1-3). Will become its own git repo; for now it lives inside the research workspace (`../`, which ignores this folder).
 
