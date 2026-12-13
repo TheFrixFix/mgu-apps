@@ -13,6 +13,11 @@
 // --sink    the sink to step (default 1, MainSink, as the knob)
 //
 // Runs until SIGTERM or SIGINT, then removes its socket. Logs to stderr.
+//
+// First of all it sets its own core-file limit to 1 byte (soft and hard). The head unit's core_pattern pipes every
+// core dump to the crash handler, which restarts the whole head unit for a program not on its list; the kernel
+// writes no piped core dump for a process whose RLIMIT_CORE is 1 (mgu-deploy's LimitCORE=1, research/docs/
+// store-tool-lifecycle.md). So a crash of the helper, even run by hand over SSH, ends only the helper.
 #include <vsomeip/vsomeip.hpp>  // vsomeip 3 API, the car's libvsomeip3.so.3 (3.1.34)
 
 #include <errno.h>
@@ -21,6 +26,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -184,6 +190,9 @@ void socket_loop(int fd) {
 }  // namespace
 
 int main(int argc, char **argv) {
+    // before anything else can crash (see the header): no core dump, so no crash handler
+    struct rlimit core = {1, 1};
+    if (setrlimit(RLIMIT_CORE, &core) != 0) logf("setrlimit(RLIMIT_CORE, 1): %s", strerror(errno));
     parse(argc, argv);
 
     // SIGTERM/SIGINT are taken by one thread with sigwait; every other thread starts with them blocked.

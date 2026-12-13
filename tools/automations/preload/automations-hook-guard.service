@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# DRAFT, untested. Decides at boot whether the HMI loads libroller-remap-hook.so.
+# Bench-tested, not yet run on the car. Decides at boot whether the HMI loads libroller-remap-hook.so.
 [Unit]
 Description=Automations roller-remap hook boot guard
 DefaultDependencies=no
@@ -8,6 +8,11 @@ After=mgu-inputgate-guard.service
 Before=hmi.service
 
 [Service]
+# the car's system.conf has DefaultStandardOutput=null: without this the guard's lines never reach the journal
+StandardOutput=journal
+# no core dump: the crash handler restarts the head unit for a crashed program it does not list (sh is the
+# car's own name; store-tool-lifecycle.md). mgu-deploy adds the same in its own drop-in; a hand install does not
+LimitCORE=1
 Type=oneshot
 RemainAfterExit=yes
 TimeoutStartSec=10

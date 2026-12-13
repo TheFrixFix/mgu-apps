@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# DRAFT, untested on the car. Automations backend (tools/automations/): the root service behind the
+# Bench-tested, not yet run on the car. Automations backend (tools/automations/): the root service behind the
 # Automations app; runs roller-remap-helper while the roller remap is on.
 [Unit]
 Description=Automations backend
@@ -7,6 +7,11 @@ After=local-fs.target
 RequiresMountsFor=/var/opt/automations
 
 [Service]
+# the car's system.conf has DefaultStandardOutput=null: without this its log never reaches the journal
+StandardOutput=journal
+# no core dump: the crash handler restarts the head unit for a crashed program it does not list (node and sh are the
+# car's own names; store-tool-lifecycle.md). mgu-deploy adds the same in its own drop-in; a hand install does not
+LimitCORE=1
 Type=simple
 ExecStart=/usr/bin/node /var/opt/automations/current/automations.js
 Environment=AUTOMATIONS_SETTINGS=/var/opt/automations/settings.json

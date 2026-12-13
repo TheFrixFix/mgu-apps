@@ -6,6 +6,7 @@ My own apps and tools for the car (BMW M440i, MGU head unit, iDrive 7, firmware 
 |---|---|
 | `apps/automations/` | **Automations**, the iDrive app: native BMW menus (like Maps on cluster). For now, one setting: the steering-wheel roller as the volume knob |
 | `tools/automations/` | the Automations backend: a root service that keeps the settings and runs the features |
+| `tools/automations/visit/` | the hand install and uninstall for the first car test of the roller remap, and the two scripts run by hand at that visit |
 | `native/roller-remap/` | the roller remap: an HMI preload (`libroller-remap-hook.so`) and the volume helper (`roller-remap-helper`) |
 | `docs/automations-protocol.md` | the contract between the app and the backend |
 

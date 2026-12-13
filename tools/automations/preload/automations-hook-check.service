@@ -1,10 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# DRAFT, untested. Resets the hook's strikes once the HMI has run with it; never exits.
+# Bench-tested, not yet run on the car. Resets the hook's strikes once the HMI has run with it; never exits.
 [Unit]
 Description=Automations roller-remap hook check
 After=hmi.service
 RequiresMountsFor=/var/opt/automations
 
 [Service]
+# the car's system.conf has DefaultStandardOutput=null: without this the guard's lines never reach the journal
+StandardOutput=journal
+# no core dump: the crash handler restarts the head unit for a crashed program it does not list (sh is the
+# car's own name; store-tool-lifecycle.md). mgu-deploy adds the same in its own drop-in; a hand install does not
+LimitCORE=1
 Type=simple
 ExecStart=/bin/sh /var/opt/automations/current/guard.sh check

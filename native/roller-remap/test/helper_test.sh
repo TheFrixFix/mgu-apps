@@ -33,6 +33,8 @@ $B/fake_audiomanager > "$T/am.log" 2>"$T/am.err" & AM=$!
 wait_for "$T/am.log" "audiomanager up" || bad "fake AudioManager started"
 $B/roller-remap-helper --socket "$SOCK" --verbose 2> "$T/helper.log" & HELPER=$!
 check "helper sees CommandControl available" "wait_for '$T/helper.log' 'CommandControl available'"
+check "core-file limit 1 byte, soft and hard (no core dump for the crash handler)" \
+  "grep -E '^Max core file size +1 +1 +bytes' /proc/$HELPER/limits >/dev/null"
 check "socket owned by uid 5000 (the HMI), mode 600" "[ \"\$(stat -c '%u %a' $SOCK)\" = '5000 600' ]"
 
 send 52 07 80; send 52 07 7f; send 52 07 7e; send 52 07 7f; send 52 07 84; send 52 07 79

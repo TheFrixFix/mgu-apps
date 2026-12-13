@@ -12,7 +12,8 @@ roller press is untouched). Two pieces:
 - **`roller-remap-helper`** (`src/helper.cpp`): a vsomeip 3 app. Each datagram becomes
   `CommandControl.volumeStep(sink 1, value - 0x7f)` (`0xB020`, instance 1, method 4), the call the knob ends in.
   Logs `AudioManager CommandControl available` / `not available` on stderr (the Automations backend reads these).
-  Run by `tools/automations/`.
+  Run by `tools/automations/`. Sets its own core-file limit to 1 byte first thing (`setrlimit`), so a crash ends only
+  itself and leaves no core for the crash handler to act on.
 
 ## Build and test
 
@@ -33,10 +34,11 @@ Tests (`make test`):
 - `check-symbol`: the hook exports the car's mangled symbol and nothing else (2 checks).
 - `hook_test` against a fake CommonAPI, three times: alone, preloaded before and after the car's
   `mgu-inputgate.so` (20 checks each).
-- `helper_test.sh`: the helper against `fake_audiomanager` on the car's own libvsomeip3 (16 checks).
+- `helper_test.sh`: the helper against `fake_audiomanager` on the car's own libvsomeip3, including its
+  core-file limit (17 checks).
 
 ## Status
 
-Bench-tested only (2026-12-11: 78/78 checks pass). The `volumeStep` call itself was car-tested by hand; the
-hook and helper have not run on the car. Installing the preload is issue 09 (draft in
-`tools/automations/preload/`, untested).
+Bench-tested only (2026-12-12: 79/79 checks pass). The `volumeStep` call itself was car-tested by hand; the
+hook and helper have not run on the car. Installing the preload is issue 09: `tools/automations/preload/` and the
+hand install in `tools/automations/visit/` (bench-tested; first car install planned for visit 4).
