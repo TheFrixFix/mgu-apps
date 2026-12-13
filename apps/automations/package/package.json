@@ -1,6 +1,6 @@
 {
   "name": "luca_automations",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Automations: settings for small car automations. For now: the steering-wheel roller as the volume knob.",
   "private": true,
   "main": "javascript/runner.js",
@@ -16,7 +16,7 @@
     "backgroundPriority": 150,
     "someipManifest": "manifest.json"
   },
-  "files": ["config", "rhmiData", "package.json", "permissions.json", "javascript", "manifest.json"],
+  "files": ["config", "rhmiData", "package.json", "npm-shrinkwrap.json", "permissions.json", "javascript", "manifest.json"],
   "engines": { "node": ">=8.7.0" },
   "license": "UNLICENSED",
   "mguLocalOnly": true

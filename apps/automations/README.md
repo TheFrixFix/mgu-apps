@@ -70,7 +70,7 @@ A press sends `{"cmd":"set","id":n,"feature":"master"|"rollerRemap","enabled":<o
 ```sh
 node tools/test.js                                   # Mac
 docker run --rm -v "$PWD":/app:ro -w /app node:8.16.2-slim node tools/test.js   # car's Node
-node tools/build.js                                  # dist/luca_automations@0.1.0.src.tgz
+node tools/build.js                                  # dist/luca_automations@0.1.1.src.tgz
 node tools/build.js --sdk <donor.tgz>                # also the OAP tgz (donor from the unit)
 ```
 
