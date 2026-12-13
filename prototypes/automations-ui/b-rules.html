@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Automations B - rules</title>
+<style>
+body{background:#222;color:#ddd;font-family:Helvetica,Arial,sans-serif;margin:20px;display:flex;gap:24px;flex-wrap:wrap}
+#frame{width:960px;height:360px;background:#000;border:6px solid #444;border-radius:8px;overflow:hidden;position:relative}
+#title{color:#f26e21;font-size:26px;padding:14px 24px 8px 60px;position:relative}
+#back{position:absolute;left:20px;top:12px;color:#f26e21;cursor:pointer}
+#list{height:290px;overflow:hidden}
+.row{color:#fff;font-size:22px;padding:0 24px 0 60px;height:48px;line-height:48px;border-bottom:1px solid #333;display:flex;justify-content:space-between;cursor:pointer}
+.row.sel{background:linear-gradient(90deg,#7a3410,#f26e21 60%,#7a3410)}
+.row.hdr{color:#f26e21;font-size:18px;cursor:default;height:36px;line-height:44px;border-bottom:none}
+.row.dis{color:#777}
+.val{color:#ccc}.sel .val{color:#fff}
+.box{display:inline-block;width:20px;height:20px;border:2px solid #fff;margin-right:14px;vertical-align:-3px;text-align:center;line-height:20px;font-size:18px}
+#sim{background:#333;padding:12px 16px;border-radius:6px;width:360px;font-size:14px}
+#sim label{display:block;margin:6px 0}
+#now{background:#111;padding:8px;margin-top:10px;white-space:pre-wrap;font-family:monospace;font-size:13px;color:#9f9}
+a{color:#f90}
+</style></head><body>
+<div>
+<div id="frame"><div id="title"><span id="back">&#9664;</span><span id="ttext"></span></div><div id="list"></div></div>
+<p>Keys: Up/Down or wheel = turn, Enter = press, Backspace/Esc/Left = back. <a href="#" onclick="localStorage.removeItem(KEY);location.reload()">reset settings</a> · <a href="index.html">index</a></p>
+</div>
+<div id="sim"><b>Simulated car (browser-only test aid)</b>
+<label>Outside temp: <input type="range" id="t" min="-15" max="40" value="5"> <span id="tv"></span> °C</label>
+<label><input type="checkbox" id="roof"> Roof open</label>
+<label><input type="checkbox" id="on" checked> Car on</label>
+<label><input type="checkbox" id="remote"> Started by remote start</label>
+<label>Minutes since start: <input type="range" id="min" min="0" max="30" value="0"> <span id="minv"></span></label>
+<label><input type="checkbox" id="door"> Driver door open</label>
+<label><input type="checkbox" id="moving"> Car moving</label>
+<label><input type="checkbox" id="occ" checked> Driver seat occupied</label>
+<div id="now"></div><div style="margin-top:8px">All rules in full:</div><div id="now2"><pre id="rules" style="white-space:pre-wrap;font-size:12px"></pre></div></div>
+<script>
+// ======== DATA: tweak freely ========
+const TEMPS=[-10,-5,0,5,10,15,20,25,30,35].map(t=>t+' °C');
+const TRIGGERS={'Outside below':TEMPS,'Outside above':TEMPS,'Roof is':['Open','Closed'],'Remote start':['Yes'],'Minutes since start under':['5','10','15','20','30']};
+const ACTIONS={'Seat heating':['Off','1','2','3'],'Ventilation':['Off','1','2','3'],'Wheel heating':['Off','On']};
+const SEATS=['Driver','Passenger','Both'];
+const DEFAULTS={
+  rules:[
+    {on:true,trig:'Outside below',val:'10 °C',act:'Seat heating',seat:'Both',lvl:'3'},
+    {on:true,trig:'Outside below',val:'5 °C',act:'Wheel heating',seat:'Both',lvl:'On'},
+    {on:true,trig:'Outside above',val:'25 °C',act:'Ventilation',seat:'Driver',lvl:'2'},
+    {on:false,trig:'Roof is',val:'Open',act:'Ventilation',seat:'Both',lvl:'Off'}],
+  exitDriver:true, exitPass:false, exitColumn:true,
+  retDoor:false, retOn:true, retOcc:true, retTarget:'Last position',
+  roller:true
+};
+// ======== engine ========
+const KEY='automations-b';
+let S=Object.assign({},DEFAULTS,JSON.parse(localStorage.getItem(KEY)||'{}'));
+const save=()=>{localStorage.setItem(KEY,JSON.stringify(S));sim()};
+const ruleText=r=>'When '+r.trig.toLowerCase()+' '+r.val+' → '+r.act+(r.act==='Wheel heating'?'':' '+r.seat.toLowerCase())+' '+r.lvl;
+const short=r=>(r.trig.replace('Outside ','')+' '+r.val+' → '+r.act+(r.act==='Wheel heating'?'':' ('+r.seat[0]+')')+' '+r.lvl);
+function PAGE(name,arg){
+ if(name==='main') return {title:'Automations',items:[
+   {h:'Rules'},
+   ...S.rules.map((r,i)=>({t:short(r),check2:r.on,page:'rule',arg:i})),
+   {t:'+ Add rule',action:addRule},
+   {h:'Easy exit (built-in)'},
+   {t:'Easy exit settings',page:'exit'},
+   {h:'Steering wheel'},
+   {t:'Roller controls volume',check:'roller'}]};
+ if(name==='rule'){const r=S.rules[arg];if(!r)return PAGE('main');return {title:'Rule '+(arg+1),items:[
+   {t:'Active',fn:()=>{r.on=!r.on;save()},check2:r.on},
+   {t:'When',ch:{get:()=>r.trig,opts:Object.keys(TRIGGERS),set:v=>{r.trig=v;r.val=TRIGGERS[v][0]}}},
+   {t:'Value',ch:{get:()=>r.val,opts:TRIGGERS[r.trig],set:v=>r.val=v}},
+   {t:'Then',ch:{get:()=>r.act,opts:Object.keys(ACTIONS),set:v=>{r.act=v;r.lvl=ACTIONS[v][ACTIONS[v].length-1]}}},
+   ...(r.act==='Wheel heating'?[]:[{t:'Seat',ch:{get:()=>r.seat,opts:SEATS,set:v=>r.seat=v}}]),
+   {t:'Level',ch:{get:()=>r.lvl,opts:ACTIONS[r.act],set:v=>r.lvl=v}},
+   {t:'Delete rule',action:()=>{S.rules.splice(arg,1);save();stack.pop();}}]}}
+ if(name==='exit') return {title:'Easy exit',items:[
+  {t:'Driver seat',check:'exitDriver'},{t:'Passenger seat',check:'exitPass'},
+  {t:'Move steering column too',check:'exitColumn'},
+  {t:'Save current position as exit pose',action:()=>flash('Exit pose saved (driver)')},
+  {h:'Move back when'},
+  {t:'Door shut',check:'retDoor'},{t:'Car switched on',check:'retOn'},{t:'Seat occupied',check:'retOcc'},
+  {t:'Move back to',ch:{get:()=>S.retTarget,opts:['Last position','Memory 1','Memory 2'],set:v=>S.retTarget=v}}]};
+}
+let stack=[{page:'main',sel:1}],chooser=null,msg=null,wizard=null,cs={sel:0};
+function addRule(){
+  const r={on:true,trig:'',val:'',act:'',seat:'Both',lvl:''};
+  const steps=[
+    {t:'New rule: when',opts:()=>Object.keys(TRIGGERS),set:v=>r.trig=v},
+    {t:'New rule: value',opts:()=>TRIGGERS[r.trig],set:v=>r.val=v},
+    {t:'New rule: then',opts:()=>Object.keys(ACTIONS),set:v=>r.act=v},
+    {t:'New rule: seat',opts:()=>SEATS,set:v=>r.seat=v,skip:()=>r.act==='Wheel heating'},
+    {t:'New rule: level',opts:()=>ACTIONS[r.act],set:v=>r.lvl=v}];
+  wizard={r,steps,i:0};nextStep();
+}
+function nextStep(){
+  const w=wizard;while(w.i<w.steps.length&&w.steps[w.i].skip&&w.steps[w.i].skip())w.i++;
+  if(w.i>=w.steps.length){S.rules.push(w.r);save();wizard=null;chooser=null;flash('Added: '+ruleText(w.r));return}
+  const s=w.steps[w.i];chooser={title:s.t,opts:s.opts(),get:()=>'',set:v=>{s.set(v);w.i++;nextStep()}};cs={sel:0};
+}
+const topPage=()=>stack[stack.length-1];
+function flash(m){msg=m;cs={sel:0}}
+function items(){
+  if(msg) return {title:'',items:[{t:msg,action:()=>{msg=null}}]};
+  if(chooser) return {title:chooser.title,items:chooser.opts.map(o=>({t:o,radio:o===chooser.get(),action:()=>{const c=chooser;chooser=null;c.set(o);save()}}))};
+  return PAGE(topPage().page,topPage().arg);
+}
+function selectable(it){return !it.h}
+function cur(){return (chooser||msg)?cs:topPage()}
+function render(){
+  const p=items(),st=cur();
+  document.getElementById('ttext').textContent=p.title;
+  document.getElementById('back').style.visibility=(stack.length>1||chooser||msg)?'visible':'hidden';
+  const L=document.getElementById('list');L.innerHTML='';
+  p.items.forEach((it,i)=>{
+    const d=document.createElement('div');d.className='row'+(it.h?' hdr':'')+(i===st.sel?' sel':'');
+    let left=it.h||it.t,right='';
+    const c=it.check?S[it.check]:it.check2;
+    if(c!==undefined) left='<span class="box">'+(c?'✓':'')+'</span>'+left;
+    if(it.radio!==undefined) left='<span class="box" style="border-radius:50%">'+(it.radio?'●':'')+'</span>'+left;
+    if(it.ch) right=it.ch.get()+' ›';
+    if(it.page) right='›';
+    d.innerHTML='<span>'+left+'</span><span class="val">'+right+'</span>';
+    d.onclick=()=>{if(selectable(it)){st.sel=i;press()}};
+    L.appendChild(d);
+  });
+  const sel=L.children[st.sel];if(sel){L.scrollTop=Math.max(0,sel.offsetTop-L.offsetTop-120)}
+  document.getElementById('rules').textContent=S.rules.map((r,i)=>(i+1)+'. '+(r.on?'':'[off] ')+ruleText(r)).join('\n');
+}
+function move(dir){const p=items(),st=cur();let i=st.sel;for(let k=0;k<p.items.length;k++){i+=dir;if(i<0||i>=p.items.length)return;if(selectable(p.items[i])){st.sel=i;return}}}
+function press(){
+  const it=items().items[cur().sel];if(!it)return;
+  if(it.page) stack.push({page:it.page,arg:it.arg,sel:0});
+  else if(it.check){S[it.check]=!S[it.check];save()}
+  else if(it.fn) it.fn();
+  else if(it.ch){chooser={title:it.t,...it.ch};cs={sel:Math.max(0,it.ch.opts.indexOf(it.ch.get()))}}
+  else if(it.action) it.action();
+  fix();render();
+}
+function back(){if(msg)msg=null;else if(chooser){chooser=null;wizard=null}else if(stack.length>1)stack.pop();fix();render()}
+function fix(){const p=items(),st=cur();if(st.sel>=p.items.length)st.sel=p.items.length-1;if(!selectable(p.items[st.sel]||{h:1})){st.sel=-1;move(1)}}
+document.onkeydown=e=>{if(e.target.tagName==='INPUT')return;
+  if(e.key==='ArrowDown'){move(1)}else if(e.key==='ArrowUp'){move(-1)}
+  else if(e.key==='Enter'||e.key===' '){press();e.preventDefault();return}
+  else if(['Backspace','Escape','ArrowLeft'].includes(e.key)){back();e.preventDefault();return}else return;
+  e.preventDefault();render()};
+document.getElementById('frame').addEventListener('wheel',e=>{e.preventDefault();move(e.deltaY>0?1:-1);render()},{passive:false});
+document.getElementById('back').onclick=back;
+// ======== what would happen now ========
+const num=s=>parseInt(s);
+function sim(){
+  const g=id=>document.getElementById(id);
+  const T=+g('t').value,mins=+g('min').value;g('tv').textContent=T;g('minv').textContent=mins;
+  const out=[],state={};
+  if(!g('on').checked) out.push('Car off: no climate rules.');
+  else S.rules.forEach((r,i)=>{
+    if(!r.on) return;
+    const v=r.trig;let hit=false;
+    if(v==='Outside below')hit=T<num(r.val);
+    if(v==='Outside above')hit=T>num(r.val);
+    if(v==='Roof is')hit=(r.val==='Open')===g('roof').checked;
+    if(v==='Remote start')hit=g('remote').checked;
+    if(v==='Minutes since start under')hit=mins<num(r.val);
+    if(!hit) return;
+    const seats=r.act==='Wheel heating'?['wheel']:(r.seat==='Both'?['Driver','Passenger']:[r.seat]);
+    seats.forEach(s=>{const k=r.act+' '+s;if(state[k])out.push('Rule '+(i+1)+' overrides rule '+state[k].i+' for '+k);state[k]={lvl:r.lvl,i:i+1}});
+  });
+  Object.entries(state).forEach(([k,v])=>out.push(k.replace(' wheel','')+': '+v.lvl+' (rule '+v.i+')'));
+  if(g('on').checked&&!Object.keys(state).length) out.push('No rule fires.');
+  if(S.exitDriver&&g('door').checked&&!g('moving').checked) out.push('Easy exit: driver seat'+(S.exitColumn?' and column':'')+' move to exit pose');
+  const ret=(S.retDoor&&!g('door').checked)||(S.retOn&&g('on').checked)||(S.retOcc&&g('occ').checked);
+  if(S.exitDriver&&!g('door').checked&&ret) out.push('Easy exit: if in exit pose, move back to '+S.retTarget);
+  out.push('Roller: '+(S.roller?'controls volume':'normal'));
+  g('now').textContent='What would happen now:\n- '+out.join('\n- ');
+}
+document.querySelectorAll('#sim input').forEach(i=>i.oninput=sim);
+sim();render();
+</script></body></html>

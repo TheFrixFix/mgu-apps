@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Automations A - by feature</title>
+<style>
+body{background:#222;color:#ddd;font-family:Helvetica,Arial,sans-serif;margin:20px;display:flex;gap:24px;flex-wrap:wrap}
+#frame{width:960px;height:360px;background:#000;border:6px solid #444;border-radius:8px;overflow:hidden;position:relative}
+#title{color:#f26e21;font-size:26px;padding:14px 24px 8px 60px;position:relative}
+#back{position:absolute;left:20px;top:12px;color:#f26e21;cursor:pointer}
+#list{height:290px;overflow:hidden}
+.row{color:#fff;font-size:22px;padding:0 24px 0 60px;height:48px;line-height:48px;border-bottom:1px solid #333;display:flex;justify-content:space-between;cursor:pointer}
+.row.sel{background:linear-gradient(90deg,#7a3410,#f26e21 60%,#7a3410)}
+.row.hdr{color:#f26e21;font-size:18px;cursor:default;height:36px;line-height:44px;border-bottom:none}
+.row.dis{color:#777}
+.val{color:#ccc}.sel .val{color:#fff}
+.box{display:inline-block;width:20px;height:20px;border:2px solid #fff;margin-right:14px;vertical-align:-3px;text-align:center;line-height:20px;font-size:18px}
+#sim{background:#333;padding:12px 16px;border-radius:6px;width:360px;font-size:14px}
+#sim label{display:block;margin:6px 0}
+#now{background:#111;padding:8px;margin-top:10px;white-space:pre-wrap;font-family:monospace;font-size:13px;color:#9f9}
+a{color:#f90}
+</style></head><body>
+<div>
+<div id="frame"><div id="title"><span id="back">&#9664;</span><span id="ttext"></span></div><div id="list"></div></div>
+<p>Keys: Up/Down or wheel = turn, Enter = press, Backspace/Esc/Left = back. <a href="#" onclick="localStorage.removeItem(KEY);location.reload()">reset settings</a> · <a href="index.html">index</a></p>
+</div>
+<div id="sim"><b>Simulated car (browser-only test aid)</b>
+<label>Outside temp: <input type="range" id="t" min="-15" max="40" value="5"> <span id="tv"></span> °C</label>
+<label><input type="checkbox" id="roof"> Roof open</label>
+<label><input type="checkbox" id="on" checked> Car on</label>
+<label><input type="checkbox" id="remote"> Started by remote start</label>
+<label>Minutes since start: <input type="range" id="min" min="0" max="30" value="0"> <span id="minv"></span></label>
+<label><input type="checkbox" id="door"> Driver door open</label>
+<label><input type="checkbox" id="moving"> Car moving</label>
+<label><input type="checkbox" id="occ" checked> Driver seat occupied</label>
+<div id="now"></div></div>
+<script>
+// ======== DATA: tweak freely ========
+const TEMPS=[-10,-5,0,5,10,15,20,25,30,35].map(t=>t+' °C');
+const LEVELS=['Off','1','2','3'];
+const DEFAULTS={
+  heatOn:true, heatBelow:'10 °C', heatDriver:'3', heatPass:'2',
+  ventOn:true, ventAbove:'25 °C', ventDriver:'2', ventPass:'1',
+  wheelOn:true, wheelBelow:'5 °C',
+  roofClosedOnly:false, remoteOnly:false, stopAfter:'Never',
+  exitDriver:true, exitPass:false, exitColumn:true,
+  retDoor:false, retOn:true, retOcc:true, retTarget:'Last position',
+  roller:true
+};
+const PAGES={
+ main:{title:'Automations',items:[
+  {t:'Climate',page:'climate'},{t:'Easy exit',page:'exit'},{t:'Steering wheel',page:'wheel'}]},
+ climate:{title:'Climate',items:[
+  {h:'Seat heating'},
+  {t:'Seat heating automatic',check:'heatOn'},
+  {t:'When below',choose:'heatBelow',opts:TEMPS,dep:'heatOn'},
+  {t:'Driver level',choose:'heatDriver',opts:LEVELS,dep:'heatOn'},
+  {t:'Passenger level',choose:'heatPass',opts:LEVELS,dep:'heatOn'},
+  {h:'Seat ventilation'},
+  {t:'Ventilation automatic',check:'ventOn'},
+  {t:'When above',choose:'ventAbove',opts:TEMPS,dep:'ventOn'},
+  {t:'Driver level',choose:'ventDriver',opts:LEVELS,dep:'ventOn'},
+  {t:'Passenger level',choose:'ventPass',opts:LEVELS,dep:'ventOn'},
+  {h:'Steering wheel heating'},
+  {t:'Wheel heating automatic',check:'wheelOn'},
+  {t:'When below',choose:'wheelBelow',opts:TEMPS,dep:'wheelOn'},
+  {h:'Conditions'},
+  {t:'Only with roof closed',check:'roofClosedOnly'},
+  {t:'Only after remote start',check:'remoteOnly'},
+  {t:'Switch off after',choose:'stopAfter',opts:['Never','5 min','10 min','15 min','20 min','30 min']}]},
+ exit:{title:'Easy exit',items:[
+  {t:'Driver seat',check:'exitDriver'},
+  {t:'Passenger seat',check:'exitPass'},
+  {t:'Move steering column too',check:'exitColumn'},
+  {t:'Save current position as exit pose',action:()=>flash('Exit pose saved (driver)')},
+  {h:'Move back when'},
+  {t:'Door shut',check:'retDoor'},
+  {t:'Car switched on',check:'retOn'},
+  {t:'Seat occupied',check:'retOcc'},
+  {t:'Move back to',choose:'retTarget',opts:['Last position','Memory 1','Memory 2']}]},
+ wheel:{title:'Steering wheel',items:[
+  {t:'Roller controls volume',check:'roller'}]}
+};
+// ======== engine ========
+const KEY='automations-a';
+let S=Object.assign({},DEFAULTS,JSON.parse(localStorage.getItem(KEY)||'{}'));
+const save=()=>{localStorage.setItem(KEY,JSON.stringify(S));sim()};
+let stack=[{page:'main',sel:0}],chooser=null,msg=null;
+function items(){
+  if(msg) return {title:'',items:[{t:msg,action:()=>{msg=null}}]};
+  if(chooser) return {title:chooser.t,items:chooser.opts.map(o=>({t:o,radio:o===S[chooser.choose],action:()=>{S[chooser.choose]=o;save();chooser=null;}}))};
+  return PAGES[topPage().page];
+}
+const topPage=()=>stack[stack.length-1];
+function flash(m){msg=m}
+function selectable(it){return !it.h&&!(it.dep&&!S[it.dep])}
+function render(){
+  const p=items(),st=cur();
+  document.getElementById('ttext').textContent=p.title;
+  document.getElementById('back').style.visibility=(stack.length>1||chooser||msg)?'visible':'hidden';
+  const L=document.getElementById('list');L.innerHTML='';
+  p.items.forEach((it,i)=>{
+    const d=document.createElement('div');d.className='row'+(it.h?' hdr':'')+(i===st.sel?' sel':'')+(!it.h&&!selectable(it)?' dis':'');
+    let left=it.h||it.t,right='';
+    if(it.check) left='<span class="box">'+(S[it.check]?'✓':'')+'</span>'+left;
+    if(it.radio!==undefined) left='<span class="box" style="border-radius:50%">'+(it.radio?'●':'')+'</span>'+left;
+    if(it.choose) right=S[it.choose]+' ›';
+    if(it.page) right='›';
+    d.innerHTML='<span>'+left+'</span><span class="val">'+right+'</span>';
+    d.onclick=()=>{if(selectable(it)){st.sel=i;press()}};
+    L.appendChild(d);
+  });
+  const sel=L.children[st.sel];if(sel){const off=sel.offsetTop-L.offsetTop;L.scrollTop=Math.max(0,off-120)}
+}
+let cs={sel:0};
+function cur(){return (chooser||msg)?cs:topPage()}
+function move(dir){const p=items(),st=cur();let i=st.sel;for(let k=0;k<p.items.length;k++){i+=dir;if(i<0||i>=p.items.length)return;if(selectable(p.items[i])){st.sel=i;return}}}
+function press(){
+  const it=items().items[cur().sel];if(!it)return;
+  if(it.page) stack.push({page:it.page,sel:0});
+  else if(it.check){S[it.check]=!S[it.check];save()}
+  else if(it.choose){chooser=it;cs={sel:Math.max(0,it.opts.indexOf(S[it.choose]))}}
+  else if(it.action){it.action();cs={sel:0}}
+  fix();render();
+}
+function back(){if(msg)msg=null;else if(chooser)chooser=null;else if(stack.length>1)stack.pop();render()}
+function fix(){const p=items(),st=cur();if(!selectable(p.items[st.sel]||{h:1})){st.sel=-1;move(1)}}
+document.onkeydown=e=>{if(e.target.tagName==='INPUT')return;
+  if(e.key==='ArrowDown'){move(1)}else if(e.key==='ArrowUp'){move(-1)}
+  else if(e.key==='Enter'||e.key===' '){press();e.preventDefault();return}
+  else if(['Backspace','Escape','ArrowLeft'].includes(e.key)){back();e.preventDefault();return}else return;
+  e.preventDefault();render()};
+document.getElementById('frame').addEventListener('wheel',e=>{e.preventDefault();move(e.deltaY>0?1:-1);render()},{passive:false});
+document.getElementById('back').onclick=back;
+// ======== what would happen now ========
+const num=s=>parseInt(s);
+function sim(){
+  const g=id=>document.getElementById(id);
+  const T=+g('t').value,mins=+g('min').value;g('tv').textContent=T;g('minv').textContent=mins;
+  const out=[];
+  let climateOk=g('on').checked;
+  if(!climateOk) out.push('Car off: no climate rules.');
+  if(climateOk&&S.roofClosedOnly&&g('roof').checked){climateOk=false;out.push('Roof open: climate rules paused.')}
+  if(climateOk&&S.remoteOnly&&!g('remote').checked){climateOk=false;out.push('Not a remote start: climate rules skipped.')}
+  if(climateOk&&S.stopAfter!=='Never'&&mins>=num(S.stopAfter)){climateOk=false;out.push('Past '+S.stopAfter+': automations stopped, your own settings stay.')}
+  if(climateOk){
+    if(S.heatOn&&T<num(S.heatBelow)) out.push('Seat heating: driver '+S.heatDriver+', passenger '+S.heatPass);
+    if(S.ventOn&&T>num(S.ventAbove)) out.push('Ventilation: driver '+S.ventDriver+', passenger '+S.ventPass);
+    if(S.wheelOn&&T<num(S.wheelBelow)) out.push('Steering wheel heating: on');
+    if(out.length===0) out.push('Climate: nothing to do at '+T+' °C');
+  }
+  if(S.exitDriver&&g('door').checked&&!g('moving').checked) out.push('Easy exit: driver seat'+(S.exitColumn?' and column':'')+' move to exit pose');
+  const ret=(S.retDoor&&!g('door').checked)||(S.retOn&&g('on').checked)||(S.retOcc&&g('occ').checked);
+  if(S.exitDriver&&!g('door').checked&&ret) out.push('Easy exit: if in exit pose, move back to '+S.retTarget);
+  out.push('Roller: '+(S.roller?'controls volume':'normal'));
+  g('now').textContent='What would happen now:\n- '+out.join('\n- ');
+}
+document.querySelectorAll('#sim input').forEach(i=>i.oninput=sim);
+sim();render();
+</script></body></html>
