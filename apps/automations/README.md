@@ -4,6 +4,7 @@ The iDrive front end of Automations: a native BMW list page (title bar, section 
 
 - **Automations on**: the master switch. Off stops every automation at once and keeps the HMI hook out after the next head-unit restart, without uninstalling; the features keep their own settings.
 - **Steering wheel → Roller controls volume**: turns the roller-to-volume remap on or off.
+- **Steering wheel → Volume acceleration**: a drop-down, Off / Low / Medium (default) / High: how much a fast roller spin multiplies the volume steps (a slow click is always one step).
 
 It is UI only. The work is done by the backend tool `automations` (`../../tools/automations/`), reached over `/run/automations/ctl.sock` as `../../docs/automations-protocol.md` specifies.
 
@@ -20,9 +21,9 @@ It is UI only. The work is done by the backend tool `automations` (`../../tools/
 | `package/` | the OAP package tree: `package.json`, `manifest.json` (SOME/IP proxies), `permissions.json` (joynr ACL), `rhmiData/` |
 | `package/rhmiData/uiDescriptions/ID7/` | `application.xml` (layout, widgets, focus) and `uiDescription.json` (names, texts, initial values) of the one page |
 | `src/main.js` | entry: starts the app |
-| `src/app.js` | OnlineApp glue: finds the widgets, maps the entry point, checkbox press → `set`, state → widgets |
+| `src/app.js` | OnlineApp glue: finds the widgets, maps the entry point, checkbox press → `set`, drop-down item → `set … acceleration`, state → widgets |
 | `src/backend_client.js` | socket client, newline JSON, reconnect every 2 s |
-| `src/view.js` | state → `{available, checked, status}` for the master switch and the roller (pure) |
+| `src/view.js` | state → `{available, checked, status}` for the master switch and the roller, `{available, selected}` for the acceleration drop-down (pure) |
 | `tools/build.js` | packs `dist/luca_automations@<v>.src.tgz`; with `--sdk <donor>` also the linked OAP tgz |
 | `tools/vendor/` | `oap_link.js`, `oap_pack.js` vendored unchanged from robertnisipeanu/idrive-apps (GPL-3.0-or-later) |
 | `tools/fakes.js` | fake backend socket and fake oap-sdk/RHMI built from the shipped uiDescription |
@@ -53,6 +54,16 @@ Roller (under "Steering wheel"):
 | `error` | ticked | "Not working" (`detail` goes to the log only) |
 | master off (`master-off`) | greyed, showing the kept setting | "Automations are off" |
 
+Volume acceleration (a native drop-down, `LT_DropDownMenu_1Row_2Col3070` as in Waze on cluster; items Off, Low, Medium, High):
+
+| Backend | Drop-down |
+|---|---|
+| no connection / no state, or a backend without `acceleration` | greyed, Medium |
+| `acceleration` given | the backend's level; usable whenever the roller checkbox is (also while the roller is off: the level is kept) |
+| master off | greyed, showing the kept level |
+
+Picking an item sends `{"cmd":"set","id":n,"feature":"rollerRemap","acceleration":"off"|"low"|"medium"|"high"}`; an item picked while greyed sends nothing and the kept level is written back. The HMI moves the choice itself; the next state push writes the backend's level over it.
+
 A press sends `{"cmd":"set","id":n,"feature":"master"|"rollerRemap","enabled":<opposite of the backend's enabled>}`; a press on a greyed row sends nothing. A refused set (`"master off"`) is logged. The HMI flips the tick itself; the next state push writes the backend's value over it. Showing the page sends `{"cmd":"get"}`.
 
 ## Build, test, pack
@@ -73,5 +84,6 @@ The catalog publishes the `.src.tgz` with `"build": "unit"`; the head unit's dep
 - `setEnabled(false)` really greys an `LT_CheckBox_1Row`, and a press on a greyed row sends no event.
 - The checkbox press arrives as `action` (or `userEvent`), and writing `eParam_RowSelected` fixes the tick.
 - `setVisible` on the status row hides it without a gap.
+- The acceleration drop-down: `Enabled` (setProperty) greys it, the pick arrives as `action` with `row` = the item, and `setValue('SelectedItem', n, 'UInt')` moves it (the pattern Waze on cluster uses for its "Show on" drop-down).
 - The app's OAP uid can connect to the backend's `0666` socket under `/run/automations/` (directory must be searchable for that uid; sandbox may block `/run`).
 - Whether the app manager keeps the app running in the background (otherwise it connects only while the page is open, which is enough for this UI).

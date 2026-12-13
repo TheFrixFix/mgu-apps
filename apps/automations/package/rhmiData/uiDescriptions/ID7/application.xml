@@ -29,6 +29,10 @@
                 <property id="2" value="1"/>
                 <property id="3" value="0"/>
             </component>
+            <component id="23" type="dropDownMenu" widget="LT_DropDownMenu_1Row_2Col3070">
+                <property id="2" value="1"/>
+                <property id="3" value="3"/>
+            </component>
         </layoutGroup>
     </container>
 </application>

@@ -3,8 +3,8 @@
 #
 #   ./build.sh [target]     on the Mac: runs make in the build container (image built when missing)
 #   make                    in the container: build/libroller-remap-hook.so, build/roller-remap-helper
-#   make test               in the container: hook_test (plain, and with mgu-inputgate.so before and after it),
-#                           helper_test
+#   make test               in the container: accel_test, hook_test (plain, and with mgu-inputgate.so before and
+#                           after it), helper_test
 #
 # CAR_LIBS: a folder with the car's libvsomeip3.so.3.1.34, libvsomeip3-cfg.so.3.1.34 (the configuration
 # plugin vsomeip dlopens), libvsomeip3-sd.so.3.1.34, libvsomeip2.so (the vsomeip 2 shim, on the car
@@ -30,7 +30,7 @@ $(B)/libroller-remap-hook.so: src/hook.cpp src/protocol.h src/hook.map | $(B)
 	$(CXX) $(CXXFLAGS) $(V2) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -Wl,--version-script=src/hook.map \
 	  -o $@ src/hook.cpp -ldl -lpthread
 
-$(B)/roller-remap-helper: src/helper.cpp src/protocol.h | $(L)/.done
+$(B)/roller-remap-helper: src/helper.cpp src/protocol.h src/accel.h | $(L)/.done
 	$(CXX) $(CXXFLAGS) $(V3) $(UNIT_LD) -o $@ src/helper.cpp -L$(L) -lvsomeip3 -lpthread -Wl,-rpath-link,$(L)
 
 # The car's libraries under their sonames, and a no-op libdlt.so.2 (the five DLT functions vsomeip imports;
@@ -55,6 +55,9 @@ $(B)/hook_test: test/hook_test.cpp $(B)/libfake-capi.so
 $(B)/fake_audiomanager: test/fake_audiomanager.cpp | $(L)/.done
 	$(CXX) $(CXXFLAGS) $(V3) -o $@ $< -L$(L) -lvsomeip3 -lpthread -Wl,-rpath-link,$(L)
 
+$(B)/accel_test: test/accel_test.cpp src/accel.h | $(B)
+	$(CXX) $(CXXFLAGS) -Isrc -o $@ $<
+
 $(B)/send_dgram: test/send_dgram.c | $(B)
 	$(CC) -O2 -Wall -o $@ $<
 
@@ -69,7 +72,9 @@ check-symbol: $(B)/libroller-remap-hook.so
 HOOK = $(abspath $(B)/libroller-remap-hook.so)
 IG   = $(abspath $(CAR_LIBS))/mgu-inputgate.so
 RUN_HOOK = LD_LIBRARY_PATH=$(B):$(L) ROLLER_REMAP_SOCKET=/tmp/rr-hook-test.sock
-test: all check-symbol $(B)/hook_test $(B)/fake_audiomanager $(B)/send_dgram
+test: all check-symbol $(B)/accel_test $(B)/hook_test $(B)/fake_audiomanager $(B)/send_dgram
+	@echo "== accel_test"
+	timeout -s KILL 30 $(B)/accel_test
 	@echo "== hook_test"
 	timeout -s KILL 30 env $(RUN_HOOK) LD_PRELOAD=$(HOOK) $(B)/hook_test
 	@echo "== hook_test, preloaded before mgu-inputgate.so"

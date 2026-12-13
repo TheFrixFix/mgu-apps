@@ -17,8 +17,11 @@ wait_for() { i=0; while ! grep -q "$2" "$1" 2>/dev/null; do i=$((i+1)); [ $i -gt
 steps() { grep -c '^volumeStep' "$T/am.log" 2>/dev/null || true; }
 send() { $B/send_dgram "$SOCK" "$@"; }
 
-cleanup() { kill $HELPER $AM $ROUTER 2>/dev/null; wait 2>/dev/null; rm -rf "$T"; }
+cleanup() { exec 3>&- 2>/dev/null; kill $HELPER $AM $ROUTER 2>/dev/null; wait 2>/dev/null; rm -rf "$T"; }
 HELPER=; AM=; ROUTER=
+# the step values of the last $1 volumeStep requests, comma-separated
+last_steps() { grep '^volumeStep' "$T/am.log" | tail -n "$1" | awk '{print $3}' | tr '\n' , ; }
+stop_helper() { kill -TERM $HELPER 2>/dev/null; wait $HELPER 2>/dev/null; HELPER=; }
 trap cleanup EXIT
 
 check "helper's loader is the unit's /lib/ld-linux-x86-64.so.2" \
@@ -33,6 +36,7 @@ $B/fake_audiomanager > "$T/am.log" 2>"$T/am.err" & AM=$!
 wait_for "$T/am.log" "audiomanager up" || bad "fake AudioManager started"
 $B/roller-remap-helper --socket "$SOCK" --verbose 2> "$T/helper.log" & HELPER=$!
 check "helper sees CommandControl available" "wait_for '$T/helper.log' 'CommandControl available'"
+check "acceleration off by default (logged at start)" "grep -q 'acceleration off' $T/helper.log"
 check "core-file limit 1 byte, soft and hard (no core dump for the crash handler)" \
   "grep -E '^Max core file size +1 +1 +bytes' /proc/$HELPER/limits >/dev/null"
 check "socket owned by uid 5000 (the HMI), mode 600" "[ \"\$(stat -c '%u %a' $SOCK)\" = '5000 600' ]"
@@ -74,6 +78,42 @@ $B/fake_audiomanager >> "$T/am.log" 2>>"$T/am.err" & AM=$!
 check "helper started first finds the AudioManager when it comes" "wait_for '$T/helper.log' 'CommandControl available'"
 n=$(steps); send 52 07 7e; sleep 1
 check "  ...and steps" "[ \$(steps) -eq \$((n+1)) ] && tail -1 $T/am.log | grep -q 'volumeStep 1 -1'"
+
+# acceleration: --accel on the command line, then live over stdin (--control-stdin)
+stop_helper
+mkfifo "$T/ctl"
+: > "$T/helper.log"
+$B/roller-remap-helper --socket "$SOCK" --verbose --accel medium --control-stdin < "$T/ctl" 2> "$T/helper.log" & HELPER=$!
+exec 3> "$T/ctl"
+check "--accel medium: logged at start" "wait_for '$T/helper.log' 'acceleration medium'"
+wait_for "$T/helper.log" 'CommandControl available'
+n=$(steps); send 52 07 80 , 52 07 7f , 52 07 80 , 52 07 7f , 52 07 80; sleep 1
+check "medium, three clicks back to back: steps 1, 3, 3" "[ \$(steps) -eq \$((n+3)) ] && [ \"\$(last_steps 3)\" = '1,3,3,' ]"
+check "  ...and logged as accelerated" "grep -q 'volumeStep(1, +3) sent (+1 click(s), accelerated)' $T/helper.log"
+n=$(steps); send 52 07 80; sleep 0.5; send 52 07 80; sleep 1
+check "medium, two clicks 500 ms apart: 1 step each" "[ \$(steps) -eq \$((n+2)) ] && [ \"\$(last_steps 2)\" = '1,1,' ]"
+n=$(steps); send 52 07 7e , 52 07 7f , 52 07 7e , 52 07 80 , 52 07 7f , 52 07 80; sleep 1
+check "medium, reversal resets: -1, -3, +1, +3" "[ \"\$(last_steps 4)\" = '-1,-3,1,3,' ]"
+echo "accel off" >&3
+check "live 'accel off' over stdin: logged" "wait_for '$T/helper.log' 'acceleration off'"
+sleep 0.4; n=$(steps); send 52 07 80 , 52 07 7f , 52 07 80 , 52 07 7f , 52 07 80; sleep 1
+check "  ...then three clicks back to back: 1, 1, 1 (exactly the clicks)" "[ \"\$(last_steps 3)\" = '1,1,1,' ]"
+echo "accel high" >&3; echo "accel loudest" >&3
+check "live 'accel high': logged" "wait_for '$T/helper.log' 'acceleration high'"
+check "an unknown command is logged and ignored" "wait_for '$T/helper.log' 'ignored command: accel loudest'"
+exec 3>&-
+sleep 0.4; n=$(steps); send 52 07 80; sleep 1
+check "stdin closed (EOF): the helper keeps stepping" "kill -0 $HELPER && [ \$(steps) -eq \$((n+1)) ]"
+stop_helper
+
+# without --control-stdin stdin is never read (a hand run streamed over SSH must not eat its script)
+: > "$T/helper.log"
+printf 'accel high\n' | { $B/roller-remap-helper --socket "$SOCK" --verbose 2> "$T/helper.log" & echo $! > "$T/pid"; wait; } &
+wait_for "$T/helper.log" 'CommandControl available'; HELPER=$(cat "$T/pid"); sleep 0.5
+check "without --control-stdin a command on stdin changes nothing" "! grep -q 'acceleration high' $T/helper.log && grep -q 'acceleration off' $T/helper.log"
+stop_helper
+$B/roller-remap-helper --socket "$SOCK" --accel max 2>/dev/null; rc=$?
+check "an unknown --accel level: usage, exit 2" "[ $rc -eq 2 ]"
 
 if [ $fail -ne 0 ]; then echo "--- helper.log"; cat "$T/helper.log"; echo "--- am.log"; cat "$T/am.log" "$T/am.err"; fi
 echo "$( [ $fail -eq 0 ] && echo PASSED || echo FAILED ): $fail failure(s)"

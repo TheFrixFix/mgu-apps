@@ -49,4 +49,20 @@ function rollerView(state) {
     return { available: true, checked: r.enabled, status: text };
 }
 
-module.exports = { rollerView, masterView, STATUS_TEXT, NO_SERVICE, MASTER_OFF_STILL_LOADED, MASTER_ON_NOT_LOADED };
+/* The roller's volume acceleration, in the drop-down's item order. */
+const ACCEL_LEVELS = ['off', 'low', 'medium', 'high'];
+const ACCEL_DEFAULT = 2;
+
+/* The acceleration drop-down: usable whenever the roller checkbox is (its
+ * choice is kept while the roller is off). A backend without the field is
+ * an older one: greyed. -> { available, selected (item index) } */
+function accelView(state) {
+    const r = state && state.rollerRemap;
+    const i = r ? ACCEL_LEVELS.indexOf(r.acceleration) : -1;
+    if (i < 0) {
+        return { available: false, selected: ACCEL_DEFAULT };
+    }
+    return { available: rollerView(state).available, selected: i };
+}
+
+module.exports = { rollerView, masterView, accelView, ACCEL_LEVELS, STATUS_TEXT, NO_SERVICE, MASTER_OFF_STILL_LOADED, MASTER_ON_NOT_LOADED };

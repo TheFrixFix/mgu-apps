@@ -6,6 +6,8 @@
 #       | node car-probes/decode-audio.js --stamp --marks > temp/visit4/roller-test.tsv
 #
 #   $1  seconds with the helper running (default 180)    $2  seconds after it stops (default 90); each at most 600
+#   $3  the helper's acceleration: off (default, exactly the clicks, as on visit 4), low, medium or high
+#       (native/roller-remap/src/accel.h), e.g. hu 'sh -s 120 30 medium' < …
 #
 # Needs the hand install (install.js) and a head-unit restart since, so the HMI has the hook. Without the hook the
 # helper still runs and the roller stays stock (the line "hook NOT in the HMI" says so).
@@ -21,8 +23,9 @@ main() {
   R=${AUTOMATIONS_VISIT_ROOT:-}
   H=$R/var/opt/iteriodev-comfort/current/hmictl
   HELPER=${ROLLER_TEST_HELPER:-$R/var/opt/automations/current/roller-remap-helper}
-  A=${1:-180}; B=${2:-90}
+  A=${1:-180}; B=${2:-90}; C=${3:-off}
   case "$A$B" in ''|*[!0-9]*) echo "# roller-test: the two times must be whole seconds"; exit 2;; esac
+  case "$C" in off|low|medium|high) ;; *) echo "# roller-test: acceleration must be off, low, medium or high"; exit 2;; esac
   if [ "$A" -gt 600 ] || [ "$B" -gt 600 ]; then echo "# roller-test: at most 600 s each"; exit 2; fi
   [ -x "$HELPER" ] || { echo "# roller-test: no $HELPER (install first)"; exit 1; }
   [ -x "$H" ] || { echo "# roller-test: no $H (Comfort's hmictl)"; exit 1; }
@@ -30,13 +33,13 @@ main() {
   uid=; [ -n "$p" ] && uid=$(awk '/^Uid:/ {print $2}' "$R/proc/$p/status" 2>/dev/null)
   hook=no; [ -n "$p" ] && grep -q libroller-remap-hook.so "$R/proc/$p/maps" 2>/dev/null && hook=yes
   ig=no; [ -n "$p" ] && grep -q mgu-inputgate.so "$R/proc/$p/maps" 2>/dev/null && ig=yes
-  echo "# roller-test $(date -u +%Y-%m-%dT%H:%M:%SZ): helper ${A} s, then ${B} s stock; HmiMain3D pid ${p:-none} uid ${uid:-?}; hook in the HMI: $hook; mgu-inputgate.so: $ig; boot $(cat "$R/proc/sys/kernel/random/boot_id" 2>/dev/null)"
+  echo "# roller-test $(date -u +%Y-%m-%dT%H:%M:%SZ): helper ${A} s (acceleration $C), then ${B} s stock; HmiMain3D pid ${p:-none} uid ${uid:-?}; hook in the HMI: $hook; mgu-inputgate.so: $ig; boot $(cat "$R/proc/sys/kernel/random/boot_id" 2>/dev/null)"
   [ "$hook" = yes ] || echo "# hook NOT in the HMI: the roller stays stock whatever the helper does" >&2
 
   had_run=no; [ -d "$R/run/roller-remap" ] && had_run=yes   # the helper makes it; removed again below if it is ours
   "$H" sub 0xb505 1 1 1 0x8007 0x8008 < /dev/null & s1=$!
   "$H" sub 0xb020 1 1 1 0x800f 0x8010 0x800b < /dev/null & s2=$!
-  "$HELPER" --verbose ${uid:+--uid $uid} < /dev/null 2>&1 & h=$!
+  "$HELPER" --verbose --accel "$C" ${uid:+--uid $uid} < /dev/null 2>&1 & h=$!
   trap '' PIPE
   echo "== helper running (${A} s): turn the roller 3 clicks up slowly, 3 down, then a fast spin; open a cluster list and turn (issue 08). Enter on the Mac = mark" >&2
   sleep "$A"

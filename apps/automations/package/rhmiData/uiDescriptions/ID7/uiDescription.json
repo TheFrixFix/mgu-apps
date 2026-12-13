@@ -148,6 +148,60 @@
               }
             }
           ]
+        },
+        "23": {
+          "type": "dropDownMenu",
+          "name": "autoRollerAccel",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            },
+            "Enabled": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "cells": {
+            "HeaderText": {
+              "value": "Volume acceleration",
+              "type": "Text"
+            },
+            "SelectedItem": {
+              "value": 2,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "ItemText": {
+                "value": "Off",
+                "type": "Text"
+              }
+            },
+            {
+              "ItemText": {
+                "value": "Low",
+                "type": "Text"
+              }
+            },
+            {
+              "ItemText": {
+                "value": "Medium",
+                "type": "Text"
+              }
+            },
+            {
+              "ItemText": {
+                "value": "High",
+                "type": "Text"
+              }
+            }
+          ]
         }
       }
     }

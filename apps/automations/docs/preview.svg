@@ -24,5 +24,9 @@
   <text x="101" y="228" fill="#fff" font-size="22">Roller controls volume</text>
   <text x="70" y="270" fill="#aaa" font-size="19">Needs a head-unit restart</text>
   <path d="M54 292 H948" stroke="#333"/>
+  <text x="70" y="328" fill="#fff" font-size="22">Volume acceleration</text>
+  <text x="560" y="328" fill="#fff" font-size="22">Medium</text>
+  <path d="M920 312 l-8 9 l8 9" fill="none" stroke="#ccc" stroke-width="2" transform="rotate(-90 916 321)"/>
+  <path d="M54 350 H948" stroke="#333"/>
   <text x="70" y="440" fill="#444" font-size="13">Approximate preview drawn from uiDescription.json. Not a car screenshot.</text>
 </svg>

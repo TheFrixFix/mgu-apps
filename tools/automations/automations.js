@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Automations backend: a root service behind the Automations app (docs/automations-protocol.md).
 // Stage 1 runs one feature, rollerRemap: the steering-wheel roller steps the volume like the center-console knob,
-// through roller-remap-helper (native/roller-remap/). Runs on the head unit's Node 8.16.2.
+// through roller-remap-helper (native/roller-remap/), with the acceleration level the user picked (passed as
+// --accel at start, changed live over the helper's stdin). Runs on the head unit's Node 8.16.2.
 //
 // Environment (defaults are the head unit's paths):
 //   AUTOMATIONS_SOCKET     control socket            /run/automations/ctl.sock
@@ -40,7 +41,9 @@ let hook = checkHook(cfg.proc);
 const helperEnv = Object.assign({}, env);
 delete helperEnv.ROLLER_REMAP_SOCKET;  // the helper's socket is the hook's fixed path
 if (env.AUTOMATIONS_HELPER_SOCKET) helperEnv.ROLLER_REMAP_SOCKET = env.AUTOMATIONS_HELPER_SOCKET;
-const helper = new HelperRunner({ cmd: cfg.helper, args: [], env: helperEnv, log: log, timing: cfg.timing });
+// each start gets the current level; a change while it runs goes over its stdin (setAcceleration)
+const helperArgs = () => ['--accel', settings.rollerRemap.acceleration, '--control-stdin'];
+const helper = new HelperRunner({ cmd: cfg.helper, args: helperArgs, env: helperEnv, log: log, timing: cfg.timing });
 
 function rollerStatus() {
   if (!settings.master.enabled) return { status: 'master-off', detail: '' };
@@ -54,7 +57,9 @@ function rollerStatus() {
 function getState() {
   const r = rollerStatus();
   const m = settings.master.enabled;
-  return { version: 1, master: { enabled: m, hookLoaded: hook.loaded, restartNeeded: m !== hook.loaded }, rollerRemap: { enabled: settings.rollerRemap.enabled, status: r.status, detail: r.detail } };
+  const rr = settings.rollerRemap;
+  return { version: 1, master: { enabled: m, hookLoaded: hook.loaded, restartNeeded: m !== hook.loaded },
+    rollerRemap: { enabled: rr.enabled, status: r.status, detail: r.detail, acceleration: rr.acceleration, accelerationApplied: helper.acceleration } };
 }
 
 // Brings the helper and the flag file in line with the settings.
@@ -97,7 +102,25 @@ function set(feature, enabled) {
   return null;
 }
 
-const server = new ControlServer({ socketPath: cfg.socket, handlers: { getState: getState, set: set }, log: log });
+// The roller's acceleration level: saved, then sent to a running helper at once (no restart).
+function setAcceleration(level) {
+  if (!settings.master.enabled) return 'master off';
+  if (settings.rollerRemap.acceleration === level) return null;
+  const next = JSON.parse(JSON.stringify(settings));
+  next.rollerRemap.acceleration = level;
+  try {
+    settingsLib.save(cfg.settings, next);
+  } catch (e) {
+    log('settings: cannot write ' + cfg.settings + ': ' + e.message);
+    return 'cannot save the setting';
+  }
+  settings = next;
+  log('rollerRemap acceleration ' + level);
+  helper.send('accel ' + level);
+  return null;
+}
+
+const server = new ControlServer({ socketPath: cfg.socket, handlers: { getState: getState, set: set, setAcceleration: setAcceleration }, log: log });
 
 let lastSent = JSON.stringify(getState());
 function maybeChanged() {

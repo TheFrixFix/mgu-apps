@@ -70,6 +70,14 @@ class FakeBackend extends EventEmitter {
                 { enabled: m.enabled, hookLoaded: loaded, restartNeeded: m.enabled !== loaded });
         } else if (m.cmd === 'set' && m.feature === 'rollerRemap' && !this.state.master.enabled) {
             this._send(sock, { ok: false, id: m.id, error: 'master off' });
+        } else if (m.cmd === 'set' && m.feature === 'rollerRemap' && m.acceleration !== undefined) {
+            if (['off', 'low', 'medium', 'high'].indexOf(m.acceleration) < 0) {
+                this._send(sock, { ok: false, id: m.id, error: 'acceleration must be one of off, low, medium, high' });
+                return;
+            }
+            this._send(sock, { ok: true, id: m.id });
+            const r = this.state.rollerRemap;
+            this.push({ acceleration: m.acceleration, accelerationApplied: r.status === 'active' ? m.acceleration : null });
         } else if (m.cmd === 'set' && m.feature === 'rollerRemap') {
             this._send(sock, { ok: true, id: m.id });
             const r = this.state.rollerRemap;
@@ -111,12 +119,42 @@ class FakeComponent extends EventEmitter {
             Object.keys(r).forEach((k) => { o[k] = r[k].value; });
             return o;
         });
+        this.cells = {};
+        Object.keys(desc.cells || {}).forEach((k) => { this.cells[k] = desc.cells[k].value; });
         this.writes = [];
+        /* the oap-sdk's DropDown: no setEnabled or setVisible, only setProperty;
+         * its choice is the component cell SelectedItem, moved by the HMI itself */
+        if (this.type === 'dropDownMenu') {
+            this.setEnabled = this.setVisible = undefined;
+        }
     }
     getId() { return this.id; }
     setEnabled(v) { this.enabled = !!v; this.writes.push(['enabled', !!v]); return Promise.resolve(); }
     setVisible(v) { this.visible = !!v; this.writes.push(['visible', !!v]); return Promise.resolve(); }
-    setValue(row, cell, value) { this.rows[row][cell] = value; this.writes.push([cell, value]); return Promise.resolve(); }
+    setProperty(name, value) {
+        if (name !== 'Enabled') throw new Error(`setProperty ${name}`);
+        this.enabled = value === 1;
+        this.writes.push(['enabled', this.enabled]);
+        return Promise.resolve();
+    }
+    /* setValue(row, cell, value, type) for a row; setValue(cell, value, type) for a component cell */
+    setValue(...args) {
+        if (typeof args[0] === 'string') {
+            this.cells[args[0]] = args[1];
+            this.writes.push([args[0], args[1]]);
+        } else {
+            this.rows[args[0]][args[1]] = args[2];
+            this.writes.push([args[1], args[2]]);
+        }
+        return Promise.resolve();
+    }
+    /* a drop-down item picked, as the HMI delivers it: the HMI moves the choice first */
+    pick(row) {
+        this.cells.SelectedItem = row;
+        this.emit('action', { row });
+    }
+    /* a drop-down as it shows: its header and its chosen item */
+    shown() { return `${this.cells.HeaderText}: ${this.rows[this.cells.SelectedItem].ItemText}`; }
     updateResources() { return Promise.resolve(); }
     /* a controller press as the HMI delivers it: a checkbox flips its own tick */
     press() {

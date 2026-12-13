@@ -6,7 +6,11 @@
 /**
  * Automations: the iDrive page for the Automations backend. One native list
  * page (rhmiData/uiDescriptions/ID7): the title, a "Steering wheel" header,
- * the "Roller controls volume" checkbox and a status line under it.
+ * the "Roller controls volume" checkbox and a status line under it, then the
+ * "Volume acceleration" drop-down (Off, Low, Medium, High): picking an item
+ * sends {"cmd":"set","feature":"rollerRemap","acceleration":<level>}; the
+ * backend's state decides the item shown, and the drop-down is greyed
+ * whenever the roller checkbox is.
  *
  * Master switch: the first row, "Automations on", with its own status row
  * shown only while a head-unit restart is needed. While it is off the
@@ -22,7 +26,7 @@
 const OnlineApp = require('oap-sdk/src/core/OnlineApp.js');
 const logging = require('oap-sdk/src/logging/logging');
 const { BackendClient } = require('./backend_client.js');
-const { rollerView, masterView } = require('./view.js');
+const { rollerView, masterView, accelView, ACCEL_LEVELS } = require('./view.js');
 
 const logger = logging.getSDKLogger();
 
@@ -31,6 +35,7 @@ const ROLLER_NAME = 'autoRoller';
 const STATUS_NAME = 'autoRollerStatus';
 const MASTER_NAME = 'autoMaster';
 const MASTER_STATUS_NAME = 'autoMasterStatus';
+const ACCEL_NAME = 'autoRollerAccel';
 const FEATURE = 'rollerRemap';
 const PRESS_DEDUPE_MS = 400;
 
@@ -71,7 +76,7 @@ class AutomationsApp extends OnlineApp {
     _setupPage() {
         const rhmi = this.rhmiApplication;
         this._state = rhmi.getByName(STATE_NAME);
-        const names = [MASTER_NAME, MASTER_STATUS_NAME, ROLLER_NAME, STATUS_NAME];
+        const names = [MASTER_NAME, MASTER_STATUS_NAME, ROLLER_NAME, STATUS_NAME, ACCEL_NAME];
         names.forEach((name) => { this._components[name] = rhmi.getByName(name); });
         if (!this._state || names.some((name) => !this._components[name])) {
             return Promise.reject(new Error('uiDescription lacks the Automations page'));
@@ -90,6 +95,9 @@ class AutomationsApp extends OnlineApp {
                 /* no id: action events only */
             }
         });
+        /* the HMI moves the drop-down's choice itself; the backend's state
+         * then decides what it shows */
+        this._components[ACCEL_NAME].on('action', (ev) => this._onAccel(ev && ev.row));
         /* some HMIs deliver presses only as the application's userEvent */
         rhmi.on('userEvent', (ev) => {
             const name = ev && ev.eventType === 'ACTION' && byId[Number(ev.sourceId)];
@@ -155,6 +163,24 @@ class AutomationsApp extends OnlineApp {
         logger.info(`set ${feature} ${!view.checked} (id ${id})`);
     }
 
+    _onAccel(row) {
+        const now = Date.now();
+        if (now - (this._lastPress[ACCEL_NAME] || 0) < PRESS_DEDUPE_MS) {
+            return;
+        }
+        this._lastPress[ACCEL_NAME] = now;
+        delete this._written[`${ACCEL_NAME}:selected`];
+        const level = ACCEL_LEVELS[Number(row)];
+        const view = accelView(this._client.state);
+        if (!view.available || !level) {
+            logger.info(`${ACCEL_NAME} item ${row} picked while unavailable or unknown; ignored`);
+            this._render();
+            return;
+        }
+        const id = this._client.setAcceleration(level);
+        logger.info(`set rollerRemap acceleration ${level} (id ${id})`);
+    }
+
     _render() {
         if (!this._rhmiReady) {
             return;
@@ -162,6 +188,16 @@ class AutomationsApp extends OnlineApp {
         const state = this._client.state;
         this._renderBox(MASTER_NAME, MASTER_STATUS_NAME, masterView(state));
         this._renderBox(ROLLER_NAME, STATUS_NAME, rollerView(state));
+        this._renderAccel(accelView(state));
+    }
+
+    /* The drop-down has no setEnabled in the oap-sdk, only the property;
+     * its choice is the component's SelectedItem cell. */
+    _renderAccel(view) {
+        const dd = this._components[ACCEL_NAME];
+        this._write(`${ACCEL_NAME}:enabled`, view.available, (v) =>
+            (dd.setEnabled ? dd.setEnabled(v) : dd.setProperty('Enabled', v ? 1 : 0, 'UInt')));
+        this._write(`${ACCEL_NAME}:selected`, view.selected, (v) => dd.setValue('SelectedItem', v, 'UInt'));
     }
 
     _renderBox(boxName, statusName, view) {
@@ -212,4 +248,4 @@ class AutomationsApp extends OnlineApp {
     }
 }
 
-module.exports = { AutomationsApp, STATE_NAME, ROLLER_NAME, STATUS_NAME, MASTER_NAME, MASTER_STATUS_NAME };
+module.exports = { AutomationsApp, STATE_NAME, ROLLER_NAME, STATUS_NAME, MASTER_NAME, MASTER_STATUS_NAME, ACCEL_NAME };

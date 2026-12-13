@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Automations backend: runs roller-remap-helper as a child process while the feature is on, restarts it with
-// backoff, and turns its stderr into a phase: 'stopped', 'starting', 'active', 'backoff'.
+// backoff, and turns its stderr into a phase: 'stopped', 'starting', 'active', 'backoff'. Commands go to the helper's
+// stdin (send(); the helper reads it with --control-stdin); its "acceleration LEVEL" line sets `acceleration`.
 // Node 8 compatible.
 'use strict';
 
@@ -19,7 +20,7 @@ class HelperRunner extends EventEmitter {
   constructor(opts) {
     super();
     this.cmd = opts.cmd;
-    this.args = opts.args || [];
+    this.args = opts.args || [];   // an array, or a function returning one (called at each start)
     this.env = opts.env;
     this.log = opts.log || function () {};
     this.o = Object.assign({}, DEFAULTS, opts.timing || {});
@@ -30,6 +31,7 @@ class HelperRunner extends EventEmitter {
     this.lastError = '';
     this.timer = null;
     this.startedAt = 0;
+    this.acceleration = null;  // the level the running helper last confirmed; null while none runs
   }
 
   get failing() { return this.failures >= this.o.errorAfter; }
@@ -53,12 +55,14 @@ class HelperRunner extends EventEmitter {
     if (!this.wanted || this.child) return;
     let child;
     try {
-      child = childProcess.spawn(this.cmd, this.args, { env: this.env, stdio: ['ignore', 'ignore', 'pipe'] });
+      const args = typeof this.args === 'function' ? this.args() : this.args;
+      child = childProcess.spawn(this.cmd, args, { env: this.env, stdio: ['pipe', 'ignore', 'pipe'] });
     } catch (e) {
       this.onExit(null, null, 'spawn failed: ' + e.message);
       return;
     }
     this.child = child;
+    child.stdin.on('error', () => { /* the helper is gone; its exit is handled below */ });
     this.startedAt = Date.now();
     this.log('helper: started pid ' + child.pid);
     this.setPhase('starting');
@@ -79,16 +83,28 @@ class HelperRunner extends EventEmitter {
     const finish = (code, signal, err) => {
       if (done) return;
       done = true;
-      if (child === this.child) this.child = null;
+      if (child === this.child) { this.child = null; this.acceleration = null; }
       this.onExit(code, signal, err || lastLine, child.stopRequested === true);
     };
     child.on('error', (e) => finish(null, null, 'spawn failed: ' + e.message));
     child.on('exit', (code, signal) => finish(code, signal));
   }
 
+  // One command line to the running helper; false if none runs (the next start gets the settings as arguments).
+  send(line) {
+    const c = this.child;
+    if (!c || !c.stdin || c.stdin.destroyed || c.stopRequested) return false;
+    c.stdin.write(line + '\n');
+    return true;
+  }
+
   onLine(line) {
     this.log('helper: ' + line);
-    if (/CommandControl available/.test(line)) {
+    const a = /: acceleration (off|low|medium|high)$/.exec(line);
+    if (a) {
+      this.acceleration = a[1];
+      this.emit('change');
+    } else if (/CommandControl available/.test(line)) {
       this.failures = 0;
       this.lastError = '';
       this.setPhase('active');

@@ -39,7 +39,12 @@ function staticChecks() {
     const ids = (XML.match(/<component id="(\d+)" type="(\w+)"/g) || []).map((s) => s.match(/id="(\d+)" type="(\w+)"/).slice(1).join(' '));
     assert.deepStrictEqual(ids, Object.keys(c.components).map((id) => `${id} ${c.components[id].type}`), 'xml and uiDescription agree');
     assert.deepStrictEqual(Object.keys(c.components).map((id) => c.components[id].name),
-        ['autoTitle', 'autoMaster', 'autoMasterStatus', 'autoHeadWheel', 'autoRoller', 'autoRollerStatus']);
+        ['autoTitle', 'autoMaster', 'autoMasterStatus', 'autoHeadWheel', 'autoRoller', 'autoRollerStatus', 'autoRollerAccel']);
+    assert(/id="23" type="dropDownMenu" widget="LT_DropDownMenu_1Row_2Col3070">\s*<property id="2" value="1"\/>\s*<property id="3" value="3"\/>/.test(XML),
+        'acceleration: the native drop-down (as in Waze on cluster), visible and focusable');
+    const dd = c.components['23'];
+    assert.deepStrictEqual([dd.cells.HeaderText.value, dd.rows.map((r) => r.ItemText.value), dd.cells.SelectedItem.value, dd.properties.Enabled.value],
+        ['Volume acceleration', ['Off', 'Low', 'Medium', 'High'], 2, 0], 'items in ACCEL_LEVELS order, Medium shown, greyed until a state');
     assert(/id="11" type="checkBox" widget="LT_CheckBox_1Row"/.test(XML), 'master checkbox first');
     assert(/id="12" type="label" widget="LT_Label_1Row">\s*<property id="2" value="0"\/>/.test(XML), 'master status hidden at start');
     assert(/id="21" type="checkBox" widget="LT_CheckBox_1Row"/.test(XML));
@@ -51,7 +56,7 @@ function staticChecks() {
     const pkg = JSON.parse(fs.readFileSync(path.join(PKG, 'package.json'), 'utf8'));
     assert.strictEqual(pkg.name, MANIFEST.id);
     assert.strictEqual(pkg.version, MANIFEST.version);
-    ok('UI description: master checkbox and its hidden status row first, then header, roller checkbox, status line; entry point "Automations" with icon');
+    ok('UI description: master checkbox and its hidden status row first, then header, roller checkbox, status line, "Volume acceleration" drop-down (Off/Low/Medium/High); entry point "Automations" with icon');
 }
 
 async function main() {
@@ -77,6 +82,8 @@ async function main() {
     assert.strictEqual(roller.checked(), false);
     assert.strictEqual(status.text(), 'Automations service not running');
     assert.strictEqual(status.visible, true);
+    const accel = sdk.byName.autoRollerAccel;
+    assert.strictEqual(accel.enabled, false, 'drop-down greyed without a backend');
     roller.press();
     await wait(30);
     assert.strictEqual(roller.checked(), false, 'a press while greyed is written back');
@@ -148,6 +155,29 @@ async function main() {
     assert(sdk.logs.some((l) => /not JSON/.test(l)));
     ok('a line that is not JSON is logged and ignored; showing the page sends get');
 
+    // 7b. volume acceleration drop-down
+    assert.strictEqual(accel.enabled, false, 'a backend without acceleration (older) leaves the drop-down greyed');
+    be2.push({ enabled: true, status: 'active', acceleration: 'medium', accelerationApplied: 'medium' });
+    await until('drop-down enabled, Medium', () => accel.enabled && accel.shown() === 'Volume acceleration: Medium');
+    ok('state with acceleration medium: drop-down enabled, shows "Volume acceleration: Medium"');
+    accel.pick(3);
+    await until('acceleration set', () => be2.received.some((l) => /"acceleration"/.test(l)));
+    const aset = JSON.parse(be2.received.filter((l) => /"acceleration"/.test(l))[0]);
+    assert.deepStrictEqual([aset.cmd, aset.feature, aset.acceleration, aset.enabled, typeof aset.id], ['set', 'rollerRemap', 'high', undefined, 'number']);
+    await until('High from the state', () => be2.state.rollerRemap.acceleration === 'high' && accel.cells.SelectedItem === 3);
+    ok(`picking High sends ${JSON.stringify(aset)}; the pushed state keeps High`);
+    be2.push({ acceleration: 'low' });
+    await until('Low written', () => accel.shown() === 'Volume acceleration: Low');
+    ok('a pushed level (changed elsewhere) is written to the drop-down');
+    be2.push({ enabled: false, status: 'off' });
+    await wait(450);
+    accel.pick(0);
+    await until('off sent while roller off', () => be2.received.some((l) => /"acceleration":"off"/.test(l)));
+    await until('Off shown', () => accel.shown() === 'Volume acceleration: Off' && accel.enabled);
+    ok('roller off: the drop-down stays usable (the level is kept for the next start)');
+    be2.push({ enabled: true, status: 'active', acceleration: 'medium' });
+    await until('medium again', () => accel.shown() === 'Volume acceleration: Medium');
+
     // 8. master switch
     const master = sdk.byName.autoMaster;
     const mstatus = sdk.byName.autoMasterStatus;
@@ -170,6 +200,13 @@ async function main() {
     assert.strictEqual(be2.received.filter((l) => /"feature":"rollerRemap"/.test(l)).length, nSet, 'no set while master off');
     assert.strictEqual(roller.checked(), true, 'the kept tick is written back');
     ok('a press on the greyed roller sends nothing and the kept tick stays');
+    assert.strictEqual(accel.enabled, false, 'drop-down greyed while master is off');
+    const nAccel = be2.received.filter((l) => /"acceleration"/.test(l)).length;
+    await wait(450);
+    accel.pick(1);
+    await until('Medium written back', () => accel.shown() === 'Volume acceleration: Medium');
+    assert.strictEqual(be2.received.filter((l) => /"acceleration"/.test(l)).length, nAccel, 'no acceleration set while master off');
+    ok('master off: the drop-down is greyed; an item picked anyway sends nothing and the kept level is written back');
     be2.push({ status: 'master-off' }, { enabled: false, hookLoaded: false, restartNeeded: false });
     await until('fully off', () => !mstatus.visible && !roller.enabled && status.text() === 'Automations are off');
     ok('master off after restart (hook not loaded): no restart line');

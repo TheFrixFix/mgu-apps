@@ -58,6 +58,11 @@ class BackendClient extends EventEmitter {
         return this._send({ cmd: 'set', id: this._nextId++, feature: feature, enabled: !!enabled });
     }
 
+    /* Sends {"cmd":"set","feature":"rollerRemap","acceleration":level}; its id, or null while not connected. */
+    setAcceleration(level) {
+        return this._send({ cmd: 'set', id: this._nextId++, feature: 'rollerRemap', acceleration: level });
+    }
+
     get() {
         return this._send({ cmd: 'get', id: this._nextId++ });
     }

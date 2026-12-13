@@ -224,16 +224,22 @@ start=$(date +%s)
 export ROLLER_TEST_HELPER=$T/helper; sh -s 2 2 < "$V/roller-test.sh" > "$T/rt" 2> "$T/rte"
 took=$(( $(date +%s) - start ))
 check "roller-test.sh 2 2: ends by itself in about 4 s" "[ $took -ge 3 ] && [ $took -le 8 ] && grep -q 'roller-test end' '$T/rt'" "$T/rt"
-check "  ...saw the hook and inputgate, passed the HMI's uid to the helper" "grep -q 'hook in the HMI: yes; mgu-inputgate.so: yes' '$T/rt' && grep -q 'listening (--verbose --uid 5000)' '$T/rt'" "$T/rt"
+check "  ...saw the hook and inputgate, passed the HMI's uid to the helper" "grep -q 'hook in the HMI: yes; mgu-inputgate.so: yes' '$T/rt' && grep -q 'listening (--verbose --accel off --uid 5000)' '$T/rt'" "$T/rt"
 check "  ...both subscriptions and the helper's lines in one stream" "grep -q 'ev 0xb505' '$T/rt' && grep -q 'ev 0xb020' '$T/rt' && grep -q 'helper stopped (exit 0)' '$T/rt'" "$T/rt"
 sleep 1
 check "  ...nothing of it left running, and /run/roller-remap removed" "! ps | grep -v grep | grep -q -E 'hmictl sub|$T/helper' && [ ! -e $R/run/roller-remap ] && grep -q 'roller-remap: gone' '$T/rt'"
+sh -s 1 1 medium < "$V/roller-test.sh" > "$T/rt" 2> "$T/rte"
+check "roller-test.sh 1 1 medium: the helper gets --accel medium" "grep -q 'listening (--verbose --accel medium --uid 5000)' '$T/rt' && grep -q 'roller-test end' '$T/rt'" "$T/rt"
+sh -s 1 1 max < "$V/roller-test.sh" > "$T/rt" 2> "$T/rte"; rc=$?
+check "  ...an unknown level: refused, exit 2, nothing started" "[ $rc -eq 2 ] && grep -q 'acceleration must be' '$T/rt' && ! grep -q listening '$T/rt'" "$T/rt"
+sleep 1
 mkdir -p "$R/run"
 start=$(date +%s)
 sh -s 60 < "$V/backend-run.sh" > "$T/br" 2> "$T/bre"
 took=$(( $(date +%s) - start ))
 check "backend-run.sh 60: the real automations.js on Node 8, ends by itself in about 63 s" "[ $took -ge 60 ] && [ $took -le 75 ] && grep -q 'backend stopped' '$T/br'" "$T/br"
 check "  ...rollerRemap on: helper started and reached the AudioManager (active)" "grep -q '\"status\":\"active\"' '$T/br'" "$T/br"
+check "  ...with the default acceleration, medium, passed to the helper" "grep -q '\"acceleration\":\"medium\"' '$T/br' && grep -q 'listening (--accel medium --control-stdin)' '$T/br'" "$T/br"
 check "  ...master off wrote the flag file, master on removed it" "grep -q 'flag after master off: .*hook-disabled' '$T/br' && grep -q 'flag after master on: none' '$T/br'" "$T/br"
 check "  .../run left clean, nothing running" "grep -q 'left in /run: nothing' '$T/br' && ! ps | grep -v grep | grep -q -E 'automations.js|$T/helper'" "$T/br"
 unset ROLLER_TEST_HELPER

@@ -14,7 +14,7 @@ The contract between the **Automations app** (`apps/automations/`, the iDrive UI
 On connect, and to every client after any change (coalesced, at most every 100 ms), the **whole state**:
 
 ```json
-{"state":{"version":1,"master":{"enabled":true,"hookLoaded":true,"restartNeeded":false},"rollerRemap":{"enabled":true,"status":"active","detail":""}}}
+{"state":{"version":1,"master":{"enabled":true,"hookLoaded":true,"restartNeeded":false},"rollerRemap":{"enabled":true,"status":"active","detail":"","acceleration":"medium","accelerationApplied":"medium"}}}
 ```
 
 | Field | Meaning |
@@ -26,6 +26,8 @@ On connect, and to every client after any change (coalesced, at most every 100 m
 | `rollerRemap.enabled` | the user's setting, persisted by the backend (survives restarts) |
 | `rollerRemap.status` | what is actually happening, below |
 | `rollerRemap.detail` | short English text for logs or a status line; may be empty |
+| `rollerRemap.acceleration` | the user's acceleration level for the roller's volume steps, persisted: `off`, `low`, `medium` (default; also for a settings file without it or with an unknown level) or `high`. What each level does: `native/roller-remap/src/accel.h` and the workspace's `car-docs/steering-wheel-remap.md` |
+| `rollerRemap.accelerationApplied` | the level the running helper last confirmed (its `acceleration LEVEL` log line), or `null` while no helper runs. Differs from `acceleration` only for the moment a change takes to reach the helper |
 
 `status` values:
 
@@ -51,12 +53,14 @@ Replies to commands:
 {"cmd":"get","id":1}
 {"cmd":"set","id":2,"feature":"rollerRemap","enabled":false}
 {"cmd":"set","id":3,"feature":"master","enabled":false}
+{"cmd":"set","id":4,"feature":"rollerRemap","acceleration":"high"}
 ```
 
 - `id` is optional, echoed in the reply.
 - `get` makes the backend send a fresh `state` line (and the reply).
 - `set` changes the setting; the new `state` follows. Setting the current value is fine (`ok:true`).
 - `set` of a feature while the master switch is off is refused: `ok:false`, `error:"master off"`.
+- `acceleration` (only with `rollerRemap`) sets the level; `enabled` may then be left out, or sent in the same line. A level other than the four: `ok:false`, `error:"acceleration must be one of off, low, medium, high"`. Allowed while the feature is off (kept for its next start).
 - Unknown commands or features: `ok:false`, connection stays open. A line that isn't JSON: ignored and logged.
 
 ## How the backend carries out the master switch
@@ -67,6 +71,7 @@ Replies to commands:
 
 ## How the backend carries out `rollerRemap`
 
-- **On:** runs `roller-remap-helper` (`native/roller-remap/`) as a child process, restarts it with backoff if it exits. The helper listens on `/run/roller-remap/roller.sock`; the HMI hook sends roller turns there and steps the volume through it.
+- **On:** runs `roller-remap-helper --accel <acceleration> --control-stdin` (`native/roller-remap/`) as a child process, restarts it with backoff if it exits. The helper listens on `/run/roller-remap/roller.sock`; the HMI hook sends roller turns there and steps the volume through it.
+- **Acceleration changed while the helper runs:** the backend writes `accel <level>` to the helper's stdin; the helper switches at once (no restart) and logs `acceleration <level>`, which becomes `accelerationApplied`.
 - **Off:** stops the helper (SIGTERM). Its socket disappears, and the HMI hook passes roller turns to the HMI again: **no HMI restart is needed either way.**
 - **`no-hook`:** the hook is loaded when `/proc/<HmiMain3D pid>/maps` lists `libroller-remap-hook.so`.

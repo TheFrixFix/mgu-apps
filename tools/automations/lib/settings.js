@@ -6,7 +6,10 @@
 const fs = require('fs');
 const path = require('path');
 
-const DEFAULTS = { version: 1, master: { enabled: true }, rollerRemap: { enabled: false } };
+// rollerRemap.acceleration: the roller's volume acceleration (native/roller-remap/src/accel.h), one of LEVELS.
+const LEVELS = ['off', 'low', 'medium', 'high'];
+const DEFAULT_ACCELERATION = 'medium';
+const DEFAULTS = { version: 1, master: { enabled: true }, rollerRemap: { enabled: false, acceleration: DEFAULT_ACCELERATION } };
 
 function mkdirp(dir) {
   if (fs.existsSync(dir)) return;
@@ -33,6 +36,8 @@ function load(file, log) {
   if (!s || typeof s !== 'object' || Array.isArray(s)) s = {};
   if (!s.rollerRemap || typeof s.rollerRemap !== 'object') s.rollerRemap = {};
   s.rollerRemap.enabled = s.rollerRemap.enabled === true;
+  // files from before acceleration, or with a level this version doesn't know: the default
+  if (LEVELS.indexOf(s.rollerRemap.acceleration) < 0) s.rollerRemap.acceleration = DEFAULT_ACCELERATION;
   // files from before the master switch have no master: on
   if (!s.master || typeof s.master !== 'object') s.master = {};
   s.master.enabled = s.master.enabled !== false;
@@ -82,4 +87,5 @@ function syncDir(dir) {
   } catch (e) { /* best effort */ }
 }
 
-module.exports = { load: load, save: save, writeFlag: writeFlag, removeFlag: removeFlag, mkdirp: mkdirp, DEFAULTS: DEFAULTS };
+module.exports = { load: load, save: save, writeFlag: writeFlag, removeFlag: removeFlag, mkdirp: mkdirp, DEFAULTS: DEFAULTS,
+  LEVELS: LEVELS, DEFAULT_ACCELERATION: DEFAULT_ACCELERATION };
