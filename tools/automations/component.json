@@ -2,8 +2,8 @@
   "id": "automations",
   "kind": "tool",
   "version": "0.1.0",
-  "title": "Automations",
-  "description": "DRAFT, untested on the car. The service behind the Automations app: the steering-wheel roller steps the volume like the center-console knob (needs the HMI hook, loaded at the next head-unit start).",
+  "title": "Automations service",
+  "description": "The service behind the Automations app: the steering-wheel roller steps the volume like the center-console knob, with volume acceleration. Needs the roller hook (Automations: roller hook), loaded at the next head-unit start.",
   "optional": true,
   "uninstallable": true,
   "mguHmi": ["ID7"],
@@ -14,17 +14,14 @@
     { "path": "lib/helper.js", "from": "lib/helper.js", "mode": "0644" },
     { "path": "lib/hook.js", "from": "lib/hook.js", "mode": "0644" },
     { "path": "lib/server.js", "from": "lib/server.js", "mode": "0644" },
-    { "path": "roller-remap-helper", "from": "../../native/roller-remap/build/roller-remap-helper", "mode": "0755" },
-    { "path": "libroller-remap-hook.so", "from": "../../native/roller-remap/build/libroller-remap-hook.so", "mode": "0755" },
-    { "path": "guard.sh", "from": "preload/guard.sh", "mode": "0755" }
+    { "path": "roller-remap-helper", "from": "prebuilt/roller-remap-helper", "mode": "0755" }
   ],
   "units": [
-    { "name": "automations.service", "from": "systemd/automations.service" },
-    { "name": "automations-hook-guard.service", "from": "preload/automations-hook-guard.service" },
-    { "name": "automations-hook-check.service", "from": "preload/automations-hook-check.service" }
+    { "name": "automations.service", "from": "systemd/automations.service" }
   ],
   "dropins": [
-    { "unit": "hmi.service", "name": "zzz-automations-hook.conf", "from": "preload/hmi.service.d-zzz-automations-hook.conf" }
+    { "unit": "automations-roller-hook-guard.service", "name": "automations-before-inputgate.conf",
+      "from": "systemd/automations-roller-hook-guard.service.d-automations-before-inputgate.conf" }
   ],
   "enable": [
     { "unit": "automations.service", "target": "multi-user.target" }

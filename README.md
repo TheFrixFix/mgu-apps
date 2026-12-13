@@ -6,13 +6,35 @@ My own apps and tools for the car (BMW M440i, MGU head unit, iDrive 7, firmware 
 |---|---|
 | `apps/automations/` | **Automations**, the iDrive app: native BMW menus (like Maps on cluster). A master switch, and the steering-wheel roller as the volume knob with its volume acceleration (Off / Low / Medium / High) |
 | `tools/automations/` | the Automations backend: a root service that keeps the settings and runs the features |
-| `tools/automations/visit/` | the hand install and uninstall for the first car test of the roller remap, and the two scripts run by hand at that visit |
+| `tools/automations/visit/` | the hand install and uninstall used for the first car test of the roller remap (visit 4), and the two scripts run by hand at that visit. Kept as files; the Store never installs them |
+| `tools/automations/prebuilt/roller-remap-helper` | the volume helper, built from `native/roller-remap/` and committed so the Store can install it |
 | `native/roller-remap/` | the roller remap: an HMI preload (`libroller-remap-hook.so`) and the volume helper (`roller-remap-helper`) |
+| `native/roller-remap/prebuilt/` | the committed hook (the Store's preload tool `automations-roller-hook`), `SHA256SUMS` for both binaries, and how they are built |
+| `mgu-repo.json` | the mgu-store's index of this repo: what the Store offers when the repo is added as a source |
 | `docs/automations-protocol.md` | the contract between the app and the backend |
 
 Research, car facts and the issue trackers stay in the workspace: `../car-docs/`, `../research/`, `../.scratch/steering-roller-remap/`.
 
-Nothing here has been installed on the car.
+The roller remap was installed by hand once, for its first car test (visit 4), and removed the same day. The Store install below is not yet car-tested.
+
+## Installing from the mgu-store
+
+The repo is a GitHub source for the mgu-store (IterioDev's Store app on the head unit). It needs a unit that already has the Store and mgu-inputgate.
+
+1. Store → Sources → **Add source**: `TheFrixFix/thefrixfix-car-apps-dev`, channel **Branch** `main`.
+2. Install **Automations** (`luca_automations`). The Store pulls in the backend, **Automations service** (`automations`), which it requires.
+3. Optionally install **Automations: roller hook** (`automations-roller-hook`), the HMI preload that lets the roller act as the volume knob. It loads only at the next head-unit start: Store → **Restart now**.
+4. In the app, switch Automations on.
+
+What the Store does with each, from `mgu-repo.json` and `tools/automations/component.json`:
+- **The app** is built on the unit from `apps/automations/` (`build: unit`).
+- **The backend** gets the files `component.json` lists (the Node service, and the helper from `tools/automations/prebuilt/`), `automations.service`, and one ordering drop-in for the hook's guard (below).
+- **The hook** is a Store preload tool: the Store packs only `libroller-remap-hook.so` and writes its own guard (`automations-roller-hook-guard.service`, a check unit, and the HMI drop-in `zz-automations-roller-hook.conf`). Two failed head-unit starts in a row (`strikes: 2`) and the guard leaves the hook out; it counts a start as good once the HMI has run `healthySeconds: 60`, checked `checkAfterSeconds: 120` after boot. Two strikes stay below the deploy tool's safe mode, which needs three.
+- **Next to mgu-inputgate.** The Store's guard reads only `Environment=` lines for another preload, not inputgate's `EnvironmentFile=`, and the last `LD_PRELOAD` wins. So the hook's id sorts before inputgate's drop-in, and the backend's drop-in orders the hook's guard before inputgate's: inputgate's guard then writes both libraries, the hook first, inputgate second. Both stay loaded.
+
+Removing: uninstall the three in the Store (the hook first), then restart the head unit; the hook stays in the running HMI until then. The Store's removal leaves nothing behind (`../research/docs/store-tool-lifecycle.md`). The hand-install tooling (`tools/automations/visit/`, its `guard.sh` and units) is never part of a Store install.
+
+**Rebuilding the binaries.** After a change in `native/roller-remap/`, run `native/roller-remap/build.sh prebuilt` and commit both binaries with `SHA256SUMS`; `build.sh test` fails while the committed binaries differ from a fresh build (`native/roller-remap/prebuilt/README.md`).
 
 ## License
 

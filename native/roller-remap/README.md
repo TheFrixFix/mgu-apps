@@ -26,8 +26,17 @@ On the Mac, with Docker (colima) running:
 
 ```
 ./build.sh          # build/libroller-remap-hook.so, build/roller-remap-helper
-./build.sh test     # plus every test
+./build.sh test     # plus every test, then check-prebuilt
+./build.sh prebuilt # rebuild and commit-ready: copies both binaries to the prebuilt folders, writes SHA256SUMS
+./build.sh check-prebuilt  # a fresh build must match the committed binaries and SHA256SUMS
 ```
+
+**Prebuilt binaries.** The mgu-store installs binaries, it does not build them, so both are committed:
+`prebuilt/libroller-remap-hook.so` (the Store's preload tool `automations-roller-hook`, path in `../../mgu-repo.json`)
+and `../../tools/automations/prebuilt/roller-remap-helper` (packed with the backend). `prebuilt/SHA256SUMS` lists
+both. The build is reproducible (same sha256 from a fresh build folder), so `check-prebuilt` rebuilds into a
+scratch folder and fails if a committed binary is stale; `./build.sh test` runs it last. After any source change:
+`./build.sh prebuilt`, then commit the two binaries and `SHA256SUMS` with it (`prebuilt/README.md`).
 
 `build.sh` runs `make` in an Ubuntu 18.04 amd64 image (`docker/Dockerfile`: gcc 7.5, glibc 2.27, as the car),
 with a time limit (`TEST_TIMEOUT`, default 600 s; each test has its own), `--rm`, and removes the container if
@@ -47,6 +56,7 @@ Tests (`make test`):
 
 ## Status
 
-Bench-tested only (2026-12-12: 117/117 checks pass; acceleration added after visit 4). The `volumeStep` call itself was car-tested by hand; the
-hook and helper have not run on the car. Installing the preload is issue 09: `tools/automations/preload/` and the
-hand install in `tools/automations/visit/` (bench-tested; first car install planned for visit 4).
+Bench-tested (2026-12-12: 117/117 checks pass, plus `check-prebuilt`). Car-tested once by hand at visit 4
+(2026-12-13): the hook loaded beside inputgate and the roller stepped the volume 1:1; acceleration was added after.
+Installing through the mgu-store (`../../mgu-repo.json`, issue 11 in the workspace) is bench-tested and planned for
+visit 5; the hand install (`tools/automations/preload/`, `tools/automations/visit/`) is kept as files only.

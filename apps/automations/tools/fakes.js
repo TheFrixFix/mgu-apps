@@ -67,7 +67,7 @@ class FakeBackend extends EventEmitter {
             const loaded = this.state.master.hookLoaded;
             const r = this.state.rollerRemap;
             this.push({ status: !m.enabled ? 'master-off' : (!r.enabled ? 'off' : (loaded ? 'starting' : 'no-hook')) },
-                { enabled: m.enabled, hookLoaded: loaded, restartNeeded: m.enabled !== loaded });
+                { enabled: m.enabled, hookLoaded: loaded, restartNeeded: m.enabled && !loaded });
         } else if (m.cmd === 'set' && m.feature === 'rollerRemap' && !this.state.master.enabled) {
             this._send(sock, { ok: false, id: m.id, error: 'master off' });
         } else if (m.cmd === 'set' && m.feature === 'rollerRemap' && m.acceleration !== undefined) {

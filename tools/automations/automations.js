@@ -58,7 +58,7 @@ function getState() {
   const r = rollerStatus();
   const m = settings.master.enabled;
   const rr = settings.rollerRemap;
-  return { version: 1, master: { enabled: m, hookLoaded: hook.loaded, restartNeeded: m !== hook.loaded },
+  return { version: 1, master: { enabled: m, hookLoaded: hook.loaded, restartNeeded: m && !hook.loaded },
     rollerRemap: { enabled: rr.enabled, status: r.status, detail: r.detail, acceleration: rr.acceleration, accelerationApplied: helper.acceleration } };
 }
 

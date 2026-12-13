@@ -19,9 +19,9 @@ On connect, and to every client after any change (coalesced, at most every 100 m
 
 | Field | Meaning |
 |---|---|
-| `master.enabled` | the **master switch**, persisted. Off: every automation stops at once and the HMI hook is left out at the next head-unit start. Disables everything without uninstalling. The features' own settings are kept and come back when it is switched on again |
+| `master.enabled` | the **master switch**, persisted. Off: every automation stops at once, and the car behaves as stock right away (the loaded HMI hook passes everything on). Disables everything without uninstalling; to take the hook out of the HMI too, remove the hook ("Automations: roller hook") in the Store. The features' own settings are kept and come back when it is switched on again |
 | `master.hookLoaded` | the HMI hook is loaded right now (`/proc/<HmiMain3D pid>/maps` lists `libroller-remap-hook.so`) |
-| `master.restartNeeded` | `master.enabled != master.hookLoaded`: off but the hook is still loaded (it unloads at the next restart; until then it passes everything on, so the car already behaves as stock), or on but the hook isn't loaded yet |
+| `master.restartNeeded` | `master.enabled && !master.hookLoaded`: on, but the hook isn't loaded yet (installed since the last head-unit start, or left out by its boot guard). Off with the hook loaded needs no restart: the hook passes everything on |
 | `version` | protocol version, `1` |
 | `rollerRemap.enabled` | the user's setting, persisted by the backend (survives restarts) |
 | `rollerRemap.status` | what is actually happening, below |
@@ -65,9 +65,12 @@ Replies to commands:
 
 ## How the backend carries out the master switch
 
-- **Off:** stops every feature's process (the roller helper), then creates the flag file **`/var/opt/automations/hook-disabled`** (atomically; synced). The boot guard (`tools/automations/preload/guard.sh boot`) leaves the hook out of the HMI while that file exists. Until the restart the loaded hook passes everything on, because the helper is stopped.
+- **Off:** stops every feature's process (the roller helper), then creates the flag file **`/var/opt/automations/hook-disabled`** (atomically; synced). The loaded hook passes everything on, because the helper is stopped.
 - **On:** removes the flag file, starts the features that are enabled. If the hook isn't loaded yet, `rollerRemap` reports `no-hook` until the next head-unit start.
-- **Only the master switch decides whether the hook loads at boot.** A feature switched off leaves the hook loaded (switching it on again needs no restart).
+- **Whether the hook loads at boot** depends on how it was installed:
+  - **From the Store** (the hook is the preload tool `automations-hook` of `mgu-repo.json`): the Store's own boot guard loads it whenever it is installed and its strikes allow; the flag file plays no part. Removing the hook in the Store takes it out at the next start.
+  - **The hand install** (`tools/automations/visit/`, visit 4 only): its guard (`tools/automations/preload/guard.sh boot`) leaves the hook out while the flag file exists.
+- A feature switched off leaves the hook loaded (switching it on again needs no restart).
 
 ## How the backend carries out `rollerRemap`
 

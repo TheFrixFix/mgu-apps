@@ -330,7 +330,8 @@ test('master off: helper stopped, then flag written; status master-off with the 
   assert.deepStrictEqual(fs.readdirSync(path.dirname(t.b.flag)).sort(), ['hook-disabled', 'settings.json']);
   const saved = JSON.parse(fs.readFileSync(t.b.settings, 'utf8'));
   assert.deepStrictEqual([saved.master.enabled, saved.rollerRemap.enabled], [false, true]);
-  await waitFor(() => c.last().master.restartNeeded === true, 'restartNeeded (off, hook still loaded)');
+  await waitFor(() => c.last().master.enabled === false, 'master off in the state');
+  assert.deepStrictEqual(c.last().master, { enabled: false, hookLoaded: true, restartNeeded: false }, 'off with the hook loaded needs no restart (it passes everything on)');
 });
 
 test('master off refuses feature sets; master on removes the flag and restarts the helper', async (t) => {
@@ -353,7 +354,7 @@ test('master off refuses feature sets; master on removes the flag and restarts t
   assert.deepStrictEqual(c.last().master, { enabled: true, hookLoaded: true, restartNeeded: false });
 });
 
-test('restartNeeded both ways from the HMI maps', async (t) => {
+test('restartNeeded only while on and the hook is not loaded', async (t) => {
   setMaps(t.proc, false);
   await t.b.start();
   const c = t.client();
@@ -362,9 +363,10 @@ test('restartNeeded both ways from the HMI maps', async (t) => {
   setMaps(t.proc, true);
   await waitFor(() => c.last().master.restartNeeded === false, 'on, hook loaded');
   c.send({ cmd: 'set', id: 1, feature: 'master', enabled: false });
-  await waitFor(() => c.last().master.enabled === false && c.last().master.restartNeeded === true, 'off, hook loaded');
+  await waitFor(() => c.last().master.enabled === false, 'off, hook loaded');
+  assert.deepStrictEqual(c.last().master, { enabled: false, hookLoaded: true, restartNeeded: false });
   setMaps(t.proc, false);
-  await waitFor(() => c.last().master.restartNeeded === false, 'off, hook gone');
+  await waitFor(() => c.last().master.hookLoaded === false, 'off, hook gone');
   assert.deepStrictEqual(c.last().master, { enabled: false, hookLoaded: false, restartNeeded: false });
 });
 

@@ -5,7 +5,9 @@
 //
 //   node tools/automations/visit/bundle.js        (after native/roller-remap/build.sh)
 //
-// The files and their modes follow component.json (the Store version of the tool); the version is component.json's.
+// The version is component.json's (the Store version of the tool), and so are the modes of the files it lists. The
+// hook and guard.sh are this hand install's own: the Store installs the hook as its own preload tool
+// (mgu-repo.json, automations-roller-hook) behind its own guard, so component.json lists neither.
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -28,10 +30,14 @@ const ETC = [
   ['automations-hook-check.service', path.join(TOOL, 'preload/automations-hook-check.service')],
   ['zzz-automations-hook.conf', path.join(TOOL, 'preload/hmi.service.d-zzz-automations-hook.conf')],
 ];
-// component.json must agree on the modes (one source of truth for the Store version)
+// component.json must agree on the modes of the files it lists (one source of truth for the Store version)
+const HAND_ONLY = ['libroller-remap-hook.so', 'guard.sh'];
 FILES.forEach(([rel, , mode]) => {
   const c = comp.files.find((f) => f.path === rel);
-  if (!c || c.mode !== mode) { console.error('bundle: ' + rel + ' is ' + (c ? 'mode ' + c.mode : 'missing') + ' in component.json'); process.exit(1); }
+  if (HAND_ONLY.indexOf(rel) >= 0 ? c : (!c || c.mode !== mode)) {
+    console.error('bundle: ' + rel + (HAND_ONLY.indexOf(rel) >= 0 ? ' must not be in component.json (hand install only)' : ' is ' + (c ? 'mode ' + c.mode : 'missing') + ' in component.json'));
+    process.exit(1);
+  }
 });
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const entry = (src, mode) => {

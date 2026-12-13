@@ -189,10 +189,9 @@ async function main() {
     await until('master set', () => be2.received.some((l) => /"feature":"master"/.test(l)));
     const mset = JSON.parse(be2.received.filter((l) => /"feature":"master"/.test(l))[0]);
     assert.deepStrictEqual([mset.cmd, mset.feature, mset.enabled], ['set', 'master', false]);
-    await until('master off view', () => !master.checked() && mstatus.visible &&
-        mstatus.text() === 'Fully off after the next head-unit restart' &&
+    await until('master off view', () => !master.checked() && !mstatus.visible &&
         !roller.enabled && roller.checked() && status.text() === 'Automations are off');
-    ok(`master toggle sends ${JSON.stringify(mset)}; off + hook loaded: "Fully off after the next head-unit restart"; roller greyed, keeps its tick, "Automations are off"`);
+    ok(`master toggle sends ${JSON.stringify(mset)}; off + hook loaded: no restart line (the hook passes everything on); roller greyed, keeps its tick, "Automations are off"`);
     const nSet = be2.received.filter((l) => /"feature":"rollerRemap"/.test(l)).length;
     await wait(450);
     roller.press();

@@ -2,7 +2,7 @@
 
 The iDrive front end of Automations: a native BMW list page (title bar, section header, checkbox row, status line), drawn by the HMI from an RHMI UI description, in the style of "Maps on cluster". It has a master switch and one setting:
 
-- **Automations on**: the master switch. Off stops every automation at once and keeps the HMI hook out after the next head-unit restart, without uninstalling; the features keep their own settings.
+- **Automations on**: the master switch. Off stops every automation at once, without uninstalling (the loaded HMI hook then passes everything on, so the car is stock right away; removing the hook in the Store takes it out of the HMI); the features keep their own settings.
 - **Steering wheel → Roller controls volume**: turns the roller-to-volume remap on or off.
 - **Steering wheel → Volume acceleration**: a drop-down, Off / Low / Medium (default) / High: how much a fast roller spin multiplies the volume steps (a slow click is always one step).
 
@@ -16,8 +16,7 @@ It is UI only. The work is done by the backend tool `automations` (`../../tools/
 
 | Path | What |
 |---|---|
-| `mgu-app.json` | source-package manifest: id `luca_automations`, the modules (entry first), the oap-sdk names the unit's link resolves |
-| `release.json` | catalog entry draft: `build: unit`, `requires: { automations }`, ID7 only |
+| `mgu-app.json` | source-package manifest: id `luca_automations`, the modules (entry first), the oap-sdk names the unit's link resolves. The Store's listing (`build: unit`, `requires: { automations }`, ID7 only) is this app's entry in the repo's `mgu-repo.json` |
 | `package/` | the OAP package tree: `package.json`, `manifest.json` (SOME/IP proxies), `permissions.json` (joynr ACL), `rhmiData/` |
 | `package/rhmiData/uiDescriptions/ID7/` | `application.xml` (layout, widgets, focus) and `uiDescription.json` (names, texts, initial values) of the one page |
 | `src/main.js` | entry: starts the app |
@@ -39,7 +38,7 @@ Master switch (first row; its status row shows only while `master.restartNeeded`
 | no connection / no state | greyed, unticked | "Automations service not running" |
 | on, hook loaded | ticked | (hidden) |
 | on, hook not loaded | ticked | "Takes effect after the next head-unit restart" |
-| off, hook still loaded | unticked | "Fully off after the next head-unit restart" |
+| off, hook still loaded | unticked | (hidden): the hook passes everything on, so the car is stock already. An older backend that still sends `restartNeeded` here gets "Fully off after the next head-unit restart" |
 | off, hook not loaded | unticked | (hidden) |
 
 Roller (under "Steering wheel"):
@@ -75,7 +74,7 @@ node tools/build.js                                  # dist/luca_automations@0.1
 node tools/build.js --sdk <donor.tgz>                # also the OAP tgz (donor from the unit)
 ```
 
-The catalog publishes the `.src.tgz` with `"build": "unit"`; the head unit's deploy tool links it against its own oap-sdk, as for Maps on cluster.
+The Store installs the app from the repo tree (`../../mgu-repo.json`, `"build": "unit"`): the updater packs this folder itself, and the head unit's deploy tool links it against its own oap-sdk, as for Maps on cluster. `tools/build.js` makes the same source package for the bench and for a check by hand.
 
 ## To check on the car
 

@@ -23,8 +23,9 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
 - Master switch (`master.enabled`, default on; old settings files without it read as on): off stops the helper,
   then writes the flag file `/var/opt/automations/hook-disabled` atomically (`AUTOMATIONS_HOOK_FLAG` for tests), and
   refuses feature `set`s (`master off`); every feature reports `master-off`. On removes the flag and starts the
-  enabled features. `master.hookLoaded`/`restartNeeded` come from the HMI's maps. Only the flag decides whether the
-  boot guard loads the hook; a feature toggle never needs a restart.
+  enabled features. `master.hookLoaded` comes from the HMI's maps; `restartNeeded` is on but not loaded. The flag
+  matters only to the hand install's guard (`preload/guard.sh`); the Store's guard ignores it, and with the helper
+  stopped the loaded hook passes everything on. A feature toggle never needs a restart.
 - `lib/hook.js`: `no-hook` unless `/proc/<HmiMain3D pid>/maps` lists `libroller-remap-hook.so` (re-read every 5 s;
   no HMI process also counts as `no-hook`). It wins over `error`/`starting`/`active`; the helper runs anyway.
 
@@ -56,14 +57,28 @@ scripts ending by themselves with `/run` clean. Fake `mount` and `systemctl` rec
 
 ## Packaging
 
-- `component.json`: an mgu-store tool (`research/docs/store-tool-lifecycle.md` in the workspace), files under
-  `/var/opt/automations/current/`, settings beside `versions/`. Draft; the Store can't install it yet.
+The Store installs this from the repo tree (`../../mgu-repo.json`, tool `automations`); the workspace's
+`research/docs/store-tool-lifecycle.md` says how the Store reads it.
+
+- `component.json`: an mgu-store tool, files under `/var/opt/automations/current/`, settings beside `versions/`. It
+  lists exactly what the Store packs: `automations.js`, `lib/*.js`, and `roller-remap-helper` (0755) from
+  `prebuilt/`. The Store downloads the whole folder but packs only these, so nothing of `visit/`, `preload/` or
+  `test/` reaches the unit (`visit/bundle.js` refuses to drift from these modes, and `bench/store-sim.js` in the
+  workspace checks each kit's file list).
+- `prebuilt/roller-remap-helper`: the helper, built by `../../native/roller-remap/build.sh prebuilt` and committed
+  (the Store does not build native code, and a component's `from` can't leave its folder); `build.sh test` checks it
+  against a fresh build and `../../native/roller-remap/prebuilt/SHA256SUMS`.
 - `systemd/automations.service`: `node /var/opt/automations/current/automations.js`, `RuntimeDirectory=automations
-  roller-remap`, `Restart=always`, `LimitCORE=1`, `StandardOutput=journal`. Draft (Store install only).
-- `preload/`: issue 09, the HMI preload: a `hmi.service` drop-in reading `/run/automations-hook.env`, a boot guard
-  with two strikes, the master switch's flag file and a check service (adapted from mgu-inputgate's `guard.sh`).
-  Both units have `LimitCORE=1` and `StandardOutput=journal` (the car's default output is null). `boot` and `check`
-  are bench-tested (above); not yet run on the car.
+  roller-remap`, `Restart=always`, `LimitCORE=1`, `StandardOutput=journal`.
+- `systemd/automations-roller-hook-guard.service.d-automations-before-inputgate.conf`: a drop-in for the Store's
+  guard of the hook (`automations-roller-hook`, a preload tool in `mgu-repo.json`), `Before=mgu-inputgate-guard.service`.
+  The Store's guard doesn't see inputgate's `EnvironmentFile=`, so inputgate's guard has to run second: it then
+  writes both libraries into its env file, the hook first. Without the hook tool installed the drop-in does nothing.
+- The hook itself is not in this component: the Store's preload tool installs `libroller-remap-hook.so` with its
+  own guard, check unit and HMI drop-in (strikes 2, check after 120 s, healthy after 60 s).
+- `preload/`: hand install only (visit 4), never installed by the Store: a `hmi.service` drop-in reading
+  `/run/automations-hook.env`, a boot guard with two strikes, the master switch's flag file and a check service
+  (adapted from mgu-inputgate's `guard.sh`). Kept bench-tested (above) because `visit/` still uses it.
 
 ## Hand install for the first car test (`visit/`)
 
@@ -87,4 +102,5 @@ copied to the unit first.
 
 ## Status
 
-Bench-tested only (2026-12-12). Nothing installed anywhere; the first car install is planned for visit 4.
+Hand-installed once for the first car test (visit 4, 2026-12-13) and removed the same day. The Store install
+(issue 11 in the workspace) is bench-tested (`bench/store-sim.js`) and planned for visit 5.
