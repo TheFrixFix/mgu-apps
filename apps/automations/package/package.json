@@ -1,11 +1,11 @@
 {
   "name": "luca_automations",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Automations: settings for small car automations. For now: the steering-wheel roller as the volume knob.",
   "private": true,
   "main": "javascript/runner.js",
   "oapAppSettings": {
-    "maxDiskUsage": 1048576,
+    "maxDiskUsage": 26214400,
     "cpuLimit": 10,
     "memoryThresholdKB": 65536,
     "priority": "PRIO_LOW",
