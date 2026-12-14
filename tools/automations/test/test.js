@@ -75,7 +75,21 @@ class Backend {
     this.p = childProcess.spawn(process.execPath, [path.join(ROOT, 'automations.js')], { env: env, stdio: ['ignore', 'ignore', 'pipe'] });
     this.p.stderr.on('data', (d) => { this.out += d; });
     this.exited = new Promise((r) => this.p.on('exit', (code, sig) => r({ code: code, sig: sig })));
-    return waitFor(() => fs.existsSync(this.sock), 'socket appears');
+    return waitFor(() => fs.existsSync(this.sock), 'socket appears').then(() => this.accepting());
+  }
+  // The socket file exists from bind() on, a moment before the server listens: wait until a connection is taken.
+  async accepting() {
+    const end = Date.now() + 5000;
+    while (Date.now() < end) {
+      const ok = await new Promise((resolve) => {
+        const c = net.connect(this.sock);
+        c.on('connect', () => { c.destroy(); resolve(true); });
+        c.on('error', () => resolve(false));
+      });
+      if (ok) return;
+      await sleep(20);
+    }
+    throw new Error('timed out waiting: the backend accepts connections');
   }
   // The fake car (test/fake-car-helper.js): set({ cond, gear, speedKmh }) changes it; car() is what it last wrote.
   setCar(patch) { fs.appendFileSync(this.carCtl, JSON.stringify({ set: patch }) + '\n'); }

@@ -20,7 +20,7 @@
 //   /etc/systemd/system/automations-hook-guard.service, automations-hook-check.service,
 //       hmi.service.d/zzz-automations-hook.conf   (hmi.service.d made only if missing)
 // Written later by the tool itself, removed by uninstall with the rest of /var/opt/automations/: hook-strikes (the
-// guard), hook-disabled (the master switch), settings.json (the backend).
+// guard), hook-disabled (the master switch), settings.json and easy-exit.json (the backend).
 // Not written (store-tool-lifecycle.md has why each is safe to leave out for this test): recmgr's and the crash
 // handler's lists, mgu-deploy's limits drop-ins (LimitCORE=1 is in our units; the helper sets its own), enable links
 // (the hmi drop-in pulls both units in), mgu-deploy's state, restart-requested (the restart used is the HMI's own,
@@ -63,7 +63,7 @@ const ETC_FILES = [   // unit path, payload name
   [SYSD + '/automations-hook-check.service', 'automations-hook-check.service'],
   [SYSD + '/hmi.service.d/zzz-automations-hook.conf', 'zzz-automations-hook.conf'],
 ];
-const TOOL_DATA = ['hook-strikes', 'hook-disabled', 'settings.json'];   // the tool's own files beside versions/
+const TOOL_DATA = ['hook-strikes', 'hook-disabled', 'settings.json', 'easy-exit.json'];   // the tool's own files beside versions/
 const HOOK = 'libroller-remap-hook.so';
 
 const out = (s) => process.stdout.write(s + '\n');
