@@ -5,8 +5,14 @@
 //
 //   const car = new SimCar(opts)
 //   car.input(line, t)      a request line from the backend at time t (ms)
+//   car.quiet(keys, on)     stops / resumes sending these signals (['gear', ...]); their values still change
 //   car.set(patch, t)       the car changes: { cond, gear, speedKmh, brake, beltDR, beltRL, doorDR, remoteStart }
 //                           (belts 0 unbuckled, 1 buckled; doorDR 0 shut, 1 open; remoteStart true/false)
+//   car.sleep(t)            the head unit sleeps: nothing more is sent, signal events not yet delivered are lost
+//                           (values still change with set())
+//   car.wake(t)             it wakes: every subscribed signal is sent again, as the car's services come back
+//                           (visit 4: the condition first, the gear 30 ms later, the doors, the park functions, the
+//                           parking brake ~280 ms after it), and the repeats resume
 //   car.nextAt()            when it next has a line to send (Infinity: none)
 //   car.take(t)             the lines due by t, in order: [{ t, line }]
 //   car.seatAt(t)           the seat's hall counters at t: { SLV, SHV, LNV, SNV }
@@ -74,6 +80,7 @@ class SimCar {
     this.motor = {};         // axis -> { dir, from (moving since), until (stops at, by itself) }
     this.ext = false;
     this.next = { gear: Infinity, belt: Infinity, door: Infinity, speed: Infinity };   // when each repeats
+    this.resend = {};        // key -> when the wake sends it again (with its value then)
     this.alive = 0;
     this.jobs = [];
     this.requests = [];
@@ -85,7 +92,7 @@ class SimCar {
   speedHex() { return P.hexN(Math.min(0xfffe, Math.round(this.c.speedKmh * 64)), 4); }
 
   sendSignal(t, key) {
-    if (!this.subs[key] || this.o.quiet.indexOf(key) >= 0) return;
+    if (!this.subs[key] || this.o.quiet.indexOf(key) >= 0 || this.asleep) return;
     // as the car sends it: the condition in byte 5 (byte 0 usually repeats it, but not always: decode byte 5)
     if (key === 'cond') this.ev(t, 'cond', P.hexN(this.c.cond, 2) + '00111202' + P.hexN(this.c.cond, 2) + '02');
     if (key === 'gear') this.ev(t, 'gear', P.hexN(this.c.gear, 2));
@@ -101,6 +108,31 @@ class SimCar {
     }
     if (key === 'door') this.ev(t, 'door', '0108' + P.hexN(this.c.doorDR, 2) + '00030300000000ffffffff00');
     if (key === 'remote') this.ev(t, 'remote', '0101010' + (this.c.remoteStart ? '20002' : '10001') + '020f');
+  }
+
+  // Stops (on) or resumes (off) sending these signals: ['gear', ...]. Their values still change with set().
+  quiet(keys, on) {
+    this.o.quiet = this.o.quiet.filter((k) => keys.indexOf(k) < 0).concat(on ? keys : []);
+  }
+
+  sleep() {
+    this.asleep = true;
+    this.resend = {};
+    // signal events not yet delivered are lost with it
+    const gw = 'ev ' + P.EV.gateway + ' ';
+    this.queue = this.queue.filter((q) => q.line.indexOf('ev ') !== 0 || q.line.indexOf(gw) === 0);
+    Object.keys(this.next).forEach((k) => { this.next[k] = Infinity; });
+  }
+
+  wake(t) {
+    this.asleep = false;
+    const order = { cond: 0, gear: 30, door: 60, remote: 160, belt: 200, brake: 280, speed: 280 };
+    Object.keys(order).forEach((k) => {
+      if (!this.subs[k]) return;
+      if (PERIODIC[k]) this.next[k] = t + order[k];
+      else this.resend[k] = t + order[k];
+    });
+    if (this.subs.speed && this.c.speedKmh > 0) this.next.speed = t + order.speed + this.o.speedEveryMs;
   }
 
   repeat(t, key) {
@@ -125,10 +157,14 @@ class SimCar {
 
   nextAt() {
     const n = this.next;
-    return Math.min(this.queue.length ? this.queue[0].t : Infinity, n.gear, n.belt, n.door, n.speed);
+    const r = this.resend;
+    return Math.min(this.queue.length ? this.queue[0].t : Infinity, n.gear, n.belt, n.door, n.speed,
+      Math.min.apply(null, Object.keys(r).map((k) => r[k])));
   }
 
   take(t) {
+    Object.keys(this.resend).filter((k) => this.resend[k] <= t).sort((a, b) => this.resend[a] - this.resend[b])
+      .forEach((k) => { this.sendSignal(this.resend[k], k); delete this.resend[k]; });
     for (;;) {
       const keys = Object.keys(this.next).filter((k) => this.next[k] <= t);
       if (!keys.length) break;
