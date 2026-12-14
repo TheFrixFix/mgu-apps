@@ -18,6 +18,9 @@
 //                                on, at start (prev null), at master on (prev null) and after each saved change
 //   stop(cb)                     stop everything it runs (master off, shutdown); cb once stopped
 //   emits 'change'               when its state may have changed
+//   commands (optional)          { <cmd>: fn(section, cb(error | null, patch)) }: protocol commands other than get
+//                                and set that the feature answers (easyExit: saveExitPosition). The patch is saved
+//                                and applied as a `set`'s would be
 'use strict';
 
 const EventEmitter = require('events');
@@ -105,6 +108,23 @@ class Backend extends EventEmitter {
     if (msg.enabled !== undefined) patch.enabled = msg.enabled;
     if (!Object.keys(patch).length) return 'enabled must be true or false';
     if (!this.settings.master.enabled) return 'master off';
+    return this.patch(f, patch);
+  }
+
+  // A command a feature answers ({ cmd, id, ... }); cb(null) when done, cb(why) when refused.
+  command(msg, cb) {
+    const f = this.features.filter((x) => x.commands && Object.prototype.hasOwnProperty.call(x.commands, msg.cmd))[0];
+    if (!f) { cb('unknown command'); return; }
+    if (!this.settings.master.enabled) { cb('master off'); return; }
+    f.commands[msg.cmd](this.settings[f.name], (err, patch) => {
+      if (err) { cb(err); return; }
+      if (!this.settings.master.enabled) { cb('master off'); return; }
+      cb(this.patch(f, patch || {}));
+    });
+  }
+
+  // Saves a feature's changed settings and applies them: null, or why not.
+  patch(f, patch) {
     const prev = this.settings[f.name];
     const section = Object.assign(copy(prev), patch);
     if (JSON.stringify(section) === JSON.stringify(prev)) return null;

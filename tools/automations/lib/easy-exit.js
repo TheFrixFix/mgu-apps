@@ -19,13 +19,49 @@ const NAME = 'easyExit';
 const SINCE = 3;
 const STOP_WAIT_MS = 3000;   // the longest wait for a STOP to be answered before the helper is stopped
 
+// The section (spec "Settings and protocol"; D3, D12, D16, D20):
+//   enabled       bool, default off
+//   exitMode      'automatic' (default: fore-aft back by moveBack) | 'fixed' (to exitPosition, fore-aft never forward)
+//   moveBack      'little' | 'medium' (default) | 'max': 100, 200, 250 counts (lib/easy-exit/core.js MOVE_BACK)
+//   saveAllAxes   bool, default off: "save current position" stores fore-aft and height, or all four axes
+//   exitPosition  { SLV, SHV[, LNV, SNV] } (hall counts) | null: set only by saveExitPosition, from the seat
+const EXIT_MODES = ['fixed', 'automatic'];
+const MOVE_BACKS = Object.keys(core.MOVE_BACK);
+const AXES = ['SLV', 'SHV', 'LNV', 'SNV'];
+const SAVED_AXES = ['SLV', 'SHV'];
+
+function validPosition(p) {
+  return !!p && typeof p === 'object' && !Array.isArray(p) && p.SLV !== undefined && Object.keys(p).every((a) =>
+    AXES.indexOf(a) >= 0 && typeof p[a] === 'number' && p[a] % 1 === 0 && p[a] >= 8192 && p[a] <= 57344);
+}
+
 function loadSettings(raw, fileVersion) {
   const r = raw && typeof raw === 'object' ? raw : {};
   r.enabled = fileVersion >= SINCE && r.enabled === true;
+  if (EXIT_MODES.indexOf(r.exitMode) < 0) r.exitMode = 'automatic';
+  if (MOVE_BACKS.indexOf(r.moveBack) < 0) r.moveBack = core.DEFAULT_MOVE_BACK;
+  r.saveAllAxes = r.saveAllAxes === true;
+  if (!validPosition(r.exitPosition)) r.exitPosition = null;
   return r;
 }
 
-function parseSet() { return { patch: {} }; }
+function parseSet(msg) {
+  const patch = {};
+  if (msg.exitMode !== undefined) {
+    if (EXIT_MODES.indexOf(msg.exitMode) < 0) return { error: 'exitMode must be one of ' + EXIT_MODES.join(', ') };
+    patch.exitMode = msg.exitMode;
+  }
+  if (msg.moveBack !== undefined) {
+    if (MOVE_BACKS.indexOf(msg.moveBack) < 0) return { error: 'moveBack must be one of ' + MOVE_BACKS.join(', ') };
+    patch.moveBack = msg.moveBack;
+  }
+  if (msg.saveAllAxes !== undefined) {
+    if (typeof msg.saveAllAxes !== 'boolean') return { error: 'saveAllAxes must be true or false' };
+    patch.saveAllAxes = msg.saveAllAxes;
+  }
+  if (msg.exitPosition !== undefined) return { error: 'exitPosition is saved from the seat (saveExitPosition), not set' };
+  return { patch: patch };
+}
 
 // The state the core last asked to persist (lib/easy-exit/core.js init's `saved`), or null.
 function loadState(file, log) {
@@ -53,6 +89,8 @@ function createEasyExit(opts) {
   let timer = null;
   let section = { enabled: false };
   let master = false;
+  let nextSave = 1;
+  const saving = {};   // save-position id -> callback
 
   function feed(input) {
     input.wall = clock.wall();
@@ -63,6 +101,16 @@ function createEasyExit(opts) {
     out.helper.forEach((line) => { if (!helper.send(line)) log('easy exit: helper not running, dropped: ' + line); });
     out.log.forEach((l) => log('easy exit: ' + l));
     if (out.persist !== undefined) persist(out.persist);
+    out.saved.forEach((a) => {
+      const cb = saving[a.id];
+      delete saving[a.id];
+      if (!cb) return;
+      if (!a.ok) { cb(a.why); return; }
+      const pos = {};
+      (section.saveAllAxes ? AXES : SAVED_AXES).forEach((x) => { pos[x] = a.position[x]; });
+      log('easy exit: exit position saved: ' + JSON.stringify(pos));
+      cb(null, { exitPosition: pos });
+    });
     if (timer) { clearTimeout(timer); timer = null; }
     if (out.wakeAt !== null) timer = setTimeout(() => { timer = null; feed({ kind: 'tick' }); }, Math.max(0, out.wakeAt - input.mono));
     const was = JSON.stringify(status);
@@ -106,7 +154,18 @@ function createEasyExit(opts) {
     let s = status;
     if (!sec.enabled) s = { status: 'off', detail: '' };
     else if (helper.failing) s = { status: 'error', detail: helper.lastError };
-    return { enabled: sec.enabled, status: s.status, detail: s.detail };
+    return { enabled: sec.enabled, status: s.status, detail: s.detail, exitMode: sec.exitMode, moveBack: sec.moveBack,
+      saveAllAxes: sec.saveAllAxes, exitPosition: sec.exitPosition };
+  };
+  // "Save current position as exit position" (lib/backend.js commands): reads the seat, then cb(null, patch) with
+  // fore-aft and height, or all four axes with saveAllAxes; cb(why) when it can't.
+  f.commands = {
+    saveExitPosition: (sec, cb) => {
+      if (!sec.enabled) { cb('easy exit is off'); return; }
+      const id = String(nextSave++);
+      saving[id] = cb;
+      feed({ kind: 'save-position', id: id });
+    },
   };
   f.apply = (sec) => {
     section = sec;

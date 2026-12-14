@@ -153,7 +153,7 @@ test('first start: state sent on connect, roller off at medium, socket mode 0666
   const c = t.client();
   await waitFor(() => c.states().length === 1, 'first state');
   assert.deepStrictEqual(c.last(), { version: 1, master: { enabled: true, hookLoaded: true, restartNeeded: false }, rollerRemap: { enabled: false, status: 'off', detail: '', acceleration: 'medium', accelerationApplied: null },
-    easyExit: { enabled: false, status: 'off', detail: '' } });
+    easyExit: { enabled: false, status: 'off', detail: '', exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null } });
   assert.ok(!fs.existsSync(t.b.flag), 'no flag file');
   assert.deepStrictEqual(t.b.helperPids('start'), []);
   assert.ok(!fs.existsSync(t.b.settings), 'defaults are not written until something is set');
@@ -588,7 +588,7 @@ test('feature modules: set goes to the named feature (saved, applied); refused w
 const COND_ENDING = 0x0c;
 const COND_RESIDING = 0x05;
 
-test('easy exit: switched on from the app, the car switches off in P, the fake seat ends 100 counts back; the app sees each state', async (t) => {
+test('easy exit: switched on from the app, the car switches off in P, the fake seat ends 200 counts back (Automatic, Medium); the app sees each state', async (t) => {
   await t.b.start();
   const c = t.client();
   await waitFor(() => c.states().length === 1, 'first state');
@@ -596,7 +596,8 @@ test('easy exit: switched on from the app, the car switches off in P, the fake s
   assert.deepStrictEqual(await c.reply(1), { ok: true, id: 1 });
   await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
   const saved = JSON.parse(fs.readFileSync(t.b.settings, 'utf8'));
-  assert.deepStrictEqual([saved.version, saved.easyExit], [3, { enabled: true }]);
+  assert.deepStrictEqual([saved.version, saved.easyExit], [3, { enabled: true, exitMode: 'automatic', moveBack: 'medium',
+    saveAllAxes: false, exitPosition: null }]);
   await waitFor(() => t.b.car(), 'the fake car writes its state');
   const before = t.b.car().seat.SLV;
   t.b.setCar({ cond: COND_ENDING });
@@ -604,7 +605,7 @@ test('easy exit: switched on from the app, the car switches off in P, the fake s
   await waitFor(() => c.last().easyExit.status === 'out', 'out', 10000);
   await sleep(300);
   const car = t.b.car();
-  assert.ok(Math.abs(car.seat.SLV - (before - 100)) <= 10, 'fore-aft ' + before + ' -> ' + car.seat.SLV);
+  assert.ok(Math.abs(car.seat.SLV - (before - 200)) <= 10, 'fore-aft ' + before + ' -> ' + car.seat.SLV);
   assert.strictEqual(car.jobs[car.jobs.length - 1].dir, 0, 'the last job is a STOP');
   assert.deepStrictEqual(car.motors, [], 'no motor runs');
   // (starting may be coalesced away: broadcasts are at most every 100 ms)
@@ -620,7 +621,7 @@ test('easy exit: settings from before version 3 read as off; off stops the car h
   await t.b.start();
   const c = t.client();
   await waitFor(() => c.states().length === 1, 'first state');
-  assert.deepStrictEqual(c.last().easyExit, { enabled: false, status: 'off', detail: '' });
+  assert.deepStrictEqual(c.last().easyExit, { enabled: false, status: 'off', detail: '', exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null });
   assert.deepStrictEqual(t.b.helperPids('start', t.b.carLog), [], 'no car helper while off');
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
   await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
@@ -667,6 +668,50 @@ test('easy exit: out, the backend restarts: Out restored, nothing moves; the nex
   await sleep(300);
   assert.ok(Math.abs(t.b.car().seat.SLV - sat) <= 10, 'back: ' + sat + ' -> ' + t.b.car().seat.SLV);
   assert.ok(!fs.existsSync(t.b.eeState), 'the saved state cleared');
+});
+
+test('easy exit: "save current position" from the app stores the fake seat\'s fore-aft and height (all four with ' +
+  '"Save all axes"); the exit settings persist and the next exit goes there', async (t) => {
+  await t.b.start();
+  let c = t.client();
+  await waitFor(() => c.states().length === 1, 'first state');
+  assert.deepStrictEqual(c.last().easyExit, { enabled: false, status: 'off', detail: '', exitMode: 'automatic',
+    moveBack: 'medium', saveAllAxes: false, exitPosition: null });
+  c.send({ cmd: 'saveExitPosition', id: 1 });
+  assert.deepStrictEqual(await c.reply(1), { ok: false, id: 1, error: 'easy exit is off' });
+  c.send({ cmd: 'set', id: 2, feature: 'easyExit', enabled: true, exitMode: 'fixed' });
+  assert.deepStrictEqual(await c.reply(2), { ok: true, id: 2 });
+  await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
+  await waitFor(() => t.b.car(), 'the fake car writes its state');
+  const seat = t.b.car().seat;
+  c.send({ cmd: 'saveExitPosition', id: 3 });
+  assert.deepStrictEqual(await c.reply(3), { ok: true, id: 3 });
+  await waitFor(() => c.last().easyExit.exitPosition, 'the saved position in the state');
+  assert.deepStrictEqual(c.last().easyExit.exitPosition, { SLV: seat.SLV, SHV: seat.SHV });
+  c.send({ cmd: 'set', id: 4, feature: 'easyExit', saveAllAxes: true, moveBack: 'max' });
+  assert.deepStrictEqual(await c.reply(4), { ok: true, id: 4 });
+  c.send({ cmd: 'saveExitPosition', id: 5 });
+  assert.deepStrictEqual(await c.reply(5), { ok: true, id: 5 });
+  await waitFor(() => Object.keys(c.last().easyExit.exitPosition).length === 4, 'all four axes');
+  assert.deepStrictEqual(c.last().easyExit.exitPosition, seat);
+  c.send({ cmd: 'set', id: 6, feature: 'easyExit', exitMode: 'sideways' });
+  assert.strictEqual((await c.reply(6)).error, 'exitMode must be one of fixed, automatic');
+  c.send({ cmd: 'set', id: 7, feature: 'easyExit', exitPosition: { SLV: 1 } });
+  assert.ok(/exitPosition/.test((await c.reply(7)).error), 'the position is only saved from the seat');
+  const saved = JSON.parse(fs.readFileSync(t.b.settings, 'utf8')).easyExit;
+  assert.deepStrictEqual(saved, { enabled: true, exitMode: 'fixed', moveBack: 'max', saveAllAxes: true, exitPosition: seat });
+
+  // after a restart the settings are back, and the exit goes to the saved position (here: where the seat is now,
+  // so the seat module gets no motor job at all)
+  await t.b.stop();
+  await t.b.start();
+  c = t.client();
+  await waitFor(() => c.last() && c.last().easyExit.status === 'ready', 'ready after the restart');
+  assert.deepStrictEqual(c.last().easyExit.exitPosition, seat);
+  t.b.setCar({ cond: COND_ENDING });
+  setTimeout(() => t.b.setCar({ cond: COND_RESIDING }), 240);
+  await waitFor(() => c.last().easyExit.status === 'out', 'out', 10000);
+  assert.deepStrictEqual(t.b.car().jobs.filter((j) => j.dir !== 0), [], 'already there: no motor job');
 });
 
 async function main() {

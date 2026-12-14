@@ -13,10 +13,12 @@
 //   car.motorsAt(t)         the axes whose motor runs at t
 //   car.jobs                every motor job and STOP the module carried out: { t, axis, dir } (dir 0 = STOP)
 //   car.requests            every request line received: { t, line }
+//   car.maxMotors           the most motors that ran at once
 //
 // Numbers from the workspace car-docs (vehicle-signals.md, seat-module.md): condition on change, gear every ~500 ms,
 // speed every 20 ms while rolling then a final 0, never while standing. The seat module answers ~200 ms after a
-// request (it acts on it halfway), a motor starts ~100 ms after its job and stops by itself 3.0 s after the last
+// request (it acts on it halfway), the gateway carries one request at a time (a request sent while another is in it
+// waits: a second STOP leaves ~0.2 s after the first), a motor starts ~100 ms after its job and stops by itself 3.0 s after the last
 // one, coasts ~6 counts after a STOP; fore-aft 45.5 counts/s forward, 51.3 rearward. Belts every ~200 ms (CRC and
 // alive counter as the car sends them), the doors every 5 s and on change, remote start ("remote start active" in
 // the park functions) on change.
@@ -44,6 +46,7 @@ const DEFAULTS = {
   quiet: [],
   needsExtended: true,  // motor jobs refused (NRC 0x7F) outside the extended session (ASSUMED on the car)
   silentGateway: false, // the module never answers (a lost gateway)
+  serialGateway: true,  // one request in the gateway at a time (car-docs/seat-module.md "Gateway concurrency")
   car: { cond: 0x0a, gear: 3, speedKmh: 0, brake: 1, beltDR: 0, beltRL: 0, doorDR: 0, remoteStart: false },
 };
 
@@ -77,6 +80,8 @@ class SimCar {
     this.alive = 0;
     this.jobs = [];
     this.requests = [];
+    this.gatewayFree = 0;    // when the gateway takes the next request
+    this.maxMotors = 0;
   }
 
   emit(t, line) { this.queue.push({ t: t, line: line, seq: this.seq++ }); this.queue.sort((a, b) => a.t - b.t || a.seq - b.seq); }
@@ -187,6 +192,16 @@ class SimCar {
     if (m) { this.base[axis] = this.posOf(axis, t); }
     this.motor[axis] = { dir: dir, from: t + this.o.startMs, until: t + this.o.watchdogMs };
     this.base[axis] = this.posOf(axis, t);
+    this.countMotors();
+  }
+
+  // The most motors running at once so far (each motor's run is [from, until)).
+  countMotors() {
+    const runs = Object.keys(this.motor).map((a) => this.motor[a]).filter(Boolean);
+    runs.forEach((r) => {
+      const n = runs.filter((o) => o.from <= r.from && r.from < o.until).length;
+      if (r.from < r.until) this.maxMotors = Math.max(this.maxMotors, n);
+    });
   }
 
   input(line, t) {
@@ -217,10 +232,12 @@ class SimCar {
     const n = parseInt(h.slice(8, 12), 16);
     const data = P.bytes(h.slice(20, 20 + 2 * n));
     if (unit !== P.DRIVER_SEAT) return;   // no other unit answers here
-    const at = t + this.o.actMs;
+    const start = this.o.serialGateway ? Math.max(t, this.gatewayFree) : t;
+    this.gatewayFree = start + this.o.udsMs;
+    const at = start + this.o.actMs;
     const reply = (uds) => {
       const b = [0xf0, 0xf2, 0x71, 1, 0x0f, 0x0b, unit, 0, uds.length].concat(uds);
-      this.ev(t + this.o.udsMs, 'gateway', P.hexN(b.length, 8) + P.hexOf(b) + '000c00000000');
+      this.ev(start + this.o.udsMs, 'gateway', P.hexN(b.length, 8) + P.hexOf(b) + '000c00000000');
     };
     if (sid === 0x10) {
       this.ext = data[0] === 0x03;

@@ -1,22 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Easy exit: the seat motion controller. Pure. Moves one axis of the driver's seat to a target, steered by position
-// (never by time): it opens the extended session, reads the hall counters, runs the motor job, re-sends it well
-// inside the module's 3 s self-stop, reads the position between, and sends the STOP (urgent: it jumps every queue)
-// early by the coast and one round trip of travel. Every move ends with a STOP (or with no motor started), has a
-// deadline, and closes the session. Node 8 compatible.
+// Easy exit: the seat motion controller. Pure. Moves axes of the driver's seat to their targets, steered by position
+// (never by time): it opens the extended session, reads the hall counters, runs the motor jobs (two axes at most at
+// once: three stall the backrest), re-sends each job well inside the module's 3 s self-stop, reads the position
+// between, and sends each axis' STOP (urgent: it jumps every queue) early by the coast and the STOP's way through
+// the gateway. Speed and coast are learned per axis and direction: the speed live from the reads during the move
+// (a height motor runs 12-13 % slower with the engine off), the coast from where the last move of that axis and
+// direction ended. Every move ends with a STOP on each axis it ran (or with no motor started), has a deadline, and
+// closes the session. A fore-aft axis that stops making progress has reached the end of its rails: done (spec D23).
+// Node 8 compatible. Car numbers: the workspace's car-docs/seat-module.md.
 //
-// Ticket 02 drives fore-aft only; the interface takes a map of axes so more can follow (ticket 05: two at once,
-// speeds and coast learned per axis and direction).
+// The gateway carries one request at a time, so STOPs for two axes queue (~0.2 s each). Two axes are started so
+// that their ends are staggerMs apart where that can be planned, and an axis whose STOP must queue behind another's
+// is stopped early by that wait.
 //
-// State (the core's `motion`, null while none runs):
-//   { axis, by, to, phase, dir, from, pos, startedAt, deadline, lastJobAt, settleUntil, failed, stops, rtt, sentAt }
 // API (ctx: the core's step context, { now, out, log(text) }; link: lib/easy-exit/link.js state):
-//   start(link, ctx, targets) -> motion state   targets: { SLV: { by: -100 } } or { SLV: { to: 33000 } }
+//   start(link, ctx, targets, overrides, learned) -> motion state
+//       targets: { SLV: { by: -200 } | { to: 33000, noForward: true }, SHV: { to: 32500 }, ... }; noForward: the
+//       axis is left alone where reaching the target would move it forward (plus). learned: what an earlier result
+//       gave (its `learned`), or null
 //   onAnswer(m, link, ctx, answer) -> null | result     an answer tagged 'motion' (lib/easy-exit/link.js)
 //   tick(m, link, ctx) -> null | result
 //   abort(m, link, ctx, why)        stop now; the result follows as for any move
 //   wakeAt(m) -> ms | Infinity
-// result: { ok, why, from: { SLV }, pos: { SLV } } (from/pos may lack the axis if it was never read)
+// result: { ok, why, from: { axis: counts }, pos: { axis: counts }, learned }
+//   from: every target axis as read before the move (none if never read); pos: as read after it.
 'use strict';
 
 const P = require('./protocol');
@@ -25,116 +32,306 @@ const linkLib = require('./link');
 const DEFAULTS = {
   tolerance: 3,        // counts: a target this close needs no move
   resendMs: 500,       // the job again (the module stops by itself 3.0 s after the last one)
-  settleMs: 300,       // after the STOP's answer, before the final read (the coast is ~0.1 s)
-  coastCounts: 6,      // after a STOP (4-14 measured)
+  settleMs: 300,       // after the last STOP's answer, before the final read (the coast is ~0.1 s)
+  coastCounts: 6,      // after a STOP (4-14 measured), until learned
   rttMs: 220,          // a UDS round trip until measured (190-300 measured)
-  // counts/s by axis, [plus, minus] (engine on; car-docs/seat-module.md). Ticket 05 learns them.
+  // counts/s by axis, [plus, minus], engine on (car-docs/seat-module.md), until learned. Seat tilt: not measured.
   rates: { SLV: [45.5, 51.3], SHV: [73.7, 90.0], LNV: [62.9, 69.2], SNV: [60, 66] },
-  minRate: 40,         // for the deadline
-  deadlineSlackMs: 2000,
-  maxStops: 3,         // STOP attempts before giving up (the module's own 3 s stop is the last resort)
+  minRate: 30,         // for the deadline
+  deadlineSlackMs: 3000,
+  maxStops: 3,         // STOP attempts per axis before giving up (the module's own 3 s stop is the last resort)
+  maxMotors: 2,        // three at once stall the backrest
+  staggerMs: 600,      // how far apart two axes running together are planned to end
+  startGraceMs: 400,   // after an axis' first job, before its speed and progress count
+  speedWindowMs: 300,  // the least time a live speed is measured over
+  stallMs: 600,        // no progress of stallCounts in this long, while driven: stalled (fore-aft: the end stop)
+  stallCounts: 10,     // 0: never stalled
 };
 
 function cfg(m) { return Object.assign({}, DEFAULTS, m.cfg || {}); }
-// What a request is: 'session' | 'read' | 'job' | 'stop'.
+function key(axis, dir) { return axis + (dir === P.PLUS ? '+' : '-'); }
+
+// What a request is: 'session' | 'read' | 'job' | 'stop', and its axis.
 function kindOf(req) {
   if (req[0] === 0x10) return 'session';
   if (req[0] === 0x22) return 'read';
   return req[4] === 0 ? 'stop' : 'job';
 }
-function send(m, link, ctx, req, urgent) {
-  m.sentAt = ctx.now;
-  m.expect = kindOf(req);
-  linkLib.uds(link, ctx, req, 'motion', urgent);
-}
+function axisOf(req) { return P.AXES[req[3]]; }
 
-function start(link, ctx, targets, overrides) {
-  const axes = Object.keys(targets);
-  if (axes.length !== 1) throw new Error('motion: one axis at a time (for now)');
-  const axis = axes[0];
-  const m = { cfg: overrides || null, expect: null, axis: axis, by: targets[axis].by, to: targets[axis].to, phase: 'session', dir: 0,
-    from: null, pos: null, startedAt: ctx.now, deadline: null, lastJobAt: null, settleUntil: null, failed: null,
-    stops: 0, rtt: null, sentAt: null };
+function start(link, ctx, targets, overrides, learned) {
+  const m = { cfg: overrides || null, learned: JSON.parse(JSON.stringify(learned || {})), phase: 'session', axes: {},
+    order: P.AXES.filter((a) => targets[a]), startedAt: ctx.now, deadline: null, failed: null, rtt: null,
+    busy: null, last: null, settleUntil: null };
+  m.order.forEach((a) => {
+    const t = targets[a];
+    m.axes[a] = { by: t.by, to: t.to, noForward: !!t.noForward, from: null, pos: null, dir: 0, st: 'wait',
+      startAt: null, firstJobAt: null, lastJobAt: null, stopAt: null, stopSentAt: null, stops: 0, endStop: false,
+      hist: [] };
+  });
   send(m, link, ctx, P.SESSION_EXTENDED);
   return m;
 }
 
+// A request that is not urgent: one at a time.
+function send(m, link, ctx, req) {
+  m.busy = { kind: kindOf(req), sentAt: ctx.now };
+  m.last = m.busy.kind;
+  linkLib.uds(link, ctx, req, 'motion', false);
+}
+
 function result(m) {
-  const r = { ok: !m.failed, why: m.failed || '', from: {}, pos: {} };
-  if (m.from !== null) r.from[m.axis] = m.from;
-  if (m.pos !== null) r.pos[m.axis] = m.pos;
+  const r = { ok: !m.failed, why: m.failed || '', from: {}, pos: {}, learned: m.learned };
+  m.order.forEach((a) => {
+    const x = m.axes[a];
+    if (x.from !== null) r.from[a] = x.from;
+    if (x.pos !== null) r.pos[a] = x.pos;
+  });
   return r;
 }
 
-function job(m, link, ctx) { m.lastJobAt = ctx.now; m.phase = 'job'; send(m, link, ctx, P.motorJob(m.axis, m.dir)); }
-function read(m, link, ctx, phase) { m.phase = phase; send(m, link, ctx, P.READ_POSITIONS); }
-function stop(m, link, ctx) { m.stops++; m.phase = 'stopping'; send(m, link, ctx, P.motorStop(m.axis), true); }
-function close(m, link, ctx) { m.phase = 'close'; send(m, link, ctx, P.SESSION_DEFAULT); }
+function rtt(m) { return m.rtt === null ? cfg(m).rttMs : m.rtt; }
+function learnedOf(m, axis, dir) { return m.learned[key(axis, dir)] || {}; }
+function coast(m, x, axis) {
+  const l = learnedOf(m, axis, x.dir);
+  return l.coast !== undefined ? l.coast : cfg(m).coastCounts;
+}
+function plannedRate(m, axis, dir) {
+  const l = learnedOf(m, axis, dir);
+  return l.rate || cfg(m).rates[axis][dir === P.PLUS ? 0 : 1];
+}
 
-function rate(m) { return cfg(m).rates[m.axis][m.dir === P.PLUS ? 0 : 1]; }
+// The axis' speed now (counts/s): measured over the reads of this move once it has run long enough, else learned.
+function liveRate(m, x, now) {
+  const c = cfg(m);
+  const h = x.hist.filter((e) => e.t >= x.firstJobAt + c.startGraceMs);
+  if (h.length >= 2) {
+    const a = h[0];
+    const b = h[h.length - 1];
+    if (b.t - a.t >= c.speedWindowMs && Math.abs(b.pos - a.pos) > 0) return Math.abs(b.pos - a.pos) / (b.t - a.t) * 1000;
+  }
+  return null;
+}
+function rateOf(m, axis, now) {
+  const x = m.axes[axis];
+  return liveRate(m, x, now) || plannedRate(m, axis, x.dir);
+}
 
 // Counts still to go in the direction of travel.
-function remaining(m) { return m.dir === P.PLUS ? m.to - m.pos : m.pos - m.to; }
+function remaining(x) { return x.dir === P.PLUS ? x.to - x.pos : x.pos - x.to; }
+
+function running(m) { return m.order.filter((a) => m.axes[a].st === 'run'); }
+function motorsOn(m) { return m.order.filter((a) => m.axes[a].st === 'run' || m.axes[a].st === 'stopping'); }
+
+function sendJob(m, link, ctx, axis) {
+  const x = m.axes[axis];
+  if (x.st === 'wait') {
+    x.st = 'run';
+    x.firstJobAt = ctx.now;
+    ctx.log('move ' + axis + ' ' + x.from + ' -> ' + x.to);
+  }
+  x.lastJobAt = ctx.now;
+  send(m, link, ctx, P.motorJob(axis, x.dir));
+}
+
+// The STOP, urgent: it goes out at once, beside any request in flight.
+function sendStop(m, link, ctx, axis) {
+  const x = m.axes[axis];
+  x.st = 'stopping';
+  x.stops++;
+  x.stopAt = null;
+  x.stopSentAt = ctx.now;
+  linkLib.uds(link, ctx, P.motorStop(axis), 'motion', true);
+}
+
+function stopAll(m, link, ctx) {
+  m.order.forEach((a) => {
+    const x = m.axes[a];
+    if (x.st === 'run') sendStop(m, link, ctx, a);
+    else if (x.st === 'wait') x.st = 'done';
+  });
+}
+
+function fail(m, link, ctx, why) {
+  if (!m.failed) m.failed = why;
+  stopAll(m, link, ctx);
+}
+
+// How long a STOP sent now waits in the gateway behind the STOPs still in it.
+function queueWait(m, now) {
+  const r = rtt(m);
+  return m.order.reduce((w, a) => {
+    const x = m.axes[a];
+    return x.st === 'stopping' && x.stopSentAt !== null ? Math.max(w, x.stopSentAt + r - now) : w;
+  }, 0);
+}
+
+// After a position read: for each running axis, when its STOP must leave. Now, or at a tick before the next read
+// would come back, or later.
+function plan(m, link, ctx) {
+  const c = cfg(m);
+  const r = rtt(m);
+  // the axis nearest its end first: its STOP leaves first
+  const order = running(m).map((a) => {
+    const x = m.axes[a];
+    const v = rateOf(m, a, ctx.now);
+    return { a: a, x: x, v: v, at: ctx.now + (remaining(x) - coast(m, x, a)) / v * 1000 - r };
+  }).sort((p, q) => p.at - q.at);
+  order.forEach((o) => {
+    const at = o.at - queueWait(m, Math.max(ctx.now, o.at));
+    if (at <= ctx.now) sendStop(m, link, ctx, o.a);
+    else if (at < ctx.now + 2 * r + 50) o.x.stopAt = Math.round(at);   // the next read may come after a job
+    else o.x.stopAt = null;
+  });
+}
+
+// A fore-aft axis that stopped making progress: the end of the rails (done). Another axis: a fault.
+function stalled(m, link, ctx, axis) {
+  const c = cfg(m);
+  const x = m.axes[axis];
+  if (!c.stallCounts || ctx.now - x.firstJobAt < c.startGraceMs + c.stallMs) return false;
+  const then = x.hist.filter((e) => e.t <= ctx.now - c.stallMs && e.t >= x.firstJobAt);
+  if (!then.length) return false;
+  const was = then[then.length - 1].pos;
+  if (Math.abs(x.pos - was) >= c.stallCounts) return false;
+  if (axis === 'SLV') {
+    ctx.log('move SLV: no progress at ' + x.pos + ': the end stop');
+    x.endStop = true;
+    sendStop(m, link, ctx, axis);
+  } else {
+    fail(m, link, ctx, 'stalled: ' + axis + ' at ' + x.pos + ', target ' + x.to);
+  }
+  return true;
+}
+
+// The next request, when none is in flight.
+function pump(m, link, ctx) {
+  if (m.busy || m.phase !== 'run') return null;
+  const c = cfg(m);
+  const r = rtt(m);
+  const on = motorsOn(m);
+  const run = running(m);
+  // a STOP planned before the next read would come back: no read in its way through the gateway
+  const stopSoon = run.some((a) => m.axes[a].stopAt !== null && m.axes[a].stopAt < ctx.now + r);
+  // after a job a read, so the position is never older than two requests
+  const readFirst = m.last === 'job' && run.length;
+  if (!m.failed && on.length < c.maxMotors && !stopSoon && !readFirst) {
+    const next = m.order.filter((a) => m.axes[a].st === 'wait')[0];
+    if (next) {
+      const x = m.axes[next];
+      if (x.startAt === null) x.startAt = staggered(m, next, ctx.now);
+      if (x.startAt <= ctx.now) { sendJob(m, link, ctx, next); return null; }
+    }
+  }
+  // the job longest without a resend first
+  const resend = run.filter((a) => m.axes[a].stopAt === null && ctx.now - m.axes[a].lastJobAt >= c.resendMs - r)
+    .sort((a, b) => m.axes[a].lastJobAt - m.axes[b].lastJobAt)[0];
+  if (resend && !stopSoon && !readFirst) { sendJob(m, link, ctx, resend); return null; }
+  if (run.length && !stopSoon) { send(m, link, ctx, P.READ_POSITIONS); return null; }
+  if (!on.length && !m.order.some((a) => m.axes[a].st === 'wait')) finish(m, link, ctx);
+  return null;
+}
+
+// When an axis may start beside the one running: so that the two end staggerMs apart, where they would end closer.
+function staggered(m, axis, now) {
+  const c = cfg(m);
+  const x = m.axes[axis];
+  const other = running(m)[0];
+  if (!other) return now;
+  const o = m.axes[other];
+  const endOther = now + Math.max(0, remaining(o)) / rateOf(m, other, now) * 1000;
+  const endThis = now + Math.abs(x.to - x.pos) / plannedRate(m, axis, x.dir) * 1000;
+  if (Math.abs(endThis - endOther) >= c.staggerMs) return now;
+  return now + Math.round(endOther + c.staggerMs - endThis);
+}
+
+function finish(m, link, ctx) {
+  m.phase = 'settle';
+  m.settleUntil = ctx.now + cfg(m).settleMs;
+}
+
+function close(m, link, ctx) { m.phase = 'close'; send(m, link, ctx, P.SESSION_DEFAULT); }
+
+// Learns from where each planned STOP left its axis: the coast, corrected by how far it missed, and the speed.
+function learn(m, ctx) {
+  m.order.forEach((a) => {
+    const x = m.axes[a];
+    if (!x.dir || x.firstJobAt === null || x.endStop || x.pos === null) return;
+    const k = key(a, x.dir);
+    const l = Object.assign({}, m.learned[k]);
+    const v = liveRate(m, x, ctx.now);
+    if (v) l.rate = l.rate ? Math.round((l.rate * 0.5 + v * 0.5) * 10) / 10 : Math.round(v * 10) / 10;
+    if (!m.failed) {
+      const over = x.dir === P.PLUS ? x.pos - x.to : x.to - x.pos;   // > 0: past the target
+      const c0 = l.coast !== undefined ? l.coast : cfg(m).coastCounts;
+      l.coast = Math.max(0, Math.min(30, Math.round((c0 + over * 0.5) * 10) / 10));
+    }
+    m.learned[k] = l;
+  });
+}
+
+function onPositions(m, ctx, positions) {
+  m.order.forEach((a) => {
+    if (positions[a] === undefined) return;
+    const x = m.axes[a];
+    x.pos = positions[a];
+    if (x.st === 'run') {
+      x.hist.push({ t: ctx.now, pos: x.pos });
+      if (x.hist.length > 40) x.hist.shift();
+    }
+  });
+}
 
 function onAnswer(m, link, ctx, a) {
   const c = cfg(m);
-  if (a.ok && m.sentAt !== null) {
-    const rtt = ctx.now - m.sentAt;
-    m.rtt = m.rtt === null ? rtt : Math.round(m.rtt * 0.7 + rtt * 0.3);
-  }
-  const positions = a.ok && a.uds[0] === 0x62 ? P.parsePositions(a.uds) : null;
-  if (positions && positions[m.axis] === undefined) { a = { ok: false, why: 'no ' + m.axis + ' in the position read', req: a.req }; }
-  else if (positions) m.pos = positions[m.axis];
-  // An answer to an earlier request than the last one sent: a STOP went out beside it. A motor job answered after
-  // the STOP may have reached the module after it: STOP again.
-  if (a.req && kindOf(a.req) !== m.expect) {
-    if (kindOf(a.req) === 'job' && m.dir && ['stopping', 'settle', 'final', 'close'].indexOf(m.phase) >= 0 &&
-        m.stops < c.maxStops) stop(m, link, ctx);
+  const kind = a.req ? kindOf(a.req) : null;
+  if (kind === 'stop') return onStopAnswer(m, link, ctx, a);
+  if (!m.busy || kind !== m.busy.kind) {
+    // a job answered after its axis' STOP may have reached the module after it: STOP again
+    if (kind === 'job') {
+      const x = m.axes[axisOf(a.req)];
+      if (x && (x.st === 'stopping' || x.st === 'done') && x.stops < c.maxStops) sendStop(m, link, ctx, axisOf(a.req));
+    }
     return null;
+  }
+  if (kind === 'job' && a.ok) {
+    // a job answered after its axis' STOP was: it may have reached the module after it: STOP again
+    const x = m.axes[axisOf(a.req)];
+    if (x && x.st === 'done' && x.dir && x.stops < c.maxStops) sendStop(m, link, ctx, axisOf(a.req));
+  }
+  if (a.ok) m.rtt = m.rtt === null ? ctx.now - m.busy.sentAt : Math.round(m.rtt * 0.7 + (ctx.now - m.busy.sentAt) * 0.3);
+  m.busy = null;
+  let positions = a.ok && a.uds[0] === 0x62 ? P.parsePositions(a.uds) : null;
+  if (positions) {
+    const missing = m.order.filter((x) => positions[x] === undefined);
+    if (missing.length) { a = { ok: false, why: 'no ' + missing.join(', ') + ' in the position read' }; positions = null; }
   }
 
   switch (m.phase) {
     case 'session':
       if (!a.ok) { m.failed = 'session: ' + a.why; return result(m); }
-      read(m, link, ctx, 'read0');
+      m.phase = 'read0';
+      send(m, link, ctx, P.READ_POSITIONS);
       return null;
-    case 'read0': {
+    case 'read0':
       if (!a.ok) { m.failed = 'read: ' + a.why; close(m, link, ctx); return null; }
-      m.from = m.pos;
-      if (m.to === undefined || m.to === null) m.to = m.from + m.by;
-      if (Math.abs(m.to - m.pos) <= c.tolerance) { close(m, link, ctx); return null; }
-      m.dir = m.to > m.pos ? P.PLUS : P.MINUS;
-      m.deadline = ctx.now + c.deadlineSlackMs + Math.abs(m.to - m.pos) / c.minRate * 1500;
-      ctx.log('move ' + m.axis + ' ' + m.from + ' -> ' + m.to);
-      job(m, link, ctx);
+      onPositions(m, ctx, positions);
+      begin(m, link, ctx);
       return null;
-    }
-    case 'job':
-    case 'driving': {
-      if (!a.ok) { m.failed = (m.phase === 'job' ? 'motor job: ' : 'read: ') + a.why; stop(m, link, ctx); return null; }
-      if (m.phase === 'job') { read(m, link, ctx, 'driving'); return null; }
-      const rtt = m.rtt === null ? c.rttMs : m.rtt;
-      const speed = rate(m);
-      // stopping now leaves the seat `margin` counts on from here: one round trip of travel and the coast
-      const margin = c.coastCounts + speed * rtt / 1000;
-      const resend = ctx.now - m.lastJobAt >= c.resendMs - rtt;
-      const gap = (resend ? 2 : 1) * rtt;   // until the next position read
-      // stop now when stopping at the next read would land further off than stopping now
-      if (remaining(m) - margin <= speed * gap / 2000) { stop(m, link, ctx); return null; }
-      if (resend) job(m, link, ctx);
-      else read(m, link, ctx, 'driving');
-      return null;
-    }
-    case 'stopping':
+    case 'run':
       if (!a.ok) {
-        if (m.stops < c.maxStops) { stop(m, link, ctx); return null; }
-        m.failed = (m.failed ? m.failed + '; ' : '') + 'STOP: ' + a.why;
-        return result(m);
+        fail(m, link, ctx, (kind === 'job' ? 'motor job: ' : 'read: ') + a.why);
+        return pump(m, link, ctx);
       }
-      m.phase = 'settle';
-      m.settleUntil = ctx.now + c.settleMs;
-      return null;
+      if (positions) {
+        onPositions(m, ctx, positions);
+        running(m).forEach((x) => { if (m.axes[x].st === 'run') stalled(m, link, ctx, x); });
+        if (!m.failed) plan(m, link, ctx);
+      }
+      return pump(m, link, ctx);
     case 'final':
+      if (positions) onPositions(m, ctx, positions);
+      learn(m, ctx);
       close(m, link, ctx);
       return null;
     case 'close':
@@ -147,26 +344,81 @@ function onAnswer(m, link, ctx, a) {
   }
 }
 
-function tick(m, link, ctx) {
-  if (m.phase === 'settle' && ctx.now >= m.settleUntil) { m.settleUntil = null; read(m, link, ctx, 'final'); return null; }
-  if ((m.phase === 'job' || m.phase === 'driving') && m.deadline !== null && ctx.now >= m.deadline) {
-    m.failed = 'deadline: ' + m.axis + ' at ' + m.pos + ', target ' + m.to;
-    stop(m, link, ctx);
+// After the first read: the targets, which axes move and the deadline.
+function begin(m, link, ctx) {
+  const c = cfg(m);
+  let worst = 0;
+  m.order.forEach((a) => {
+    const x = m.axes[a];
+    x.from = x.pos;
+    if (x.to === undefined || x.to === null) x.to = x.from + x.by;
+    if (Math.abs(x.to - x.pos) <= c.tolerance) { x.st = 'done'; return; }
+    x.dir = x.to > x.pos ? P.PLUS : P.MINUS;
+    if (x.noForward && x.dir === P.PLUS) {
+      ctx.log('move ' + a + ': ' + x.to + ' is forward of ' + x.pos + ': left where it is');
+      x.st = 'done';
+      x.dir = 0;
+      return;
+    }
+    worst += Math.abs(x.to - x.pos) / c.minRate * 1000;
+  });
+  if (!m.order.some((a) => m.axes[a].st === 'wait')) { close(m, link, ctx); return; }
+  m.deadline = ctx.now + c.deadlineSlackMs + worst;
+  m.phase = 'run';
+  pump(m, link, ctx);
+}
+
+function onStopAnswer(m, link, ctx, a) {
+  const c = cfg(m);
+  const axis = axisOf(a.req);
+  const x = m.axes[axis];
+  if (!x || x.st !== 'stopping') return null;
+  if (!a.ok) {
+    if (x.stops < c.maxStops) { sendStop(m, link, ctx, axis); return null; }
+    m.failed = (m.failed ? m.failed + '; ' : '') + 'STOP ' + axis + ': ' + a.why;
   }
-  return null;
+  x.st = 'done';
+  return pump(m, link, ctx);
+}
+
+function tick(m, link, ctx) {
+  if (m.phase === 'settle' && ctx.now >= m.settleUntil) {
+    m.settleUntil = null;
+    m.phase = 'final';
+    send(m, link, ctx, P.READ_POSITIONS);
+    return null;
+  }
+  if (m.phase !== 'run') return null;
+  running(m).forEach((a) => { if (m.axes[a].stopAt !== null && ctx.now >= m.axes[a].stopAt) sendStop(m, link, ctx, a); });
+  if (m.deadline !== null && ctx.now >= m.deadline && running(m).length) {
+    fail(m, link, ctx, 'deadline: ' + running(m).map((a) => a + ' at ' + m.axes[a].pos + ', target ' + m.axes[a].to).join('; '));
+  }
+  return pump(m, link, ctx);
 }
 
 function abort(m, link, ctx, why) {
-  if (m.failed || m.phase === 'stopping' || m.phase === 'settle' || m.phase === 'final' || m.phase === 'close') return;
+  if (m.failed || m.phase === 'settle' || m.phase === 'final' || m.phase === 'close') return;
   m.failed = why;
   if (m.phase === 'session' || m.phase === 'read0') { m.phase = 'close-on-answer'; return; }
-  stop(m, link, ctx);
+  stopAll(m, link, ctx);
+  pump(m, link, ctx);
 }
 
 function wakeAt(m) {
   if (m.phase === 'settle') return m.settleUntil;
-  if ((m.phase === 'job' || m.phase === 'driving') && m.deadline !== null) return m.deadline;
-  return Infinity;
+  if (m.phase !== 'run') return Infinity;
+  let w = m.deadline !== null && running(m).length ? m.deadline : Infinity;
+  let blocked = Infinity;   // a STOP planned soon: nothing else goes out before it
+  running(m).forEach((a) => { if (m.axes[a].stopAt !== null) blocked = Math.min(blocked, m.axes[a].stopAt); });
+  w = Math.min(w, blocked);
+  if (m.busy) return w;     // its answer moves things on
+  const later = (t) => Math.max(t, blocked === Infinity ? t : blocked);
+  m.order.forEach((a) => {
+    const x = m.axes[a];
+    if (x.st === 'wait' && x.startAt !== null) w = Math.min(w, later(x.startAt));
+    if (x.st === 'run' && x.stopAt === null) w = Math.min(w, later(x.lastJobAt + cfg(m).resendMs - rtt(m)));
+  });
+  return w;
 }
 
 module.exports = { start: start, onAnswer: onAnswer, tick: tick, abort: abort, wakeAt: wakeAt, DEFAULTS: DEFAULTS };

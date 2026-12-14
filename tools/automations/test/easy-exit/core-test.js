@@ -40,7 +40,7 @@ function assertMotorsStopped(h) {
   if (last) assert.strictEqual(last.dir, 0, 'the last thing the module was told is a STOP');
 }
 
-test('switch-off in P: the seat moves back 100 counts fore-aft, the app sees exiting then out, the state is persisted', () => {
+test('switch-off in P: the seat moves back by the default, Automatic Medium (200 counts fore-aft), the app sees exiting then out, the state is persisted', () => {
   const h = standingInP();
   h.run(1000);
   assert.deepStrictEqual(h.statuses, ['starting', 'ready']);
@@ -48,7 +48,7 @@ test('switch-off in P: the seat moves back 100 counts fore-aft, the app sees exi
   switchOffAt(h, 2000);
   h.run(10000);
   const after = h.seat();
-  assert.ok(Math.abs(after.SLV - (before.SLV - 100)) <= TOLERANCE, 'fore-aft ' + before.SLV + ' -> ' + after.SLV);
+  assert.ok(Math.abs(after.SLV - (before.SLV - 200)) <= TOLERANCE, 'fore-aft ' + before.SLV + ' -> ' + after.SLV);
   assert.deepStrictEqual([after.SHV, after.LNV, after.SNV], [before.SHV, before.LNV, before.SNV], 'only fore-aft moves');
   assert.deepStrictEqual(h.statuses, ['starting', 'ready', 'exiting', 'out']);
   const started = h.car.jobs[0].t;
@@ -111,13 +111,16 @@ test('a second switch-off while out moves nothing more', () => {
   assert.strictEqual(h.persists.length, 1);
 });
 
-test('a seat that does not move (stuck): the move ends at its deadline with a STOP; nothing runs on', () => {
-  const h = standingInP({ car: { car: { cond: DRIVING, gear: P, speedKmh: 0 }, rates: { SLV: [0, 0] } } });
+test('a seat that does not move (stuck), with the no-progress rule off: the move ends at its deadline with a STOP; ' +
+  'nothing runs on', () => {
+  const h = standingInP({ core: { motion: { stallCounts: 0 } },
+    car: { car: { cond: DRIVING, gear: P, speedKmh: 0 }, rates: { SLV: [0, 0] } } });
   switchOffAt(h, 1000);
   h.run(20000);
   const stops = h.car.jobs.filter((j) => j.dir === 0);
   assert.ok(stops.length >= 1, 'a STOP');
-  assert.ok(stops[0].t < 1000 + 8000, 'by the deadline (' + stops[0].t + ')');
+  // the deadline: 3 s plus the distance at 30 counts/s
+  assert.ok(stops[0].t < 1000 + 500 + 3000 + 200 / 30 * 1000 + 300, 'by the deadline (' + stops[0].t + ')');
   assertMotorsStopped(h);
   assert.notStrictEqual(h.statuses[h.statuses.length - 1], 'exiting');
   assert.ok(h.logs.some((l) => /deadline/.test(l)), h.logs.join('\n'));
@@ -179,7 +182,7 @@ test('return: buckled after the exit with the door shut, the seat returns to whe
   outAndBackIn(h);
   h.at(25000, () => h.car.set({ beltDR: 1 }, h.t));
   h.run(24000);
-  assert.ok(Math.abs(h.seat().SLV - (sat.SLV - 100)) <= TOLERANCE, 'out before the buckle: ' + h.seat().SLV);
+  assert.ok(Math.abs(h.seat().SLV - (sat.SLV - 200)) <= TOLERANCE, 'out before the buckle: ' + h.seat().SLV);
   h.run(40000);
   assert.ok(Math.abs(h.seat().SLV - sat.SLV) <= TOLERANCE, 'fore-aft ' + sat.SLV + ' -> ' + h.seat().SLV);
   assert.deepStrictEqual(h.statuses, ['starting', 'ready', 'exiting', 'out', 'returning', 'ready']);
@@ -333,6 +336,138 @@ test('restart: a saved state that makes no sense is ignored (Idle, nothing moves
     assert.deepStrictEqual(h.car.jobs, [], JSON.stringify(saved));
     assert.deepStrictEqual(h.statuses, ['starting', 'ready'], JSON.stringify(saved));
   });
+});
+
+// --- exit positions (ticket 05) ----------------------------------------------------------------------------------
+
+const LEVELS = { little: 100, medium: 200, max: 250 };
+
+test('Automatic: A little, Medium and Max move fore-aft back 100, 200 and 250 counts; the other axes stay', () => {
+  Object.keys(LEVELS).forEach((level) => {
+    const h = standingInP({ settings: { exitMode: 'automatic', moveBack: level } });
+    h.run(1000);
+    const before = h.seat();
+    switchOffAt(h, 2000);
+    h.run(15000);
+    const after = h.seat();
+    assert.ok(Math.abs(after.SLV - (before.SLV - LEVELS[level])) <= TOLERANCE, level + ': fore-aft ' + before.SLV + ' -> ' + after.SLV);
+    assert.deepStrictEqual([after.SHV, after.LNV, after.SNV], [before.SHV, before.LNV, before.SNV], level + ': only fore-aft moves');
+    assert.strictEqual(h.status, 'out', level);
+    assertMotorsStopped(h);
+  });
+});
+
+const SEAT = { SLV: 33000, SHV: 32700, LNV: 32500, SNV: 32700 };   // the simulated seat's start (sim-car.js)
+
+function fixedExit(position, opts) {
+  const o = opts || {};
+  return new Harness({ settings: Object.assign({ exitMode: 'fixed', exitPosition: position }, o.settings), core: o.core,
+    car: Object.assign({ car: { cond: DRIVING, gear: P, speedKmh: 0 } }, o.car) });
+}
+
+function near(h, axis, want, what) {
+  const got = h.seat()[axis];
+  assert.ok(Math.abs(got - want) <= TOLERANCE, (what || '') + ' ' + axis + ': want ' + want + ', got ' + got);
+}
+
+test('Fixed: the exit reaches the saved fore-aft and height; backrest and seat tilt stay', () => {
+  const h = fixedExit({ SLV: 32750, SHV: 32500 });
+  switchOffAt(h, 1000);
+  h.run(15000);
+  near(h, 'SLV', 32750);
+  near(h, 'SHV', 32500);
+  assert.deepStrictEqual([h.seat().LNV, h.seat().SNV], [SEAT.LNV, SEAT.SNV]);
+  assert.strictEqual(h.status, 'out');
+  assert.ok(h.car.maxMotors <= 2, 'at most two motors at once: ' + h.car.maxMotors);
+  assertMotorsStopped(h);
+  assert.deepStrictEqual(h.persists[0].value.sitting, { SLV: SEAT.SLV, SHV: SEAT.SHV }, 'sitting: the axes the exit moves');
+});
+
+test('Fixed with all axes saved: the exit reaches all four, never more than two motors at once; the return brings ' +
+  'all four back', () => {
+  const h = fixedExit({ SLV: 32800, SHV: 32550, LNV: 32300, SNV: 32850 },
+    { car: { car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 1, doorDR: 0 } } });
+  switchOffAt(h, 1000);
+  h.run(20000);
+  ['SLV', 'SHV', 'LNV', 'SNV'].forEach((a) => near(h, a, { SLV: 32800, SHV: 32550, LNV: 32300, SNV: 32850 }[a], 'out'));
+  assert.ok(h.car.maxMotors <= 2, 'at most two motors at once: ' + h.car.maxMotors);
+  assert.strictEqual(h.status, 'out');
+  h.at(21000, () => h.car.set({ beltDR: 0 }, h.t));
+  h.at(22000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(40000);
+  Object.keys(SEAT).forEach((a) => near(h, a, SEAT[a], 'back'));
+  assert.ok(h.car.maxMotors <= 2, 'at most two motors at once: ' + h.car.maxMotors);
+  assertMotorsStopped(h);
+});
+
+test('Fixed: sitting further back than the saved fore-aft, fore-aft stays where it is (never forward); height ' +
+  'still moves', () => {
+  const h = fixedExit({ SLV: 33100, SHV: 32500 });
+  switchOffAt(h, 1000);
+  h.run(15000);
+  assert.strictEqual(h.seat().SLV, SEAT.SLV, 'fore-aft untouched');
+  assert.ok(h.car.jobs.every((j) => j.axis !== 'SLV'), 'no fore-aft job at all');
+  near(h, 'SHV', 32500);
+  assert.strictEqual(h.status, 'out');
+  assertMotorsStopped(h);
+});
+
+test('Fixed with no exit position saved: nothing moves, easy exit stays ready', () => {
+  const h = fixedExit(null);
+  switchOffAt(h, 1000);
+  h.run(10000);
+  assert.deepStrictEqual(h.car.jobs, []);
+  assert.strictEqual(h.status, 'ready');
+  assert.ok(h.logs.some((l) => /no exit position saved/.test(l)), h.logs.join('\n'));
+});
+
+test('Max into the end of the rails: the fore-aft drive stops making progress, the exit ends as done (out), with ' +
+  'a STOP', () => {
+  const h = standingInP({ settings: { moveBack: 'max' }, car: { car: { cond: DRIVING, gear: P, speedKmh: 0 },
+    ends: { SLV: [32850, 38000] } } });
+  switchOffAt(h, 1000);
+  h.run(15000);
+  assert.strictEqual(h.seat().SLV, 32850, 'at the end stop');
+  assert.strictEqual(h.status, 'out');
+  assert.strictEqual(h.persists.length, 1, 'persisted as a finished exit');
+  assert.ok(h.car.jobs.filter((j) => j.dir === 0).length >= 1, 'a STOP');
+  assertMotorsStopped(h);
+  assert.ok(h.logs.some((l) => /end stop/.test(l)), h.logs.join('\n'));
+});
+
+test('two axes ending together: the axis stopped second, its STOP queued behind the first in the gateway (0.2-0.8 s ' +
+  'later), still lands within tolerance; planned, their ends are staggered', () => {
+  // fore-aft 200 rearward (~3.9 s) and height 350 down (~3.9 s): their ends would coincide
+  [{ staggerMs: 0 }, null].forEach((motion) => {
+    const h = fixedExit({ SLV: 32800, SHV: 32350 }, { core: { motion: motion } });
+    switchOffAt(h, 1000);
+    h.run(15000);
+    near(h, 'SLV', 32800, JSON.stringify(motion));
+    near(h, 'SHV', 32350, JSON.stringify(motion));
+    const stops = h.car.jobs.filter((j) => j.dir === 0);
+    const first = { SLV: stops.filter((j) => j.axis === 'SLV')[0].t, SHV: stops.filter((j) => j.axis === 'SHV')[0].t };
+    const gap = Math.abs(first.SLV - first.SHV);
+    if (motion) assert.ok(gap >= 200 && gap <= 800, 'not staggered: STOPs acted ' + gap + ' ms apart');
+    else assert.ok(gap >= 500, 'staggered: STOPs ' + gap + ' ms apart');
+    assert.ok(h.car.maxMotors <= 2);
+    assertMotorsStopped(h);
+  });
+});
+
+test('speeds learned per axis and direction: a slower height motor (engine off) and a slow gateway round trip ' +
+  'still land within tolerance', () => {
+  const h = fixedExit({ SLV: 32800, SHV: 32400 }, { car: { car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 1 },
+    rates: { SHV: [65.0, 78.1], SLV: [44.4, 49.3] }, udsMs: 350, actMs: 175 } });
+  switchOffAt(h, 1000);
+  h.run(20000);
+  near(h, 'SLV', 32800, 'out');
+  near(h, 'SHV', 32400, 'out');
+  h.at(21000, () => h.car.set({ beltDR: 0 }, h.t));
+  h.at(22000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(40000);
+  near(h, 'SLV', SEAT.SLV, 'back');
+  near(h, 'SHV', SEAT.SHV, 'back');
+  assertMotorsStopped(h);
 });
 
 let passed = 0;

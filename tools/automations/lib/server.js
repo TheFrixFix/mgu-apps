@@ -11,8 +11,9 @@ const settingsLib = require('./settings');  // mkdirp
 const MAX_LINE = 64 * 1024;
 const COALESCE_MS = 100;
 
-// handlers: { getState() -> object, set(msg) -> null | error string } (lib/backend.js: the master switch and the
-// features; this file is only the transport)
+// handlers: { getState() -> object, set(msg) -> null | error string, command(msg, cb(null | error string)) (any other
+// cmd; answered when cb is called) } (lib/backend.js: the master switch and the features; this file is only the
+// transport)
 class ControlServer {
   constructor(opts) {
     this.socketPath = opts.socketPath;
@@ -99,6 +100,11 @@ class ControlServer {
       const err = this.h.set(msg);
       this.write(sock, err ? reply(false, err) : reply(true));
       this.changed();
+    } else if (typeof msg.cmd === 'string' && this.h.command) {
+      this.h.command(msg, (err) => {
+        this.write(sock, err ? reply(false, err) : reply(true));
+        this.changed();
+      });
     } else {
       this.write(sock, reply(false, 'unknown command'));
     }

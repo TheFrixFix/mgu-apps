@@ -14,7 +14,7 @@ The contract between the **Automations app** (`apps/automations/`, the iDrive UI
 On connect, and to every client after any change (coalesced, at most every 100 ms), the **whole state**:
 
 ```json
-{"state":{"version":1,"master":{"enabled":true,"hookLoaded":true,"restartNeeded":false},"rollerRemap":{"enabled":true,"status":"active","detail":"","acceleration":"medium","accelerationApplied":"medium"},"easyExit":{"enabled":true,"status":"ready","detail":""}}}
+{"state":{"version":1,"master":{"enabled":true,"hookLoaded":true,"restartNeeded":false},"rollerRemap":{"enabled":true,"status":"active","detail":"","acceleration":"medium","accelerationApplied":"medium"},"easyExit":{"enabled":true,"status":"ready","detail":"","exitMode":"fixed","moveBack":"medium","saveAllAxes":false,"exitPosition":{"SLV":32800,"SHV":32500}}}}
 ```
 
 | Field | Meaning |
@@ -32,6 +32,10 @@ On connect, and to every client after any change (coalesced, at most every 100 m
 | `easyExit.enabled` | the user's setting for easy exit, persisted. Default off; a settings file from before settings version 3 (service before easy exit) reads as off |
 | `easyExit.status` | what easy exit is doing, below |
 | `easyExit.detail` | short English text for logs; may be empty |
+| `easyExit.exitMode` | where the exit takes the seat, persisted: `automatic` (default; fore-aft only, back by `moveBack`) or `fixed` (to `exitPosition`) |
+| `easyExit.moveBack` | Automatic's amount, persisted: `little`, `medium` (default) or `max`: 100, 200 or 250 counts back (about 2, 4 and 5.5 s) |
+| `easyExit.saveAllAxes` | persisted, default off: "save current position" stores fore-aft and height, or with this on all four axes (backrest and seat tilt too) |
+| `easyExit.exitPosition` | the Fixed exit position, `{"SLV":…, "SHV":…}` (hall counts; with `LNV`, `SNV` when saved with `saveAllAxes`), or `null` while none is saved. Only `saveExitPosition` sets it |
 
 `rollerRemap.status` values:
 
@@ -73,6 +77,9 @@ Replies to commands:
 {"cmd":"set","id":3,"feature":"master","enabled":false}
 {"cmd":"set","id":4,"feature":"rollerRemap","acceleration":"low"}
 {"cmd":"set","id":5,"feature":"easyExit","enabled":true}
+{"cmd":"set","id":6,"feature":"easyExit","exitMode":"fixed"}
+{"cmd":"set","id":7,"feature":"easyExit","moveBack":"max","saveAllAxes":true}
+{"cmd":"saveExitPosition","id":8}
 ```
 
 - `id` is optional, echoed in the reply.
@@ -81,6 +88,16 @@ Replies to commands:
 - `set` of a feature while the master switch is off is refused: `ok:false`, `error:"master off"`.
 - `master` takes only `enabled`; any other field is refused (`error:"master takes only enabled (not …)"`).
 - `acceleration` (only with `rollerRemap`) sets the level; `enabled` may then be left out, or sent in the same line. A level other than the three: `ok:false`, `error:"acceleration must be one of off, low, medium"`. Allowed while the feature is off (kept for its next start).
+- `exitMode`, `moveBack`, `saveAllAxes` (only with `easyExit`) set those settings, alone or together, with or
+  without `enabled`; a value other than the listed ones: `ok:false`, `error:"exitMode must be one of fixed,
+  automatic"` (`moveBack must be one of little, medium, max`, `saveAllAxes must be true or false`). `exitPosition`
+  is refused (`exitPosition is saved from the seat (saveExitPosition), not set`). Allowed while easy exit is off.
+- `saveExitPosition` ("Save current position as exit position"): the backend reads the driver's seat and saves
+  fore-aft and height (all four axes with `saveAllAxes`) as `exitPosition`; the reply comes once that is done
+  (about 0.2 s), then the new state. Refused while the master switch is off (`master off`), while easy exit is off
+  (`easy exit is off`; its car helper runs only while it is on), before the car helper is ready (`the car helper is
+  not ready`), while the seat moves (`the seat is moving`) or when the seat module doesn't answer (`the seat module
+  did not answer: …`). Saving doesn't change `exitMode`.
 - Unknown commands or features: `ok:false`, connection stays open. A line that isn't JSON: ignored and logged.
 
 ## Features
@@ -117,10 +134,15 @@ below hold for every feature alike, and a new feature adds its own key and its o
 - **On:** runs the car helper (`AUTOMATIONS_EASY_EXIT_HELPER`; the native one is ticket 09 of the workspace's
   `.scratch/easy-exit/`) and feeds easy exit's pure core (`tools/automations/lib/easy-exit/core.js`) with what it
   says. When the car is switched off (VehicleCondition from ready or driving to ending or residing) while it stands
-  (gear P and the last speed heard under 0.5 km/h), the driver's seat moves back 100 counts fore-aft, steered by
-  position; every move ends with a STOP and has a deadline. Auto start/stop keeps the condition at driving and
+  (gear P and the last speed heard under 0.5 km/h), the driver's seat moves to the exit position: **Automatic**
+  moves fore-aft only, back by `moveBack` (100 / 200 / 250 counts); **Fixed** moves each saved axis to its saved
+  value, except fore-aft never forward (sitting further back than the saved fore-aft leaves fore-aft where it is;
+  the other axes still move). Fixed with nothing saved moves nothing (logged). A fore-aft drive that stops making
+  progress has reached the end of its rails: the exit ends there, as done. Moves are steered by position, at most
+  two motors at once (three stall the backrest), with speed and coast learned per axis and direction; every move
+  ends with a STOP on each axis it ran and has a deadline. Auto start/stop keeps the condition at driving and
   never triggers it.
-- **The return:** once the seat is out, it returns to where the driver sat when, with the driver's door shut, the
+- **The return:** once the seat is out, it returns (every axis the exit moved) to where the driver sat when, with the driver's door shut, the
   driver's belt goes from unbuckled to buckled, or the car is switched on (into ready to drive or driving) while no
   remote start is active. Only events after the exit finished count: staying buckled from before the switch-off
   returns nothing. A remote start (the car's "remote start active" signal; the condition stays standby) never
@@ -134,7 +156,8 @@ below hold for every feature alike, and a new feature adds its own key and its o
   back as `out` and waits for a new return event; restoring never moves the seat. A file that makes no sense is
   ignored.
 - **Off:** stops a running move (STOP), then the helper.
-- Settings: `easyExit: { "enabled": bool }` in `settings.json`, settings version 3.
+- Settings: `easyExit: { "enabled": bool, "exitMode", "moveBack", "saveAllAxes", "exitPosition" }` in
+  `settings.json`, settings version 3 (a missing or unknown value reads as its default).
 
 ## Easy exit: the helper's line protocol
 

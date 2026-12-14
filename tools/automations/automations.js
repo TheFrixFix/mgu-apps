@@ -51,7 +51,8 @@ const features = [
 ];
 const backend = new Backend({ settingsFile: cfg.settings, flagFile: cfg.flag, hook: hook, features: features, log: log });
 const server = new ControlServer({ socketPath: cfg.socket, log: log,
-  handlers: { getState: () => backend.getState(), set: (msg) => backend.set(msg) } });
+  handlers: { getState: () => backend.getState(), set: (msg) => backend.set(msg),
+    command: (msg, cb) => backend.command(msg, cb) } });
 
 let lastSent = JSON.stringify(backend.getState());
 function maybeChanged() {
