@@ -68,4 +68,33 @@ function accelView(state) {
     return { available: rollerView(state).available, selected: i };
 }
 
-module.exports = { rollerView, masterView, accelView, ACCEL_LEVELS, STATUS_TEXT, NO_SERVICE, MASTER_OFF_STILL_LOADED, MASTER_ON_NOT_LOADED };
+/* Easy exit (docs/automations-protocol.md, easyExit.status). */
+const EASY_EXIT_TEXT = {
+    off: '',
+    starting: 'Starting…',
+    error: 'Not working',
+    ready: 'Ready',
+    exiting: 'Moving out',
+    out: 'Out',
+    'master-off': 'Automations are off'
+};
+const NEEDS_NEWER_SERVICE = 'Needs a newer Automations service';
+
+/* The Easy exit page's "Driver seat" checkbox and its status line. A backend
+ * without easyExit is an older one: greyed, and says so. */
+function easyExitView(state) {
+    if (!state || !state.rollerRemap) {
+        return { available: false, checked: false, status: NO_SERVICE };
+    }
+    const e = state.easyExit;
+    if (!e || typeof e.enabled !== 'boolean') {
+        return { available: false, checked: false, status: NEEDS_NEWER_SERVICE };
+    }
+    if (!masterOf(state).enabled || e.status === 'master-off') {
+        return { available: false, checked: e.enabled, status: EASY_EXIT_TEXT['master-off'] };
+    }
+    const text = Object.prototype.hasOwnProperty.call(EASY_EXIT_TEXT, e.status) ? EASY_EXIT_TEXT[e.status] : '';
+    return { available: true, checked: e.enabled, status: e.enabled ? text : '' };
+}
+
+module.exports = { easyExitView, EASY_EXIT_TEXT, NEEDS_NEWER_SERVICE, rollerView, masterView, accelView, ACCEL_LEVELS, STATUS_TEXT, NO_SERVICE, MASTER_OFF_STILL_LOADED, MASTER_ON_NOT_LOADED };

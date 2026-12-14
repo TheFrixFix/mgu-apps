@@ -75,6 +75,28 @@
             }
           ]
         },
+        "13": {
+          "type": "button",
+          "name": "autoEasyExit",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Easy exit",
+                "type": "Text"
+              }
+            }
+          ]
+        },
         "20": {
           "type": "label",
           "name": "autoHeadWheel",
@@ -192,6 +214,88 @@
             {
               "ItemText": {
                 "value": "Medium",
+                "type": "Text"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "2": {
+      "type": "state",
+      "name": "ST_OnlineApps_AutomationsEasyExit",
+      "properties": {
+        "ParentState": {
+          "value": 1,
+          "type": "UInt"
+        }
+      },
+      "components": {
+        "30": {
+          "type": "title",
+          "name": "autoEeTitle",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "SID_AUTO_EE_TITLE",
+                "type": "StringId"
+              }
+            }
+          ]
+        },
+        "31": {
+          "type": "checkBox",
+          "name": "autoEeOn",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            },
+            "Enabled": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Driver seat",
+                "type": "Text"
+              },
+              "eParam_RowSelected": {
+                "value": false,
+                "type": "Bool"
+              }
+            }
+          ]
+        },
+        "32": {
+          "type": "label",
+          "name": "autoEeStatus",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Automations service not running",
                 "type": "Text"
               }
             }

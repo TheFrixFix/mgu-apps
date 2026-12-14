@@ -5,13 +5,18 @@
 // the foreground start (registerActive before initialized(), then visible and the last-executed entry point), shutdown.
 'use strict';
 /**
- * Automations: the iDrive page for the Automations backend. One native list
+ * Automations: the iDrive pages for the Automations backend. The main native list
  * page (rhmiData/uiDescriptions/ID7): the title, a "Steering wheel" header,
  * the "Roller controls volume" checkbox and a status line under it, then the
  * "Volume acceleration" drop-down (Off, Low, Medium): picking an item
  * sends {"cmd":"set","feature":"rollerRemap","acceleration":<level>}; the
  * backend's state decides the item shown, and the drop-down is greyed
  * whenever the roller checkbox is.
+ *
+ * Easy exit: an "Easy exit" row under the master switch opens the Easy exit
+ * page (container 2, ST_OnlineApps_AutomationsEasyExit): its "Driver seat"
+ * checkbox switches easyExit, and a status line under it says what easy exit
+ * is doing (Ready, Moving out, Out, ...).
  *
  * Master switch: the first row, "Automations on", with its own status row
  * shown only while a head-unit restart is needed. While it is off the
@@ -28,7 +33,7 @@ const OnlineApp = require('oap-sdk/src/core/OnlineApp.js');
 const logging = require('oap-sdk/src/logging/logging');
 const { BackendClient } = require('./backend_client.js');
 const filelog = require('./filelog.js');
-const { rollerView, masterView, accelView, ACCEL_LEVELS } = require('./view.js');
+const { rollerView, masterView, accelView, easyExitView, ACCEL_LEVELS } = require('./view.js');
 
 const logger = logging.getSDKLogger();
 
@@ -38,6 +43,10 @@ const STATUS_NAME = 'autoRollerStatus';
 const MASTER_NAME = 'autoMaster';
 const MASTER_STATUS_NAME = 'autoMasterStatus';
 const ACCEL_NAME = 'autoRollerAccel';
+const EE_STATE_NAME = 'ST_OnlineApps_AutomationsEasyExit';
+const EE_BUTTON_NAME = 'autoEasyExit';
+const EE_NAME = 'autoEeOn';
+const EE_STATUS_NAME = 'autoEeStatus';
 const FEATURE = 'rollerRemap';
 const PRESS_DEDUPE_MS = 400;
 /* Start reasons that mean the user is looking: the tap (or command) that
@@ -118,15 +127,18 @@ class AutomationsApp extends OnlineApp {
     _setupPage() {
         const rhmi = this.rhmiApplication;
         this._state = rhmi.getByName(STATE_NAME);
-        const names = [MASTER_NAME, MASTER_STATUS_NAME, ROLLER_NAME, STATUS_NAME, ACCEL_NAME];
+        this._eeState = rhmi.getByName(EE_STATE_NAME);
+        const names = [MASTER_NAME, MASTER_STATUS_NAME, ROLLER_NAME, STATUS_NAME, ACCEL_NAME, EE_BUTTON_NAME, EE_NAME,
+            EE_STATUS_NAME];
         names.forEach((name) => { this._components[name] = rhmi.getByName(name); });
-        if (!this._state || names.some((name) => !this._components[name])) {
+        if (!this._state || !this._eeState || names.some((name) => !this._components[name])) {
             return Promise.reject(new Error('uiDescription lacks the Automations page'));
         }
         /* checkbox name -> [feature, view] */
         const boxes = {};
         boxes[MASTER_NAME] = ['master', masterView];
         boxes[ROLLER_NAME] = [FEATURE, rollerView];
+        boxes[EE_NAME] = ['easyExit', easyExitView];
         const byId = {};
         Object.keys(boxes).forEach((name) => {
             const comp = this._components[name];
@@ -140,30 +152,57 @@ class AutomationsApp extends OnlineApp {
         /* the HMI moves the drop-down's choice itself; the backend's state
          * then decides what it shows */
         this._components[ACCEL_NAME].on('action', (ev) => this._onAccel(ev && ev.row));
+        const eeButton = this._components[EE_BUTTON_NAME];
+        eeButton.on('action', () => this._openEasyExit());
+        let eeButtonId = null;
+        try {
+            eeButtonId = Number(eeButton.getId());
+        } catch (e) {
+            /* no id: action events only */
+        }
         /* some HMIs deliver presses only as the application's userEvent */
         rhmi.on('userEvent', (ev) => {
-            const name = ev && ev.eventType === 'ACTION' && byId[Number(ev.sourceId)];
+            if (!ev || ev.eventType !== 'ACTION') {
+                return;
+            }
+            const name = byId[Number(ev.sourceId)];
             if (name) {
                 this._onPress(name, boxes[name][0], boxes[name][1]);
+            } else if (eeButtonId !== null && Number(ev.sourceId) === eeButtonId) {
+                this._openEasyExit();
             }
         });
         rhmi.on('restoreHmi', () => {
             this._written = {};
             this._render();
         });
-        this._state.on('visible', (ev) => {
-            if (isTrue(ev && ev.visible)) {
-                this._reportVisible(true);
-                /* a fresh state each time the page shows */
-                this._client.get();
-            } else {
-                this._reportVisible(false);
-            }
-        });
+        this._state.on('visible', (ev) => this._onVisible(ev));
+        this._eeState.on('visible', (ev) => this._onVisible(ev));
         return Promise.resolve(this._state.updateResources ? this._state.updateResources() : null).then(() => {
             this._rhmiReady = true;
             this._render();
         });
+    }
+
+    _onVisible(ev) {
+        if (isTrue(ev && ev.visible)) {
+            this._reportVisible(true);
+            /* a fresh state each time a page shows */
+            this._client.get();
+        } else {
+            this._reportVisible(false);
+        }
+    }
+
+    _openEasyExit() {
+        const now = Date.now();
+        if (now - (this._lastPress[EE_BUTTON_NAME] || 0) < PRESS_DEDUPE_MS) {
+            return;
+        }
+        this._lastPress[EE_BUTTON_NAME] = now;
+        Promise.resolve(this.rhmiApplication.openState(EE_STATE_NAME))
+            .then(() => filelog.milestone('easy exit page opened'))
+            .catch((err) => logger.warn(`openState ${EE_STATE_NAME} failed: ${err && err.message}`));
     }
 
     _registerEntryPoint() {
@@ -234,6 +273,7 @@ class AutomationsApp extends OnlineApp {
         this._renderBox(MASTER_NAME, MASTER_STATUS_NAME, masterView(state));
         this._renderBox(ROLLER_NAME, STATUS_NAME, rollerView(state));
         this._renderAccel(accelView(state));
+        this._renderBox(EE_NAME, EE_STATUS_NAME, easyExitView(state));
     }
 
     /* The drop-down has no setEnabled in the oap-sdk, only the property;
@@ -294,4 +334,5 @@ class AutomationsApp extends OnlineApp {
     }
 }
 
-module.exports = { AutomationsApp, STATE_NAME, ROLLER_NAME, STATUS_NAME, MASTER_NAME, MASTER_STATUS_NAME, ACCEL_NAME };
+module.exports = { AutomationsApp, STATE_NAME, ROLLER_NAME, STATUS_NAME, MASTER_NAME, MASTER_STATUS_NAME, ACCEL_NAME,
+    EE_STATE_NAME, EE_BUTTON_NAME, EE_NAME, EE_STATUS_NAME };

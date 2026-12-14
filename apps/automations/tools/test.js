@@ -40,9 +40,22 @@ function ok(msg) { passed++; console.log(`ok   ${msg}`); }
 function staticChecks() {
     const c = UI.containers['1'];
     const ids = (XML.match(/<component id="(\d+)" type="(\w+)"/g) || []).map((s) => s.match(/id="(\d+)" type="(\w+)"/).slice(1).join(' '));
-    assert.deepStrictEqual(ids, Object.keys(c.components).map((id) => `${id} ${c.components[id].type}`), 'xml and uiDescription agree');
+    const all = [].concat(...Object.keys(UI.containers).map((k) => Object.keys(UI.containers[k].components)
+        .map((id) => `${id} ${UI.containers[k].components[id].type}`)));
+    assert.deepStrictEqual(ids, all, 'xml and uiDescription agree');
     assert.deepStrictEqual(Object.keys(c.components).map((id) => c.components[id].name),
-        ['autoTitle', 'autoMaster', 'autoMasterStatus', 'autoHeadWheel', 'autoRoller', 'autoRollerStatus', 'autoRollerAccel']);
+        ['autoTitle', 'autoMaster', 'autoMasterStatus', 'autoEasyExit', 'autoHeadWheel', 'autoRoller', 'autoRollerStatus', 'autoRollerAccel']);
+    assert(/id="13" type="button" widget="LT_Button_1Row">\s*<property id="2" value="1"\/>\s*<property id="3" value="3"\/>/.test(XML),
+        '"Easy exit" button on the main page, focusable');
+    const ee = UI.containers['2'];
+    assert.deepStrictEqual([ee.name, ee.properties.ParentState.value], ['ST_OnlineApps_AutomationsEasyExit', 1], 'the Easy exit page, child of the main page');
+    assert(/<container id="2" type="state" widget="LT_State_Wide">\s*<property id="9" value="1"\/>/.test(XML), 'its parent in the layout too');
+    assert.deepStrictEqual(Object.keys(ee.components).map((id) => ee.components[id].name), ['autoEeTitle', 'autoEeOn', 'autoEeStatus']);
+    assert.strictEqual(ee.components['31'].rows[0].Text.value, 'Driver seat');
+    ['en_GB', 'en_US', 'de_DE'].forEach((l) => {
+        const t = JSON.parse(fs.readFileSync(path.join(PKG, `rhmiData/variantGroups/Common/texts/${l}.json`), 'utf8'));
+        assert(t.SID_AUTO_EE_TITLE, `${l}: the Easy exit title`);
+    });
     assert(/id="23" type="dropDownMenu" widget="LT_DropDownMenu_1Row_2Col3070">\s*<property id="2" value="1"\/>\s*<property id="3" value="3"\/>/.test(XML),
         'acceleration: the native drop-down (as in Waze on cluster), visible and focusable');
     const dd = c.components['23'];
@@ -60,7 +73,7 @@ function staticChecks() {
     assert.strictEqual(pkg.name, MANIFEST.id);
     assert.strictEqual(pkg.version, MANIFEST.version);
     manifestChecks(pkg);
-    ok('UI description: master checkbox and its hidden status row first, then header, roller checkbox, status line, "Volume acceleration" drop-down (Off/Low/Medium); entry point "Automations" with icon');
+    ok('UI description: master checkbox and its hidden status row first, the "Easy exit" button (its page: title, "Driver seat", status), then header, roller checkbox, status line, "Volume acceleration" drop-down (Off/Low/Medium); entry point "Automations" with icon');
 }
 
 /* OnlineApp.start() (oap-sdk 4.20.2, the unit's donor) builds these proxies
@@ -379,6 +392,41 @@ async function main() {
     assert.deepStrictEqual([refused.ok, refused.error], [false, 'master off']);
     assert(sdk.logs.some((l) => /master off/.test(l)));
     ok('a feature set while master is off is refused "master off" and logged; the page is unchanged');
+
+    // 10. the Easy exit page
+    const eeButton = sdk.byName.autoEasyExit;
+    const eeOn = sdk.byName.autoEeOn;
+    const eeStatus = sdk.byName.autoEeStatus;
+    be2.push({ enabled: true, status: 'active' }, { enabled: true, hookLoaded: true, restartNeeded: false });
+    await until('older backend: easy exit greyed', () => master.checked() && !eeOn.enabled &&
+        eeStatus.visible && eeStatus.text() === 'Needs a newer Automations service');
+    ok('a backend without easyExit (older): "Driver seat" greyed, "Needs a newer Automations service"');
+    eeButton.press();
+    await until('easy exit page opened', () => sdk.rhmi.openedStates.indexOf('ST_OnlineApps_AutomationsEasyExit') >= 0);
+    ok('"Easy exit" on the main page opens the Easy exit page');
+    be2.pushFeature('easyExit', { enabled: false, status: 'off', detail: '' });
+    await until('easy exit off', () => eeOn.enabled && !eeOn.checked() && !eeStatus.visible);
+    await wait(450);
+    eeOn.press();
+    await until('easyExit set', () => be2.received.some((l) => /"feature":"easyExit"/.test(l)));
+    const eset = JSON.parse(be2.received.filter((l) => /"feature":"easyExit"/.test(l))[0]);
+    assert.deepStrictEqual([eset.cmd, eset.feature, eset.enabled, typeof eset.id], ['set', 'easyExit', true, 'number']);
+    await until('starting', () => eeOn.checked() && eeStatus.visible && eeStatus.text() === 'Starting…');
+    ok(`"Driver seat" sends ${JSON.stringify(eset)}; the pushed state ticks it, "Starting…"`);
+    const eeCases = [['ready', 'Ready'], ['exiting', 'Moving out'], ['out', 'Out'], ['error', 'Not working']];
+    for (const [st, text] of eeCases) {
+        be2.pushFeature('easyExit', { enabled: true, status: st });
+        await until(`easy exit ${st}`, () => eeOn.enabled && eeOn.checked() && eeStatus.visible && eeStatus.text() === text);
+    }
+    ok('easy exit states: ready "Ready", exiting "Moving out", out "Out", error "Not working"');
+    be2.pushFeature('easyExit', { status: 'master-off' });
+    be2.push({ status: 'master-off' }, { enabled: false, hookLoaded: true, restartNeeded: false });
+    await until('easy exit master off', () => !eeOn.enabled && eeOn.checked() && eeStatus.text() === 'Automations are off');
+    ok('master off: "Driver seat" greyed with its kept tick, "Automations are off"');
+    const nGet = be2.received.filter((l) => /"cmd":"get"/.test(l)).length;
+    sdk.byName.ST_OnlineApps_AutomationsEasyExit.emit('visible', { visible: true });
+    await until('get on show', () => be2.received.filter((l) => /"cmd":"get"/.test(l)).length === nGet + 1);
+    ok('showing the Easy exit page sends get');
 
     // 9. tile tap opens the page; shutdown closes the socket and exits
     const app = sdk.holder.app;

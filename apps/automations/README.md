@@ -18,12 +18,12 @@ It is UI only. The work is done by the backend tool `automations` (`../../tools/
 |---|---|
 | `mgu-app.json` | source-package manifest: id `luca_automations`, the modules (entry first), the oap-sdk names the unit's link resolves. The Store's listing (`build: unit`, `requires: { automations }`, ID7 only) is this app's entry in the repo's `mgu-repo.json` |
 | `package/` | the OAP package tree: `package.json`, `manifest.json` (SOME/IP proxies), `permissions.json` (joynr ACL), `rhmiData/` |
-| `package/rhmiData/uiDescriptions/ID7/` | `application.xml` (layout, widgets, focus) and `uiDescription.json` (names, texts, initial values) of the one page |
+| `package/rhmiData/uiDescriptions/ID7/` | `application.xml` (layout, widgets, focus) and `uiDescription.json` (names, texts, initial values) of the two pages: the main page (container 1) and the Easy exit page (container 2, parent 1) |
 | `src/main.js` | entry: installs the file log, then starts the app |
 | `src/filelog.js` | the log readable on the car (below) |
 | `src/app.js` | OnlineApp glue: finds the widgets, maps the entry point, checkbox press → `set`, drop-down item → `set … acceleration`, state → widgets |
 | `src/backend_client.js` | socket client, newline JSON, reconnect every 2 s |
-| `src/view.js` | state → `{available, checked, status}` for the master switch and the roller, `{available, selected}` for the acceleration drop-down (pure) |
+| `src/view.js` | state → `{available, checked, status}` for the master switch, the roller and easy exit, `{available, selected}` for the acceleration drop-down (pure) |
 | `tools/build.js` | packs `dist/luca_automations@<v>.src.tgz`; with `--sdk <donor>` also the linked OAP tgz |
 | `tools/vendor/` | `oap_link.js`, `oap_pack.js` vendored unchanged from robertnisipeanu/idrive-apps (GPL-3.0-or-later) |
 | `tools/fakes.js` | fake backend socket and fake oap-sdk/RHMI built from the shipped uiDescription |
@@ -41,6 +41,22 @@ Master switch (first row; its status row shows only while `master.restartNeeded`
 | on, hook not loaded | ticked | "Takes effect after the next head-unit restart" |
 | off, hook still loaded | unticked | (hidden): the hook passes everything on, so the car is stock already. An older backend that still sends `restartNeeded` here gets "Fully off after the next head-unit restart" |
 | off, hook not loaded | unticked | (hidden) |
+
+"Easy exit" (a button row under the master switch) opens the **Easy exit page** (`ST_OnlineApps_AutomationsEasyExit`,
+the layout of the combined Automations UI prototype; more rows come with the later easy exit tickets). Its
+"Driver seat" checkbox switches `easyExit`, its status line says what easy exit is doing:
+
+| Backend (`easyExit.status`) | "Driver seat" | Status line |
+|---|---|---|
+| no connection / no state | greyed, unticked | "Automations service not running" |
+| a backend without `easyExit` (older) | greyed, unticked | "Needs a newer Automations service" |
+| `off` | unticked | (hidden) |
+| `starting` | ticked | "Starting…" |
+| `ready` | ticked | "Ready" |
+| `exiting` | ticked | "Moving out" |
+| `out` | ticked | "Out" |
+| `error` | ticked | "Not working" |
+| master off (`master-off`) | greyed, showing the kept setting | "Automations are off" |
 
 Roller (under "Steering wheel"):
 
@@ -64,7 +80,7 @@ Volume acceleration (a native drop-down, `LT_DropDownMenu_1Row_2Col3070` as in W
 
 Picking an item sends `{"cmd":"set","id":n,"feature":"rollerRemap","acceleration":"off"|"low"|"medium"}`; an item picked while greyed sends nothing and the kept level is written back. The HMI moves the choice itself; the next state push writes the backend's level over it.
 
-A press sends `{"cmd":"set","id":n,"feature":"master"|"rollerRemap","enabled":<opposite of the backend's enabled>}`; a press on a greyed row sends nothing. A refused set (`"master off"`) is logged. The HMI flips the tick itself; the next state push writes the backend's value over it. Showing the page sends `{"cmd":"get"}`.
+A press sends `{"cmd":"set","id":n,"feature":"master"|"rollerRemap"|"easyExit","enabled":<opposite of the backend's enabled>}`; a press on a greyed row sends nothing. A refused set (`"master off"`) is logged. The HMI flips the tick itself; the next state push writes the backend's value over it. Showing either page sends `{"cmd":"get"}`.
 
 ## Start, limits and the log on the car
 
