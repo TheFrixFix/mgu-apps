@@ -63,19 +63,26 @@ function staticChecks() {
     ok('UI description: master checkbox and its hidden status row first, then header, roller checkbox, status line, "Volume acceleration" drop-down (Off/Low/Medium/High); entry point "Automations" with icon');
 }
 
-/* OnlineApp.start() builds these proxies and waits for each, with no
- * timeout, before 'initialized': one the manifest lacks hangs the start
- * (issue 12). Entries as robertn_waze_cluster declares them. */
+/* OnlineApp.start() (oap-sdk 4.20.2, the unit's donor) builds these proxies
+ * before 'initialized'. The unit copies an interface file into the app's
+ * someipInterfaces/ only for what the manifest declares, so one it lacks
+ * either hangs the start (AppBookmarks, PrivateEntryPoint, WakeUpOnDemand:
+ * 0.1.2) or fails it (Provisioning: 0.1.4, ENOENT on its .json); Vehicle and
+ * EnvironmentalInformation (CurrentVehicleUnits) only log errors. Issue 12.
+ * The manifest matches robertn_waze_cluster's, which runs on the car. */
 function manifestChecks(pkg) {
     const proxies = JSON.parse(fs.readFileSync(path.join(PKG, 'manifest.json'), 'utf8')).proxies;
     const P = 'de.bmw.infotainment.telematic.oap.';
     const want = {
-        AppBookmarks: { instances: ['${userId}'], methods: ['registerBookmark'] },
-        PrivateEntryPoint: { instances: ['${userId}'], methods: ['registerEntryPoint', 'unregisterEntryPoint', 'setSelected', 'setAvailability'] },
-        WakeUpOnDemand: { instances: ['${userId}'], methods: ['registerParticipant', 'unregisterParticipant'] },
-        WodControl: { instances: '${userId}', methods: ['offerService', 'stopOfferingService'] }
+        [P + 'AppBookmarks']: { instances: ['${userId}'], methods: ['registerBookmark'] },
+        [P + 'PrivateEntryPoint']: { instances: ['${userId}'], methods: ['registerEntryPoint', 'unregisterEntryPoint', 'setSelected', 'setAvailability'] },
+        [P + 'WakeUpOnDemand']: { instances: ['${userId}'], methods: ['registerParticipant', 'unregisterParticipant'] },
+        [P + 'WodControl']: { instances: '${userId}', methods: ['offerService', 'stopOfferingService'] },
+        'de.bmw.infotainment.telematic.provisioning.Provisioning': { instances: '1', broadcasts: ['provisioningDataJSON'], methods: ['getValueJSON', 'setFilterForProvisioningData'] },
+        'de.bmw.infotainment.vehicle.Vehicle': '*',
+        'de.bmw.infrastructure.EnvironmentalInformation': '*'
     };
-    Object.keys(want).forEach((k) => assert.deepStrictEqual(proxies[P + k], want[k], `manifest proxy ${k}`));
+    Object.keys(want).forEach((k) => assert.deepStrictEqual(proxies[k], want[k], `manifest proxy ${k}`));
     const acl = JSON.parse(fs.readFileSync(path.join(PKG, 'permissions.json'), 'utf8')).masterAccessTable;
     [[P + 'appstart', 'de/bmw/infotainment/telematic/oap/appstart/AppStart'],
         [P + 'privateEntryPoint_${APPNAME}', 'de/bmw/infotainment/telematic/oap/privateentrypoint/PrivateEntryPoint']].forEach(([d, i]) => {
@@ -91,7 +98,7 @@ function manifestChecks(pkg) {
     assert.strictEqual(APPDESC.application.version, MANIFEST.version);
     assert.strictEqual(MANIFEST.modules[0], 'src/main.js', 'main.js first');
     assert(MANIFEST.modules.indexOf('src/filelog.js') > 0, 'filelog.js linked');
-    ok('manifest names every proxy OnlineApp.start() waits for (AppBookmarks, PrivateEntryPoint, WakeUpOnDemand) and WodControl; ACL appstart and privateEntryPoint; cpuLimit ' + s.cpuLimit + ', memoryThresholdKB ' + s.memoryThresholdKB);
+    ok('manifest names every proxy OnlineApp.start() builds (AppBookmarks, PrivateEntryPoint, WakeUpOnDemand, Provisioning, Vehicle, EnvironmentalInformation) and WodControl; ACL appstart and privateEntryPoint; cpuLimit ' + s.cpuLimit + ', memoryThresholdKB ' + s.memoryThresholdKB);
 }
 
 /* Loads src/app.js afresh against a new fake SDK and starts one app. */

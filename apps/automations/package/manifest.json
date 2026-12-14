@@ -43,6 +43,33 @@
         "offerService",
         "stopOfferingService"
       ]
+    },
+    "de.bmw.infotainment.hmi.hmicontext.HMIContext": {
+      "instances": [
+        "HMI_CID"
+      ],
+      "attributes": {
+        "currentDisplayLanguage": "rs"
+      }
+    },
+    "de.bmw.infotainment.telematic.provisioning.Provisioning": {
+      "instances": "1",
+      "broadcasts": [
+        "provisioningDataJSON"
+      ],
+      "methods": [
+        "getValueJSON",
+        "setFilterForProvisioningData"
+      ]
+    },
+    "de.bmw.infotainment.vehicle.Vehicle": "*",
+    "de.bmw.infrastructure.EnvironmentalInformation": "*",
+    "de.bmw.infotainment.personalization.SessionManager": {
+      "instances": "*",
+      "attributes": "*",
+      "broadcasts": [
+        "currentUserOnChange"
+      ]
     }
   },
   "services": {

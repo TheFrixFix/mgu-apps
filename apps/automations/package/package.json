@@ -1,6 +1,6 @@
 {
   "name": "luca_automations",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Automations: settings for small car automations. For now: the steering-wheel roller as the volume knob.",
   "private": true,
   "main": "javascript/runner.js",
