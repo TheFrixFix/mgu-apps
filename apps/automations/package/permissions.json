@@ -25,6 +25,32 @@
       "operation": "*",
       "defaultConsumerPermission": "YES",
       "possibleConsumerPermissions": []
+    },
+    {
+      "_typeName": "joynr.infrastructure.DacTypes.MasterAccessControlEntry",
+      "uid": "${APPNAME}",
+      "domain": "de.bmw.infotainment.telematic.oap.appstart",
+      "interfaceName": "de/bmw/infotainment/telematic/oap/appstart/AppStart",
+      "defaultRequiredTrustLevel": "HIGH",
+      "possibleRequiredTrustLevels": [],
+      "defaultRequiredControlEntryChangeTrustLevel": "HIGH",
+      "possibleRequiredControlEntryChangeTrustLevels": [],
+      "operation": "*",
+      "defaultConsumerPermission": "YES",
+      "possibleConsumerPermissions": []
+    },
+    {
+      "_typeName": "joynr.infrastructure.DacTypes.MasterAccessControlEntry",
+      "uid": "${APPNAME}",
+      "domain": "de.bmw.infotainment.telematic.oap.privateEntryPoint_${APPNAME}",
+      "interfaceName": "de/bmw/infotainment/telematic/oap/privateentrypoint/PrivateEntryPoint",
+      "defaultRequiredTrustLevel": "HIGH",
+      "possibleRequiredTrustLevels": [],
+      "defaultRequiredControlEntryChangeTrustLevel": "HIGH",
+      "possibleRequiredControlEntryChangeTrustLevels": [],
+      "operation": "*",
+      "defaultConsumerPermission": "YES",
+      "possibleConsumerPermissions": []
     }
   ],
   "mediatorAccessTable": [],

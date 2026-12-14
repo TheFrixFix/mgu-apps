@@ -51,7 +51,7 @@ function rollerView(state) {
 
 /* The roller's volume acceleration, in the drop-down's item order. */
 const ACCEL_LEVELS = ['off', 'low', 'medium', 'high'];
-const ACCEL_DEFAULT = 2;
+const ACCEL_DEFAULT = 1;
 
 /* The acceleration drop-down: usable whenever the roller checkbox is (its
  * choice is kept while the roller is off). A backend without the field is

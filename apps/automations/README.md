@@ -4,13 +4,13 @@ The iDrive front end of Automations: a native BMW list page (title bar, section 
 
 - **Automations on**: the master switch. Off stops every automation at once, without uninstalling (the loaded HMI hook then passes everything on, so the car is stock right away; removing the hook in the Store takes it out of the HMI); the features keep their own settings.
 - **Steering wheel → Roller controls volume**: turns the roller-to-volume remap on or off.
-- **Steering wheel → Volume acceleration**: a drop-down, Off / Low / Medium (default) / High: how much a fast roller spin multiplies the volume steps (a slow click is always one step).
+- **Steering wheel → Volume acceleration**: a drop-down, Off / Low (default) / Medium / High: how much a fast roller spin multiplies the volume steps (a slow click is always one step).
 
 It is UI only. The work is done by the backend tool `automations` (`../../tools/automations/`), reached over `/run/automations/ctl.sock` as `../../docs/automations-protocol.md` specifies.
 
 ![preview](docs/preview.png) (an approximation drawn from the UI description, not a car screenshot; regenerate from `docs/preview.svg` with `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --hide-scrollbars --force-device-scale-factor=2 --window-size=960,460 --screenshot="$PWD/docs/preview.png" "file://$PWD/docs/preview.svg"`)
 
-**Status: bench-tested only (Node 23 and Node 8.16.2). Never installed on the car.**
+**Status: 0.1.2 was installed from the Store and never opened its page (issue 12: the start hung on proxies the manifest lacked). 0.1.3 fixes that; bench-tested only (Node 23 and Node 8.16.2).**
 
 ## Layout
 
@@ -19,7 +19,8 @@ It is UI only. The work is done by the backend tool `automations` (`../../tools/
 | `mgu-app.json` | source-package manifest: id `luca_automations`, the modules (entry first), the oap-sdk names the unit's link resolves. The Store's listing (`build: unit`, `requires: { automations }`, ID7 only) is this app's entry in the repo's `mgu-repo.json` |
 | `package/` | the OAP package tree: `package.json`, `manifest.json` (SOME/IP proxies), `permissions.json` (joynr ACL), `rhmiData/` |
 | `package/rhmiData/uiDescriptions/ID7/` | `application.xml` (layout, widgets, focus) and `uiDescription.json` (names, texts, initial values) of the one page |
-| `src/main.js` | entry: starts the app |
+| `src/main.js` | entry: installs the file log, then starts the app |
+| `src/filelog.js` | the log readable on the car (below) |
 | `src/app.js` | OnlineApp glue: finds the widgets, maps the entry point, checkbox press → `set`, drop-down item → `set … acceleration`, state → widgets |
 | `src/backend_client.js` | socket client, newline JSON, reconnect every 2 s |
 | `src/view.js` | state → `{available, checked, status}` for the master switch and the roller, `{available, selected}` for the acceleration drop-down (pure) |
@@ -57,7 +58,7 @@ Volume acceleration (a native drop-down, `LT_DropDownMenu_1Row_2Col3070` as in W
 
 | Backend | Drop-down |
 |---|---|
-| no connection / no state, or a backend without `acceleration` | greyed, Medium |
+| no connection / no state, or a backend without `acceleration` | greyed, Low (the backend's default) |
 | `acceleration` given | the backend's level; usable whenever the roller checkbox is (also while the roller is off: the level is kept) |
 | master off | greyed, showing the kept level |
 
@@ -65,12 +66,19 @@ Picking an item sends `{"cmd":"set","id":n,"feature":"rollerRemap","acceleration
 
 A press sends `{"cmd":"set","id":n,"feature":"master"|"rollerRemap","enabled":<opposite of the backend's enabled>}`; a press on a greyed row sends nothing. A refused set (`"master off"`) is logged. The HMI flips the tick itself; the next state push writes the backend's value over it. Showing the page sends `{"cmd":"get"}`.
 
+## Start, limits and the log on the car
+
+- **What the SDK's start needs.** `OnlineApp.start()` builds the AppBookmarks, PrivateEntryPoint and WakeUpOnDemand proxies and waits for each with no timeout before it emits `initialized`; a proxy `manifest.json` doesn't allow never comes up, and the start hangs (0.1.2 did: the tile showed "Loading"). The manifest declares these and WodControl exactly as Waze on cluster does, and `permissions.json` has Waze's `appstart` and `privateEntryPoint_${APPNAME}` entries. `tools/test.js` checks all of it.
+- **Limits:** `cpuLimit` 20, `memoryThresholdKB` 102400 (as IterioDev's apps). The app manager sets V8's heap (`--max_old_space_size`) to `memoryThresholdKB` / 1024 MB; the SDK alone takes about 53 MB.
+- **Foreground start.** Started by its tile (or another foreground reason: `ENTRY_POINT`, `LUM`, `BOOKMARK`, `START_WIDGET`, `TRIGGER_HMI`, `SPEECH_COMMAND`, from `getVisibilityData().reason` or `--startReason`), the app gets no `entryPointExecute` for that tap. As Waze does, it calls `registerActive()` before `initialized()` (so the manager keeps it running), then reports itself visible and opens the last executed entry point (`getLastExecutedEntryPointUuid()`). A background start does none of this.
+- **The log:** `cat /tmp/luca_automations.log` (and `.1`) on the unit. tmpfs, so no eMMC writes, gone at the next restart; capped at 256 KB (then moved to `.1`, one kept). It holds the start (pid, version, argv), every line of the SDK's shared logger (the SDK's own start lines and the app's, which also go to DLT), the app's milestones (initialized, page set up, entry point ENABLED, page opened, visible/hidden), `uncaughtException` and `unhandledRejection`, and a watchdog line if `initialized` hasn't fired 20 s after start. File errors are swallowed. `AUTOMATIONS_LOG` and `AUTOMATIONS_LOG_WATCHDOG_MS` override the path and delay (the bench uses them).
+
 ## Build, test, pack
 
 ```sh
 node tools/test.js                                   # Mac
 docker run --rm -v "$PWD":/app:ro -w /app node:8.16.2-slim node tools/test.js   # car's Node
-node tools/build.js                                  # dist/luca_automations@0.1.2.src.tgz
+node tools/build.js                                  # dist/luca_automations@0.1.3.src.tgz
 node tools/build.js --sdk <donor.tgz>                # also the OAP tgz (donor from the unit)
 ```
 
@@ -79,7 +87,8 @@ The Store installs the app from the repo tree (`../../mgu-repo.json`, `"build": 
 ## To check on the car
 
 - The app starts and the tile "Automations" appears (entry `insertionStateId` 20974 copied from Maps on cluster), with the icon.
-- The reduced `manifest.json` proxies and `permissions.json` (no HMIContext, PrivateEntryPoint, AppStart, Vehicle, Provisioning, SessionManager) are enough for the oap-sdk to start.
+- The `manifest.json` proxies and `permissions.json` (Waze's PrivateEntryPoint, AppBookmarks, WakeUpOnDemand, WodControl and the AppStart and PrivateEntryPoint ACL; no HMIContext, Vehicle, Provisioning, SessionManager) are enough for the oap-sdk to start: `/tmp/luca_automations.log` shows `initialized` (0.1.2 hung before it, issue 12).
+- A tile tap that starts the app opens the page (the foreground start).
 - `setEnabled(false)` really greys an `LT_CheckBox_1Row`, and a press on a greyed row sends no event.
 - The checkbox press arrives as `action` (or `userEvent`), and writing `eParam_RowSelected` fixes the tick.
 - `setVisible` on the status row hides it without a gap.

@@ -12,6 +12,10 @@
  * fakeSdk(ui): a fake oap-sdk (OnlineApp, logging) whose RhmiApplication is
  * built from the shipped uiDescription.json; each component records what
  * the app writes (enabled, visible, cells) and can be pressed.
+ * fakeSdk(ui, appDescription, { startReason, lastUuid }): the start as the
+ * app manager gives it (--startReason, the last executed entry point);
+ * `calls` records registerActive, initialized, registerHmiVisible,
+ * unregisterHmiVisible, registerInactive in order.
  *
  *   node tools/fakes.js [socket]   runs a FakeBackend for desk tests
  */
@@ -165,7 +169,9 @@ class FakeComponent extends EventEmitter {
     checked() { return !!this.rows[0].eParam_RowSelected; }
 }
 
-function fakeSdk(ui, appDescription) {
+function fakeSdk(ui, appDescription, opts) {
+    const o = opts || {};
+    const calls = [];
     const logs = [];
     const holder = {};
     const logger = {};
@@ -182,7 +188,7 @@ function fakeSdk(ui, appDescription) {
     rhmi.mapped = [];
     rhmi.opened = [];
     rhmi.mapEntryState = (uuid, st) => { rhmi.mapped.push([uuid, st.name]); return Promise.resolve(); };
-    rhmi.openEntryState = (uuid) => { rhmi.opened.push(uuid); return Promise.resolve(); };
+    rhmi.openEntryState = (uuid) => { rhmi.opened.push(uuid); calls.push(`openEntryState ${uuid}`); return Promise.resolve(); };
     const entryPoints = appDescription.application.entryPoints.map((d) => ({
         availability: null,
         getDescription: () => d,
@@ -196,10 +202,19 @@ function fakeSdk(ui, appDescription) {
             this.rhmiApplication = rhmi;
             this.appDescription = appDescription;
             this._initialized = false;
+            this._appStatusService = {};
+            this.startReason = o.startReason || 'UNKNOWN';
+            this.lastExecutedEntryPointUuid = o.lastUuid || null;
             holder.app = this;
         }
         start() { setImmediate(() => this.emit('initialized')); return Promise.resolve(); }
-        initialized() { this._initialized = true; this.emit('test:ready'); return Promise.resolve(); }
+        initialized() { calls.push('initialized'); this._initialized = true; this.emit('test:ready'); return Promise.resolve(); }
+        getVisibilityData() { return o.startReason ? { visible: true, reason: o.startReason, sourceUuid: o.lastUuid } : null; }
+        getLastExecutedEntryPointUuid() { return this.lastExecutedEntryPointUuid || null; }
+        registerActive() { calls.push('registerActive'); return Promise.resolve(); }
+        registerInactive() { calls.push('registerInactive'); return Promise.resolve(); }
+        registerHmiVisible() { calls.push('registerHmiVisible'); return Promise.resolve(); }
+        unregisterHmiVisible() { calls.push('unregisterHmiVisible'); return Promise.resolve(); }
         getEntryPoints() { return entryPoints; }
         destroyBundles() { return Promise.resolve(); }
     }
@@ -207,7 +222,7 @@ function fakeSdk(ui, appDescription) {
         'oap-sdk/src/core/OnlineApp.js': OnlineApp,
         'oap-sdk/src/logging/logging': { getSDKLogger: () => logger }
     };
-    return { modules, rhmi, byName, entryPoints, logs, OnlineApp, holder };
+    return { modules, rhmi, byName, entryPoints, logs, calls, logger, OnlineApp, holder };
 }
 
 module.exports = { FakeBackend, fakeSdk };

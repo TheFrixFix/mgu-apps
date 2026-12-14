@@ -1,13 +1,14 @@
 {
   "schema": 1,
   "id": "luca_automations",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "tree": "package",
   "modules": [
     "src/main.js",
     "src/app.js",
     "src/backend_client.js",
-    "src/view.js"
+    "src/view.js",
+    "src/filelog.js"
   ],
   "sdk": [
     "oap-sdk/src/core/OnlineApp.js",

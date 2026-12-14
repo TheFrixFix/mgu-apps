@@ -21,6 +21,9 @@ const APPDESC = JSON.parse(fs.readFileSync(path.join(PKG, 'rhmiData/application.
 const MANIFEST = JSON.parse(fs.readFileSync(path.join(HERE, 'mgu-app.json'), 'utf8'));
 const SOCK = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'auto-')), 'ctl.sock');
 process.env.AUTOMATIONS_SOCKET = SOCK;
+/* the file log goes to the test's folder, never /tmp/luca_automations.log */
+const LOGDIR = fs.mkdtempSync(path.join(os.tmpdir(), 'auto-log-'));
+process.env.AUTOMATIONS_LOG = path.join(LOGDIR, 'app.log');
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(what, fn, ms) {
@@ -44,7 +47,7 @@ function staticChecks() {
         'acceleration: the native drop-down (as in Waze on cluster), visible and focusable');
     const dd = c.components['23'];
     assert.deepStrictEqual([dd.cells.HeaderText.value, dd.rows.map((r) => r.ItemText.value), dd.cells.SelectedItem.value, dd.properties.Enabled.value],
-        ['Volume acceleration', ['Off', 'Low', 'Medium', 'High'], 2, 0], 'items in ACCEL_LEVELS order, Medium shown, greyed until a state');
+        ['Volume acceleration', ['Off', 'Low', 'Medium', 'High'], 1, 0], 'items in ACCEL_LEVELS order, Low shown (the backend\'s default), greyed until a state');
     assert(/id="11" type="checkBox" widget="LT_CheckBox_1Row"/.test(XML), 'master checkbox first');
     assert(/id="12" type="label" widget="LT_Label_1Row">\s*<property id="2" value="0"\/>/.test(XML), 'master status hidden at start');
     assert(/id="21" type="checkBox" widget="LT_CheckBox_1Row"/.test(XML));
@@ -56,9 +59,130 @@ function staticChecks() {
     const pkg = JSON.parse(fs.readFileSync(path.join(PKG, 'package.json'), 'utf8'));
     assert.strictEqual(pkg.name, MANIFEST.id);
     assert.strictEqual(pkg.version, MANIFEST.version);
+    manifestChecks(pkg);
     ok('UI description: master checkbox and its hidden status row first, then header, roller checkbox, status line, "Volume acceleration" drop-down (Off/Low/Medium/High); entry point "Automations" with icon');
 }
 
+/* OnlineApp.start() builds these proxies and waits for each, with no
+ * timeout, before 'initialized': one the manifest lacks hangs the start
+ * (issue 12). Entries as robertn_waze_cluster declares them. */
+function manifestChecks(pkg) {
+    const proxies = JSON.parse(fs.readFileSync(path.join(PKG, 'manifest.json'), 'utf8')).proxies;
+    const P = 'de.bmw.infotainment.telematic.oap.';
+    const want = {
+        AppBookmarks: { instances: ['${userId}'], methods: ['registerBookmark'] },
+        PrivateEntryPoint: { instances: ['${userId}'], methods: ['registerEntryPoint', 'unregisterEntryPoint', 'setSelected', 'setAvailability'] },
+        WakeUpOnDemand: { instances: ['${userId}'], methods: ['registerParticipant', 'unregisterParticipant'] },
+        WodControl: { instances: '${userId}', methods: ['offerService', 'stopOfferingService'] }
+    };
+    Object.keys(want).forEach((k) => assert.deepStrictEqual(proxies[P + k], want[k], `manifest proxy ${k}`));
+    const acl = JSON.parse(fs.readFileSync(path.join(PKG, 'permissions.json'), 'utf8')).masterAccessTable;
+    [[P + 'appstart', 'de/bmw/infotainment/telematic/oap/appstart/AppStart'],
+        [P + 'privateEntryPoint_${APPNAME}', 'de/bmw/infotainment/telematic/oap/privateentrypoint/PrivateEntryPoint']].forEach(([d, i]) => {
+        const e = acl.find((x) => x.domain === d);
+        assert(e && e.interfaceName === i && e.uid === '${APPNAME}' && e.defaultConsumerPermission === 'YES', `ACL ${d}`);
+    });
+    const s = pkg.oapAppSettings;
+    assert(s.cpuLimit >= 20, 'cpuLimit >= 20');
+    assert(s.memoryThresholdKB >= 102400, 'memoryThresholdKB >= 102400 (V8 heap = this / 1024 MB)');
+    assert(pkg.files.indexOf('npm-shrinkwrap.json') >= 0, 'shrinkwrap shipped');
+    const shrink = JSON.parse(fs.readFileSync(path.join(PKG, 'npm-shrinkwrap.json'), 'utf8'));
+    assert.strictEqual(shrink.version, MANIFEST.version);
+    assert.strictEqual(APPDESC.application.version, MANIFEST.version);
+    assert.strictEqual(MANIFEST.modules[0], 'src/main.js', 'main.js first');
+    assert(MANIFEST.modules.indexOf('src/filelog.js') > 0, 'filelog.js linked');
+    ok('manifest names every proxy OnlineApp.start() waits for (AppBookmarks, PrivateEntryPoint, WakeUpOnDemand) and WodControl; ACL appstart and privateEntryPoint; cpuLimit ' + s.cpuLimit + ', memoryThresholdKB ' + s.memoryThresholdKB);
+}
+
+/* Loads src/app.js afresh against a new fake SDK and starts one app. */
+function startApp(opts) {
+    Object.keys(require.cache).filter((k) => k.indexOf(path.join(HERE, 'src') + path.sep) === 0)
+        .forEach((k) => { delete require.cache[k]; });
+    const sdk = fakeSdk(UI, APPDESC, opts);
+    Module._load = function (request, parent, isMain) {
+        return sdk.modules[request] || realLoad.call(this, request, parent, isMain);
+    };
+    const { AutomationsApp } = require(path.join(HERE, 'src/app.js'));
+    const app = new AutomationsApp();
+    app.start();
+    return { sdk, app };
+}
+
+async function startScenarios() {
+    const uuid = APPDESC.application.entryPoints[0].uuid;
+    const fg = startApp({ startReason: 'ENTRY_POINT', lastUuid: uuid });
+    await until('foreground: page opened', () => fg.sdk.rhmi.opened.length === 1);
+    assert.deepStrictEqual(fg.sdk.calls, ['registerActive', 'initialized', 'registerActive', 'registerHmiVisible', `openEntryState ${uuid}`]);
+    fg.app._client.stop();
+    ok('foreground start (ENTRY_POINT): registerActive before initialized(), then visible reported and the last-executed entry point opened');
+    const bg = startApp({});
+    await until('background: ENABLED', () => bg.sdk.entryPoints[0].availability === 'ENABLED');
+    await wait(50);
+    assert.deepStrictEqual(bg.sdk.calls, ['initialized']);
+    assert.strictEqual(bg.sdk.rhmi.opened.length, 0);
+    bg.app._client.stop();
+    ok('background start (no reason): no registerActive, no visible report, no page opened');
+    const first = startApp({ startReason: 'ENTRY_POINT' });
+    await until('first start: page opened', () => first.sdk.rhmi.opened.length === 1);
+    assert.deepStrictEqual(first.sdk.rhmi.opened, [uuid]);
+    first.app._client.stop();
+    ok('foreground start with no last-executed entry point (first start): opens our own entry point');
+}
+
+async function filelogChecks(mainLog) {
+    const text = fs.readFileSync(mainLog, 'utf8');
+    assert(/automations \S+ start pid \d+ argv /.test(text), 'start line');
+    assert(/info initialized/.test(text) && /page set up/.test(text) && /ENABLED/.test(text) && /page opened/.test(text) && /visible/.test(text), 'milestones');
+    assert(/set rollerRemap/.test(text), 'the SDK logger\'s lines are copied');
+    ok('file log (AUTOMATIONS_LOG): start line, milestones and the SDK logger\'s lines');
+
+    const filelog = require(path.join(HERE, 'src/filelog.js'));
+    const file = path.join(LOGDIR, 'cap.log');
+    const lines = [];
+    const fake = { info: (m) => lines.push(m), warn: (m) => lines.push(m) };
+    const log = filelog.createFileLog({ path: file, maxBytes: 2000 });
+    assert.deepStrictEqual(filelog.wrapLogger(fake, log), ['warn', 'info']);
+    for (let i = 0; i < 100; i++) fake.info(`line ${i} ${'x'.repeat(40)}`);
+    assert.strictEqual(lines.length, 100, 'the original still gets every line');
+    assert(fs.statSync(file).size <= 2000 && fs.statSync(`${file}.1`).size <= 2000, 'capped');
+    assert(/line 99 /.test(fs.readFileSync(file, 'utf8')));
+    assert.deepStrictEqual(fs.readdirSync(LOGDIR).filter((f) => /^cap/.test(f)).sort(), ['cap.log', 'cap.log.1'], 'one .1 kept');
+    ok('file log: a wrapped logger\'s lines land in the file; over the cap a fresh file starts, one .1 kept');
+
+    const frozen = Object.freeze({ info: () => {} });
+    assert.deepStrictEqual(filelog.wrapLogger(frozen, log), [], 'a logger that refuses assignment is left alone');
+    const bad = filelog.createFileLog({ path: path.join(LOGDIR, 'no', 'such', 'dir.log') });
+    bad.write('info', 'x');
+    const stuck = path.join(LOGDIR, 'stuck.log');
+    fs.mkdirSync(`${stuck}.1`);
+    fs.writeFileSync(path.join(`${stuck}.1`, 'x'), 'x');
+    const slog = filelog.createFileLog({ path: stuck, maxBytes: 500 });
+    for (let i = 0; i < 50; i++) slog.write('info', `line ${i} ${'x'.repeat(40)}`);
+    assert(fs.statSync(stuck).size <= 500, 'capped even when .1 cannot be replaced');
+    const nested = filelog.createFileLog({ path: path.join(LOGDIR, 'nested.log') });
+    const winstonish = { log(l, m) { return m; }, info(m) { return this.log('info', m); } };
+    winstonish.log = winstonish.log.bind(winstonish);
+    filelog.wrapLogger(winstonish, nested);
+    winstonish.info('once');
+    assert.strictEqual(fs.readFileSync(path.join(LOGDIR, 'nested.log'), 'utf8').split('once').length, 2, 'one line per call');
+    ok('file log: an unwritable path and a logger refusing assignment are survived');
+
+    filelog._reset();
+    const wfile = path.join(LOGDIR, 'watchdog.log');
+    filelog.install({ path: wfile, watchdogMs: 40, logger: { info() {} }, version: '9.9.9' });
+    await wait(120);
+    const w = fs.readFileSync(wfile, 'utf8');
+    assert(/automations 9\.9\.9 start/.test(w) && /watchdog: 'initialized' has not fired 40 ms/.test(w), 'watchdog line');
+    filelog._reset();
+    const w2 = path.join(LOGDIR, 'watchdog2.log');
+    filelog.install({ path: w2, watchdogMs: 40, logger: {}, version: '9.9.9' });
+    filelog.initialized();
+    await wait(120);
+    assert(!/watchdog/.test(fs.readFileSync(w2, 'utf8')), 'no watchdog line once initialized');
+    ok('file log: the watchdog logs one line when initialized has not fired in time, none once it has');
+}
+
+const realLoad = Module._load;
 async function main() {
     staticChecks();
     const sdk = fakeSdk(UI, APPDESC);
@@ -235,6 +359,8 @@ async function main() {
     await until("socket closed", () => be2.clients.size === 0);
     ok("tile tap opens the page; shutdown closes the socket and exits 0");
     await be2.close();
+    await filelogChecks(process.env.AUTOMATIONS_LOG);
+    await startScenarios();
     console.log(`\n${passed} passed (node ${process.version})`);
     Module._load = load;
     realExit(0);

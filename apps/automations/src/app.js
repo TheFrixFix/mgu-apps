@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Robert Nisipeanu (RHMI wiring patterns)
 // Adapted from apps/robertn_waze_cluster/src/robertn_waze_cluster.js in robertnisipeanu/idrive-apps:
-// isTrue, press de-dupe, userEvent fallback, entry-point registration, visibility reports, shutdown.
+// isTrue, press de-dupe, userEvent fallback, entry-point registration, visibility reports,
+// the foreground start (registerActive before initialized(), then visible and the last-executed entry point), shutdown.
 'use strict';
 /**
  * Automations: the iDrive page for the Automations backend. One native list
@@ -26,6 +27,7 @@
 const OnlineApp = require('oap-sdk/src/core/OnlineApp.js');
 const logging = require('oap-sdk/src/logging/logging');
 const { BackendClient } = require('./backend_client.js');
+const filelog = require('./filelog.js');
 const { rollerView, masterView, accelView, ACCEL_LEVELS } = require('./view.js');
 
 const logger = logging.getSDKLogger();
@@ -38,6 +40,9 @@ const MASTER_STATUS_NAME = 'autoMasterStatus';
 const ACCEL_NAME = 'autoRollerAccel';
 const FEATURE = 'rollerRemap';
 const PRESS_DEDUPE_MS = 400;
+/* Start reasons that mean the user is looking: the tap (or command) that
+ * started the app came before it existed, so no entryPointExecute follows. */
+const FOREGROUND_REASONS = ['ENTRY_POINT', 'LUM', 'BOOKMARK', 'START_WIDGET', 'TRIGGER_HMI', 'SPEECH_COMMAND'];
 
 /* RHMI event values arrive as booleans, or as 1/0 on some HMIs. */
 function isTrue(raw) {
@@ -63,14 +68,50 @@ class AutomationsApp extends OnlineApp {
     }
 
     _onInitialized() {
+        filelog.initialized();
+        filelog.milestone(`initialized (start reason ${this.startReason})`);
         this._client.start();
         if (!this.rhmiApplication) {
             logger.info('no RhmiApplication for this start; running without a page');
             return Promise.resolve(this.initialized());
         }
+        const foreground = this._startedForeground();
         return this._setupPage()
+            .then(() => filelog.milestone('page set up'))
             .then(() => this._registerEntryPoint())
-            .then(() => this.initialized());
+            .then(() => {
+                /* declared ACTIVE before initialized() reports the first app
+                 * status, so the manager keeps a foreground start running */
+                if (foreground && typeof this.registerActive === 'function') {
+                    return Promise.resolve(this.registerActive())
+                        .catch((err) => logger.warn(`registerActive failed: ${err && err.message}`));
+                }
+                return null;
+            })
+            .then(() => this.initialized())
+            .then(() => {
+                if (!foreground) {
+                    return null;
+                }
+                this._reportVisible(true);
+                /* none on a first start: the tile tapped is our own */
+                const uuid = this._lastEntryPointUuid() || this._entryUuid;
+                filelog.milestone(`foreground start: opening ${uuid || '(no entry point)'}`);
+                return uuid ? this._openPage(uuid) : null;
+            });
+    }
+
+    _startedForeground() {
+        const data = typeof this.getVisibilityData === 'function' ? this.getVisibilityData() : null;
+        const reason = (data && data.reason) || this.startReason;
+        return !(data && data.visible === false) && FOREGROUND_REASONS.indexOf(reason) >= 0;
+    }
+
+    _lastEntryPointUuid() {
+        if (typeof this.getLastExecutedEntryPointUuid === 'function') {
+            return this.getLastExecutedEntryPointUuid();
+        }
+        return this.lastExecutedEntryPointUuid || null;
     }
 
     _setupPage() {
@@ -132,9 +173,11 @@ class AutomationsApp extends OnlineApp {
             return Promise.reject(new Error('no entry point handed over by the app manager'));
         }
         const uuid = ours.getDescription().uuid;
+        this._entryUuid = uuid;
         return Promise.resolve(ours.init())
             .then(() => this.rhmiApplication.mapEntryState(uuid, this._state))
-            .then(() => ours.setAvailability('ENABLED'));
+            .then(() => ours.setAvailability('ENABLED'))
+            .then(() => filelog.milestone(`entry point ${uuid} ENABLED`));
     }
 
     _openPage(uuid) {
@@ -142,6 +185,7 @@ class AutomationsApp extends OnlineApp {
             return Promise.resolve();
         }
         return Promise.resolve(this.rhmiApplication.openEntryState(uuid))
+            .then(() => filelog.milestone(`page opened (${uuid})`))
             .catch((err) => logger.warn(`openEntryState failed: ${err && err.message}`));
     }
 
@@ -226,6 +270,7 @@ class AutomationsApp extends OnlineApp {
         if (!this._initialized || !this._appStatusService) {
             return;
         }
+        filelog.milestone(visible ? 'visible' : 'hidden');
         const calls = visible ? ['registerActive', 'registerHmiVisible'] : ['unregisterHmiVisible', 'registerInactive'];
         calls.forEach((name) => {
             if (typeof this[name] === 'function') {
