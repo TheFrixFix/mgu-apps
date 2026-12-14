@@ -4,7 +4,7 @@ My own apps and tools for the car (BMW M440i, MGU head unit, iDrive 7, firmware 
 
 | Path | What |
 |---|---|
-| `apps/automations/` | **Automations**, the iDrive app: native BMW menus (like Maps on cluster). A master switch, and the steering-wheel roller as the volume knob with its volume acceleration (Off / Low / Medium / High) |
+| `apps/automations/` | **Automations**, the iDrive app: native BMW menus (like Maps on cluster). A master switch, and the steering-wheel roller as the volume knob with its volume acceleration (Off / Low / Medium) |
 | `tools/automations/` | the Automations backend: a root service that keeps the settings and runs the features |
 | `tools/automations/visit/` | the hand install and uninstall used for the first car test of the roller remap (visit 4), and the two scripts run by hand at that visit. Kept as files; the Store never installs them |
 | `tools/automations/prebuilt/roller-remap-helper` | the volume helper, built from `native/roller-remap/` and committed so the Store can install it |

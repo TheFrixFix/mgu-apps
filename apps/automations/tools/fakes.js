@@ -75,8 +75,8 @@ class FakeBackend extends EventEmitter {
         } else if (m.cmd === 'set' && m.feature === 'rollerRemap' && !this.state.master.enabled) {
             this._send(sock, { ok: false, id: m.id, error: 'master off' });
         } else if (m.cmd === 'set' && m.feature === 'rollerRemap' && m.acceleration !== undefined) {
-            if (['off', 'low', 'medium', 'high'].indexOf(m.acceleration) < 0) {
-                this._send(sock, { ok: false, id: m.id, error: 'acceleration must be one of off, low, medium, high' });
+            if (['off', 'low', 'medium'].indexOf(m.acceleration) < 0) {
+                this._send(sock, { ok: false, id: m.id, error: 'acceleration must be one of off, low, medium' });
                 return;
             }
             this._send(sock, { ok: true, id: m.id });

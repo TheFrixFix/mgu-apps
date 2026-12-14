@@ -7,14 +7,20 @@ const fs = require('fs');
 const path = require('path');
 
 // rollerRemap.acceleration: the roller's volume acceleration (native/roller-remap/src/accel.h), one of LEVELS.
-const LEVELS = ['off', 'low', 'medium', 'high'];
-// Low: the level the user picked on the car (visit 5, 2026-12-14; Medium felt a little too sensitive).
-const DEFAULT_ACCELERATION = 'low';
-// rollerRemap on by default: TEMPORARY, while the Automations app can't open its page (the workspace's
-// .scratch/steering-roller-remap/issues/12-app-stuck-loading.md), so a fresh install works without it.
-// Back to off once the app can switch it. A saved false is still honoured.
-const DEFAULT_ROLLER_ENABLED = true;
-const DEFAULTS = { version: 1, master: { enabled: true }, rollerRemap: { enabled: DEFAULT_ROLLER_ENABLED, acceleration: DEFAULT_ACCELERATION } };
+// Settings version 2 (service 0.1.2, 2026-12-14): the levels were renamed. Version 1's 'low' (the level the user
+// picked on the car at visit 5) is now 'medium', 'high' and version 1's 'medium' are gone, and a new, gentler
+// 'low' was added.
+const LEVELS = ['off', 'low', 'medium'];
+const VERSION = 2;
+// Medium: the curve the user picked on the car (visit 5, 2026-12-14, then called Low).
+const DEFAULT_ACCELERATION = 'medium';
+// rollerRemap off on a fresh install: the Automations app switches it (it opens since app 0.1.5). Service 0.1.1
+// defaulted to on while the app could not open, so a version-1 file without "enabled" keeps it on (below).
+const DEFAULT_ROLLER_ENABLED = false;
+const DEFAULTS = { version: VERSION, master: { enabled: true }, rollerRemap: { enabled: DEFAULT_ROLLER_ENABLED, acceleration: DEFAULT_ACCELERATION } };
+// Version 1 levels -> version 2: every level but off becomes medium, so the user keeps the feel they picked
+// (version 1 low is version 2 medium) and high, which is gone, steps down to it.
+const V1_LEVELS = { off: 'off', low: 'medium', medium: 'medium', high: 'medium' };
 
 function mkdirp(dir) {
   if (fs.existsSync(dir)) return;
@@ -40,14 +46,20 @@ function load(file, log) {
   }
   if (!s || typeof s !== 'object' || Array.isArray(s)) s = {};
   if (!s.rollerRemap || typeof s.rollerRemap !== 'object') s.rollerRemap = {};
-  // missing (a file from before, or never set): the default; otherwise only a real true is on
-  s.rollerRemap.enabled = s.rollerRemap.enabled === undefined ? DEFAULT_ROLLER_ENABLED : s.rollerRemap.enabled === true;
+  const v1 = !(s.version >= VERSION);
+  if (v1 && Object.prototype.hasOwnProperty.call(V1_LEVELS, s.rollerRemap.acceleration)) {
+    s.rollerRemap.acceleration = V1_LEVELS[s.rollerRemap.acceleration];
+  }
+  // missing: the default, but a version-1 file was written by a service that defaulted to on (0.1.1), and an
+  // update must not switch the user's remap off; otherwise only a real true is on
+  if (s.rollerRemap.enabled === undefined) s.rollerRemap.enabled = v1 ? true : DEFAULT_ROLLER_ENABLED;
+  else s.rollerRemap.enabled = s.rollerRemap.enabled === true;
   // files from before acceleration, or with a level this version doesn't know: the default
   if (LEVELS.indexOf(s.rollerRemap.acceleration) < 0) s.rollerRemap.acceleration = DEFAULT_ACCELERATION;
   // files from before the master switch have no master: on
   if (!s.master || typeof s.master !== 'object') s.master = {};
   s.master.enabled = s.master.enabled !== false;
-  s.version = 1;
+  s.version = VERSION;
   return s;
 }
 
@@ -94,4 +106,4 @@ function syncDir(dir) {
 }
 
 module.exports = { load: load, save: save, writeFlag: writeFlag, removeFlag: removeFlag, mkdirp: mkdirp, DEFAULTS: DEFAULTS,
-  LEVELS: LEVELS, DEFAULT_ACCELERATION: DEFAULT_ACCELERATION, DEFAULT_ROLLER_ENABLED: DEFAULT_ROLLER_ENABLED };
+  LEVELS: LEVELS, VERSION: VERSION, DEFAULT_ACCELERATION: DEFAULT_ACCELERATION, DEFAULT_ROLLER_ENABLED: DEFAULT_ROLLER_ENABLED };

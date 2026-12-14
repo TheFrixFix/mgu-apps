@@ -1,7 +1,7 @@
 {
   "id": "automations",
   "kind": "tool",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "Automations service",
   "description": "The service behind the Automations app: the steering-wheel roller steps the volume like the center-console knob, with volume acceleration. Needs the roller hook (Automations: roller hook), loaded at the next head-unit start.",
   "optional": true,

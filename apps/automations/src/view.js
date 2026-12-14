@@ -49,13 +49,16 @@ function rollerView(state) {
     return { available: true, checked: r.enabled, status: text };
 }
 
-/* The roller's volume acceleration, in the drop-down's item order. */
-const ACCEL_LEVELS = ['off', 'low', 'medium', 'high'];
-const ACCEL_DEFAULT = 1;
+/* The roller's volume acceleration, in the drop-down's item order (service
+ * 0.1.2: Medium is the curve picked on the car at visit 5, Low a gentler one;
+ * no High). */
+const ACCEL_LEVELS = ['off', 'low', 'medium'];
+const ACCEL_DEFAULT = 2;
 
 /* The acceleration drop-down: usable whenever the roller checkbox is (its
  * choice is kept while the roller is off). A backend without the field is
- * an older one: greyed. -> { available, selected (item index) } */
+ * an older one, and so is a level this app doesn't offer (an older service's
+ * "high"): greyed. -> { available, selected (item index) } */
 function accelView(state) {
     const r = state && state.rollerRemap;
     const i = r ? ACCEL_LEVELS.indexOf(r.acceleration) : -1;

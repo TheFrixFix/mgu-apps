@@ -88,19 +88,19 @@ exec 3> "$T/ctl"
 check "--accel medium: logged at start" "wait_for '$T/helper.log' 'acceleration medium'"
 wait_for "$T/helper.log" 'CommandControl available'
 n=$(steps); send 52 07 80 , 52 07 7f , 52 07 80 , 52 07 7f , 52 07 80; sleep 1
-check "medium, three clicks back to back: steps 1, 3, 3" "[ \$(steps) -eq \$((n+3)) ] && [ \"\$(last_steps 3)\" = '1,3,3,' ]"
-check "  ...and logged as accelerated" "grep -q 'volumeStep(1, +3) sent (+1 click(s), accelerated)' $T/helper.log"
+check "medium, three clicks back to back: steps 1, 2, 2" "[ \$(steps) -eq \$((n+3)) ] && [ \"\$(last_steps 3)\" = '1,2,2,' ]"
+check "  ...and logged as accelerated" "grep -q 'volumeStep(1, +2) sent (+1 click(s), accelerated)' $T/helper.log"
 n=$(steps); send 52 07 80; sleep 0.5; send 52 07 80; sleep 1
 check "medium, two clicks 500 ms apart: 1 step each" "[ \$(steps) -eq \$((n+2)) ] && [ \"\$(last_steps 2)\" = '1,1,' ]"
 n=$(steps); send 52 07 7e , 52 07 7f , 52 07 7e , 52 07 80 , 52 07 7f , 52 07 80; sleep 1
-check "medium, reversal resets: -1, -3, +1, +3" "[ \"\$(last_steps 4)\" = '-1,-3,1,3,' ]"
+check "medium, reversal resets: -1, -2, +1, +2" "[ \"\$(last_steps 4)\" = '-1,-2,1,2,' ]"
 echo "accel off" >&3
 check "live 'accel off' over stdin: logged" "wait_for '$T/helper.log' 'acceleration off'"
 sleep 0.4; n=$(steps); send 52 07 80 , 52 07 7f , 52 07 80 , 52 07 7f , 52 07 80; sleep 1
 check "  ...then three clicks back to back: 1, 1, 1 (exactly the clicks)" "[ \"\$(last_steps 3)\" = '1,1,1,' ]"
-echo "accel high" >&3; echo "accel loudest" >&3
-check "live 'accel high': logged" "wait_for '$T/helper.log' 'acceleration high'"
-check "an unknown command is logged and ignored" "wait_for '$T/helper.log' 'ignored command: accel loudest'"
+echo "accel low" >&3; echo "accel high" >&3
+check "live 'accel low': logged" "wait_for '$T/helper.log' 'acceleration low'"
+check "a removed level (accel high) is logged and ignored" "wait_for '$T/helper.log' 'ignored command: accel high'"
 exec 3>&-
 sleep 0.4; n=$(steps); send 52 07 80; sleep 1
 check "stdin closed (EOF): the helper keeps stepping" "kill -0 $HELPER && [ \$(steps) -eq \$((n+1)) ]"
@@ -108,9 +108,9 @@ stop_helper
 
 # without --control-stdin stdin is never read (a hand run streamed over SSH must not eat its script)
 : > "$T/helper.log"
-printf 'accel high\n' | { $B/roller-remap-helper --socket "$SOCK" --verbose 2> "$T/helper.log" & echo $! > "$T/pid"; wait; } &
+printf 'accel low\n' | { $B/roller-remap-helper --socket "$SOCK" --verbose 2> "$T/helper.log" & echo $! > "$T/pid"; wait; } &
 wait_for "$T/helper.log" 'CommandControl available'; HELPER=$(cat "$T/pid"); sleep 0.5
-check "without --control-stdin a command on stdin changes nothing" "! grep -q 'acceleration high' $T/helper.log && grep -q 'acceleration off' $T/helper.log"
+check "without --control-stdin a command on stdin changes nothing" "! grep -q 'acceleration low' $T/helper.log && grep -q 'acceleration off' $T/helper.log"
 stop_helper
 $B/roller-remap-helper --socket "$SOCK" --accel max 2>/dev/null; rc=$?
 check "an unknown --accel level: usage, exit 2" "[ $rc -eq 2 ]"

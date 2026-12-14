@@ -34,14 +34,22 @@ static const std::vector<Ev> kSpin = {
     {5427, 1},  {5709, 1},  {5810, 2},  {5906, 1},  {6125, 1},  {7168, -1}, {7680, -1}};
 
 int main() {
-    const Accel levels[] = {Accel::Low, Accel::Medium, Accel::High};
+    const Accel levels[] = {Accel::Low, Accel::Medium};
 
     // names
     Accel a;
-    CHECK("names parse back: off low medium high", roller_remap::accel_parse("off", &a) && a == Accel::Off &&
+    CHECK("names parse back: off low medium", roller_remap::accel_parse("off", &a) && a == Accel::Off &&
           roller_remap::accel_parse("low", &a) && a == Accel::Low && roller_remap::accel_parse("medium", &a) &&
-          a == Accel::Medium && roller_remap::accel_parse("high", &a) && a == Accel::High);
-    CHECK("an unknown name is refused", !roller_remap::accel_parse("max", &a) && !roller_remap::accel_parse("", &a));
+          a == Accel::Medium);
+    CHECK("an unknown name is refused (high is gone)", !roller_remap::accel_parse("high", &a) &&
+          !roller_remap::accel_parse("max", &a) && !roller_remap::accel_parse("", &a));
+    {
+        roller_remap::AccelCurve lo = roller_remap::accel_curve(Accel::Low), me = roller_remap::accel_curve(Accel::Medium);
+        CHECK("medium is the curve picked on the car as Low at visit 5: x1 brisk, x2 fast, caps +3/-4, 6/s up",
+              me.brisk_mult == 1 && me.fast_mult == 2 && me.cap_up == 3 && me.cap_down == 4 && me.up_bonus_per_s == 6);
+        CHECK("low is gentler: caps +2/-3, 3/s up", lo.brisk_mult == 1 && lo.fast_mult == 2 && lo.cap_up == 2 &&
+              lo.cap_down == 3 && lo.up_bonus_per_s == 3);
+    }
 
     // slow single clicks: 1 step each, at every level (gaps of 300 ms and more, as on visit 4: 400-1000 ms)
     bool slow = true;
@@ -65,10 +73,10 @@ int main() {
     {
         Accelerator m(Accel::Medium);
         int s0 = m.steps(+1, 0), s1 = m.steps(+1, 100), s2 = m.steps(+1, 200);
-        CHECK("medium, +1 every 100 ms: 1, 3, 3", s0 == 1 && s1 == 3 && s2 == 3);
+        CHECK("medium, +1 every 100 ms: 1, 2, 2", s0 == 1 && s1 == 2 && s2 == 2);
         Accelerator b(Accel::Medium);
-        int b0 = b.steps(-1, 0), b1 = b.steps(-1, 200), b2 = b.steps(-1, 450);
-        CHECK("medium, -1 every 200-250 ms (brisk): -1, -2, -2", b0 == -1 && b1 == -2 && b2 == -2);
+        int b0 = b.steps(-1, 0), b1 = b.steps(-1, 200), b2 = b.steps(-1, 300);
+        CHECK("medium: brisk stays x1, back-to-back x2", b0 == -1 && b1 == -1 && b2 == -2);
         Accelerator l(Accel::Low);
         int l0 = l.steps(+1, 0), l1 = l.steps(+1, 200), l2 = l.steps(+1, 300);
         CHECK("low: brisk stays x1, back-to-back x2", l0 == 1 && l1 == 1 && l2 == 2);
@@ -91,10 +99,16 @@ int main() {
         CHECK("caps hold: up <= cap_up, down >= -cap_down, at every level", caps);
         Accelerator m(Accel::Medium);
         m.steps(+2, 0);
-        CHECK("medium: +2 back to back is capped at +4 (the knob's biggest up step on visit 4)", m.steps(+2, 100) == 4);
+        CHECK("medium: +2 back to back is capped at +3", m.steps(+2, 100) == 3);
         Accelerator d(Accel::Medium);
         d.steps(-2, 0);
-        CHECK("medium: -2 back to back is capped at -6", d.steps(-2, 100) == -6);
+        CHECK("medium: -2 back to back is -4 (its cap)", d.steps(-2, 100) == -4);
+        Accelerator lu(Accel::Low);
+        lu.steps(+2, 0);
+        CHECK("low: +2 back to back stays +2 (its cap)", lu.steps(+2, 100) == 2);
+        Accelerator ld(Accel::Low);
+        ld.steps(-2, 0);
+        CHECK("low: -2 back to back is capped at -3", ld.steps(-2, 100) == -3);
         Accelerator big(Accel::Medium);
         big.steps(+5, 0);
         CHECK("never fewer steps than clicks: +5 above the cap stays +5", big.steps(+5, 100) == 5);
@@ -108,7 +122,7 @@ int main() {
             Accelerator acc(l);
             long t = 0;
             int clicks = 0, steps = 0;
-            for (int i = 0; i <= 50; ++i, t += 100) { steps += acc.steps(+2, t); clicks += 2; }  // 5 s
+            for (int i = 0; i <= 50; ++i, t += 100) { steps += acc.steps(+1, t); clicks += 1; }  // 5 s
             // a full bucket at the start, then up_bonus_per_s per second for 5 s
             budget = budget && steps - clicks <= c.up_bonus_per_s * 6 && steps - clicks > 0;
         }
@@ -116,13 +130,18 @@ int main() {
         Accelerator m(Accel::Medium);
         long t = 0;
         int extra = 0;
-        for (int i = 0; i <= 50; ++i, t += 100) extra += m.steps(+2, t) - 2;
-        CHECK("medium: 5 s of +2 every 100 ms adds 12 + 5 x 12 = 72 at most", extra <= 72 && extra >= 60);
+        for (int i = 0; i <= 50; ++i, t += 100) extra += m.steps(+1, t) - 1;
+        CHECK("medium: 5 s of +1 every 100 ms adds 6 + 5 x 6 = 36 at most", extra <= 36 && extra >= 30);
+        Accelerator lo(Accel::Low);
+        t = 0;
+        int lextra = 0;
+        for (int i = 0; i <= 50; ++i, t += 100) lextra += lo.steps(+1, t) - 1;
+        CHECK("low: 5 s of +1 every 100 ms adds 3 + 5 x 3 = 18 at most", lextra <= 18 && lextra >= 15);
         Accelerator dn(Accel::Medium);
         t = 0;
         int dsteps = 0;
         for (int i = 0; i <= 50; ++i, t += 100) dsteps += dn.steps(-2, t);
-        CHECK("down has no budget: 5 s of -2 every 100 ms is -6 each after the first", dsteps == -2 - 50 * 6);
+        CHECK("down has no budget: 5 s of -2 every 100 ms is -4 each after the first (medium)", dsteps == -2 - 50 * 4);
     }
 
     // a reversal resets
@@ -139,7 +158,7 @@ int main() {
         m.steps(+1, 0);
         m.steps(+1, 100);
         m.steps(-1, 200);
-        CHECK("  ...and the next one that way is accelerated again", m.steps(-1, 300) == -3);
+        CHECK("  ...and the next one that way is accelerated again", m.steps(-1, 300) == -2);
     }
 
     // a pause resets
@@ -154,8 +173,8 @@ int main() {
     {
         Accelerator m(Accel::Medium);
         m.steps(+1, 0);
-        m.set(Accel::High);
-        CHECK("changing the level resets the history", m.steps(+1, 100) == 1 && m.level() == Accel::High);
+        m.set(Accel::Low);
+        CHECK("changing the level resets the history", m.steps(+1, 100) == 1 && m.level() == Accel::Low);
     }
 
     // Off: exactly the clicks, whatever the timing (stage 1 as on visit 4)
@@ -179,19 +198,19 @@ int main() {
         bool same = true;
         for (size_t i = 0; i < kSpin.size(); ++i) same = same && off[i] == kSpin[i].clicks;
         CHECK("replay, off: exactly what the helper sent on visit 4 (21 notifications, 28 steps)", same && sum_abs(off) == 28);
-        const std::vector<int> low = {2, 2, 1, 2, -1, -1, -4, -1, -2, -1, -2, -2, 1, 2, 1, 1, 3, 2, 1, -1, -1};
-        const std::vector<int> med = {2, 3, 1, 2, -1, -1, -6, -2, -4, -2, -2, -3, 1, 4, 1, 2, 4, 3, 2, -1, -1};
-        const std::vector<int> high = {2, 4, 1, 2, -1, -1, -8, -2, -4, -2, -2, -4, 1, 4, 1, 2, 6, 4, 2, -1, -1};
-        CHECK("replay, low: 34 steps", run(Accel::Low, kSpin) == low && sum_abs(low) == 34);
-        CHECK("replay, medium: 48 steps", run(Accel::Medium, kSpin) == med && sum_abs(med) == 48);
-        CHECK("replay, high: 55 steps", run(Accel::High, kSpin) == high && sum_abs(high) == 55);
+        const std::vector<int> low = {2, 2, 1, 2, -1, -1, -3, -1, -2, -1, -2, -2, 1, 2, 1, 1, 2, 2, 1, -1, -1};
+        const std::vector<int> med = {2, 2, 1, 2, -1, -1, -4, -1, -2, -1, -2, -2, 1, 2, 1, 1, 3, 2, 1, -1, -1};
+        CHECK("replay, low: 32 steps", run(Accel::Low, kSpin) == low && sum_abs(low) == 32);
+        CHECK("replay, medium: 34 steps (what Low gave before 2026-12-14)", run(Accel::Medium, kSpin) == med && sum_abs(med) == 34);
         bool slow_kept = true;
-        std::vector<int> m = run(Accel::Medium, kSpin);
-        for (size_t i = 0; i < kSpin.size(); ++i) {
-            long gap = i ? kSpin[i].t - kSpin[i - 1].t : 1000000;
-            if (gap >= 300) slow_kept = slow_kept && m[i] == kSpin[i].clicks;
+        for (Accel l : levels) {
+            std::vector<int> m = run(l, kSpin);
+            for (size_t i = 0; i < kSpin.size(); ++i) {
+                long gap = i ? kSpin[i].t - kSpin[i - 1].t : 1000000;
+                if (gap >= 300) slow_kept = slow_kept && m[i] == kSpin[i].clicks;
+            }
         }
-        CHECK("replay, medium: every notification 300 ms or more after the last keeps its clicks", slow_kept);
+        CHECK("replay, low and medium: every notification 300 ms or more after the last keeps its clicks", slow_kept);
     }
 
     std::printf("%s: %d ok, %d failure(s)\n", g_fail ? "FAILED" : "PASSED", g_ok, g_fail);

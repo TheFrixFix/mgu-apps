@@ -100,7 +100,7 @@ class HelperRunner extends EventEmitter {
 
   onLine(line) {
     this.log('helper: ' + line);
-    const a = /: acceleration (off|low|medium|high)$/.exec(line);
+    const a = /: acceleration (off|low|medium)$/.exec(line);
     if (a) {
       this.acceleration = a[1];
       this.emit('change');

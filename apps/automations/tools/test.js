@@ -47,7 +47,7 @@ function staticChecks() {
         'acceleration: the native drop-down (as in Waze on cluster), visible and focusable');
     const dd = c.components['23'];
     assert.deepStrictEqual([dd.cells.HeaderText.value, dd.rows.map((r) => r.ItemText.value), dd.cells.SelectedItem.value, dd.properties.Enabled.value],
-        ['Volume acceleration', ['Off', 'Low', 'Medium', 'High'], 1, 0], 'items in ACCEL_LEVELS order, Low shown (the backend\'s default), greyed until a state');
+        ['Volume acceleration', ['Off', 'Low', 'Medium'], 2, 0], 'items in ACCEL_LEVELS order (no High), Medium shown (the backend\'s default), greyed until a state');
     assert(/id="11" type="checkBox" widget="LT_CheckBox_1Row"/.test(XML), 'master checkbox first');
     assert(/id="12" type="label" widget="LT_Label_1Row">\s*<property id="2" value="0"\/>/.test(XML), 'master status hidden at start');
     assert(/id="21" type="checkBox" widget="LT_CheckBox_1Row"/.test(XML));
@@ -60,7 +60,7 @@ function staticChecks() {
     assert.strictEqual(pkg.name, MANIFEST.id);
     assert.strictEqual(pkg.version, MANIFEST.version);
     manifestChecks(pkg);
-    ok('UI description: master checkbox and its hidden status row first, then header, roller checkbox, status line, "Volume acceleration" drop-down (Off/Low/Medium/High); entry point "Automations" with icon');
+    ok('UI description: master checkbox and its hidden status row first, then header, roller checkbox, status line, "Volume acceleration" drop-down (Off/Low/Medium); entry point "Automations" with icon');
 }
 
 /* OnlineApp.start() (oap-sdk 4.20.2, the unit's donor) builds these proxies
@@ -309,14 +309,14 @@ async function main() {
     be2.push({ enabled: true, status: 'active', acceleration: 'medium', accelerationApplied: 'medium' });
     await until('drop-down enabled, Medium', () => accel.enabled && accel.shown() === 'Volume acceleration: Medium');
     ok('state with acceleration medium: drop-down enabled, shows "Volume acceleration: Medium"');
-    accel.pick(3);
+    accel.pick(1);
     await until('acceleration set', () => be2.received.some((l) => /"acceleration"/.test(l)));
     const aset = JSON.parse(be2.received.filter((l) => /"acceleration"/.test(l))[0]);
-    assert.deepStrictEqual([aset.cmd, aset.feature, aset.acceleration, aset.enabled, typeof aset.id], ['set', 'rollerRemap', 'high', undefined, 'number']);
-    await until('High from the state', () => be2.state.rollerRemap.acceleration === 'high' && accel.cells.SelectedItem === 3);
-    ok(`picking High sends ${JSON.stringify(aset)}; the pushed state keeps High`);
-    be2.push({ acceleration: 'low' });
-    await until('Low written', () => accel.shown() === 'Volume acceleration: Low');
+    assert.deepStrictEqual([aset.cmd, aset.feature, aset.acceleration, aset.enabled, typeof aset.id], ['set', 'rollerRemap', 'low', undefined, 'number']);
+    await until('Low from the state', () => be2.state.rollerRemap.acceleration === 'low' && accel.cells.SelectedItem === 1);
+    ok(`picking Low sends ${JSON.stringify(aset)}; the pushed state keeps Low`);
+    be2.push({ acceleration: 'medium' });
+    await until('Medium written', () => accel.shown() === 'Volume acceleration: Medium');
     ok('a pushed level (changed elsewhere) is written to the drop-down');
     be2.push({ enabled: false, status: 'off' });
     await wait(450);
@@ -326,6 +326,11 @@ async function main() {
     ok('roller off: the drop-down stays usable (the level is kept for the next start)');
     be2.push({ enabled: true, status: 'active', acceleration: 'medium' });
     await until('medium again', () => accel.shown() === 'Volume acceleration: Medium');
+    be2.push({ acceleration: 'high' });
+    await until('greyed on high', () => !accel.enabled);
+    ok('a level the app doesn\'t offer (an older service\'s "high"): the drop-down is greyed');
+    be2.push({ acceleration: 'medium' });
+    await until('medium after high', () => accel.enabled && accel.shown() === 'Volume acceleration: Medium');
 
     // 8. master switch
     const master = sdk.byName.autoMaster;

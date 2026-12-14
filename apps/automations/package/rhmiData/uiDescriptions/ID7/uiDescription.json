@@ -172,7 +172,7 @@
               "type": "Text"
             },
             "SelectedItem": {
-              "value": 1,
+              "value": 2,
               "type": "UInt"
             }
           },
@@ -192,12 +192,6 @@
             {
               "ItemText": {
                 "value": "Medium",
-                "type": "Text"
-              }
-            },
-            {
-              "ItemText": {
-                "value": "High",
                 "type": "Text"
               }
             }

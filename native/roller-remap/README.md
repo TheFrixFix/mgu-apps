@@ -11,7 +11,7 @@ roller press is untouched). Two pieces:
   `mgu-inputgate.so` through `RTLD_NEXT`; exports only that one symbol (`src/hook.map`).
 - **`roller-remap-helper`** (`src/helper.cpp`): a vsomeip 3 app. Each datagram becomes
   `CommandControl.volumeStep(sink 1, value - 0x7f)` (`0xB020`, instance 1, method 4), the call the knob ends in,
-  scaled by the acceleration (`src/accel.h`): `--accel off|low|medium|high` (default off = exactly the clicks), and
+  scaled by the acceleration (`src/accel.h`): `--accel off|low|medium` (default off = exactly the clicks), and
   with `--control-stdin` a line `accel LEVEL` on stdin changes it live; it logs `acceleration LEVEL` at start and
   after each change. A slow click is always one step; faster turning multiplies, with caps per notification and an
   upward budget per second (the numbers and the visit-4 data behind them: the workspace's
@@ -46,7 +46,7 @@ interrupted. `CAR_LIBS` (default `../../../temp/car-libs`, i.e. the workspace's 
 
 Tests (`make test`):
 - `accel_test`: the acceleration curve (slow clicks 1, fast spin multiplied, caps, upward budget, reversal and pause
-  reset, Off exact) and a replay of the visit-4 fast spin's timing (25 checks).
+  reset, Off exact) and a replay of the visit-4 fast spin's timing (29 checks).
 - `check-symbol`: the hook exports the car's mangled symbol and nothing else (2 checks).
 - `hook_test` against a fake CommonAPI, three times: alone, preloaded before and after the car's
   `mgu-inputgate.so` (20 checks each).
@@ -56,7 +56,7 @@ Tests (`make test`):
 
 ## Status
 
-Bench-tested (2026-12-12: 117/117 checks pass, plus `check-prebuilt`). Car-tested once by hand at visit 4
+Bench-tested (2026-12-12: 117/117 checks pass, plus `check-prebuilt`; 2026-12-14, levels off/low/medium: 121/121). Car-tested once by hand at visit 4
 (2026-12-13): the hook loaded beside inputgate and the roller stepped the volume 1:1; acceleration was added after.
 Installing through the mgu-store (`../../mgu-repo.json`, issue 11 in the workspace) is bench-tested and planned for
 visit 5; the hand install (`tools/automations/preload/`, `tools/automations/visit/`) is kept as files only.

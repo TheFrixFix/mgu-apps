@@ -4,13 +4,13 @@ The iDrive front end of Automations: a native BMW list page (title bar, section 
 
 - **Automations on**: the master switch. Off stops every automation at once, without uninstalling (the loaded HMI hook then passes everything on, so the car is stock right away; removing the hook in the Store takes it out of the HMI); the features keep their own settings.
 - **Steering wheel → Roller controls volume**: turns the roller-to-volume remap on or off.
-- **Steering wheel → Volume acceleration**: a drop-down, Off / Low (default) / Medium / High: how much a fast roller spin multiplies the volume steps (a slow click is always one step).
+- **Steering wheel → Volume acceleration**: a drop-down, Off / Low / Medium (default): how much a fast roller spin multiplies the volume steps (a slow click is always one step). Medium is the level picked on the car at visit 5 (then called Low); Low is gentler. There is no High (0.1.6, with service 0.1.2).
 
 It is UI only. The work is done by the backend tool `automations` (`../../tools/automations/`), reached over `/run/automations/ctl.sock` as `../../docs/automations-protocol.md` specifies.
 
 ![preview](docs/preview.png) (an approximation drawn from the UI description, not a car screenshot; regenerate from `docs/preview.svg` with `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --hide-scrollbars --force-device-scale-factor=2 --window-size=960,460 --screenshot="$PWD/docs/preview.png" "file://$PWD/docs/preview.svg"`)
 
-**Status: 0.1.2 was installed from the Store and never opened its page (issue 12: the start hung on proxies the manifest lacked). 0.1.3 fixed that and then failed in the SDK's start on `this._shutdown.bind` (our app had overwritten the SDK's own `_shutdown`; seen in the app's `/tmp` log). 0.1.4 renamed it and got further, then failed when the SDK built its `Provisioning` proxy: the unit copies a SOME/IP interface file into the app only for what `manifest.json` declares. 0.1.5 declares the same proxies as `robertn_waze_cluster` (adds `Provisioning`, `Vehicle`, `EnvironmentalInformation`, `SessionManager`, `HMIContext`); a test checks every proxy the SDK builds at start.**
+**Status: 0.1.2 was installed from the Store and never opened its page (issue 12: the start hung on proxies the manifest lacked). 0.1.3 fixed that and then failed in the SDK's start on `this._shutdown.bind` (our app had overwritten the SDK's own `_shutdown`; seen in the app's `/tmp` log). 0.1.4 renamed it and got further, then failed when the SDK built its `Provisioning` proxy: the unit copies a SOME/IP interface file into the app only for what `manifest.json` declares. 0.1.5 declares the same proxies as `robertn_waze_cluster` (adds `Provisioning`, `Vehicle`, `EnvironmentalInformation`, `SessionManager`, `HMIContext`); a test checks every proxy the SDK builds at start. 0.1.5 opened and worked on the car (2026-12-14), every control tested. 0.1.6: the levels are Off / Low / Medium (needs service 0.1.2).**
 
 ## Layout
 
@@ -54,15 +54,15 @@ Roller (under "Steering wheel"):
 | `error` | ticked | "Not working" (`detail` goes to the log only) |
 | master off (`master-off`) | greyed, showing the kept setting | "Automations are off" |
 
-Volume acceleration (a native drop-down, `LT_DropDownMenu_1Row_2Col3070` as in Waze on cluster; items Off, Low, Medium, High):
+Volume acceleration (a native drop-down, `LT_DropDownMenu_1Row_2Col3070` as in Waze on cluster; items Off, Low, Medium):
 
 | Backend | Drop-down |
 |---|---|
-| no connection / no state, or a backend without `acceleration` | greyed, Low (the backend's default) |
+| no connection / no state, a backend without `acceleration`, or a level the app doesn't offer (an older service's `high`) | greyed, Medium (the backend's default) |
 | `acceleration` given | the backend's level; usable whenever the roller checkbox is (also while the roller is off: the level is kept) |
 | master off | greyed, showing the kept level |
 
-Picking an item sends `{"cmd":"set","id":n,"feature":"rollerRemap","acceleration":"off"|"low"|"medium"|"high"}`; an item picked while greyed sends nothing and the kept level is written back. The HMI moves the choice itself; the next state push writes the backend's level over it.
+Picking an item sends `{"cmd":"set","id":n,"feature":"rollerRemap","acceleration":"off"|"low"|"medium"}`; an item picked while greyed sends nothing and the kept level is written back. The HMI moves the choice itself; the next state push writes the backend's level over it.
 
 A press sends `{"cmd":"set","id":n,"feature":"master"|"rollerRemap","enabled":<opposite of the backend's enabled>}`; a press on a greyed row sends nothing. A refused set (`"master off"`) is logged. The HMI flips the tick itself; the next state push writes the backend's value over it. Showing the page sends `{"cmd":"get"}`.
 
@@ -78,7 +78,7 @@ A press sends `{"cmd":"set","id":n,"feature":"master"|"rollerRemap","enabled":<o
 ```sh
 node tools/test.js                                   # Mac
 docker run --rm -v "$PWD":/app:ro -w /app node:8.16.2-slim node tools/test.js   # car's Node
-node tools/build.js                                  # dist/luca_automations@0.1.5.src.tgz
+node tools/build.js                                  # dist/luca_automations@0.1.6.src.tgz
 node tools/build.js --sdk <donor.tgz>                # also the OAP tgz (donor from the unit)
 ```
 

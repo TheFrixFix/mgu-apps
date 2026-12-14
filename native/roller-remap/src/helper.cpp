@@ -12,7 +12,7 @@
 // --uid     owner of the socket, the only user (besides root) that may send to it: the HMI's (default 5000,
 //           hmi_5000). -1 leaves it to the helper's own user
 // --sink    the sink to step (default 1, MainSink, as the knob)
-// --accel   off (default: exactly the clicks, as stage 1 on visit 4), low, medium or high (accel.h)
+// --accel   off (default: exactly the clicks, as stage 1 on visit 4), low or medium (accel.h)
 // --control-stdin  read commands from stdin, one per line (the Automations backend's pipe): "accel LEVEL" changes the
 //           level at once. Without it stdin is never read (a hand run streamed over SSH must not eat the script).
 //           EOF stops the reading, nothing else.
@@ -82,7 +82,7 @@ void logf(const char *fmt, ...) {
 }
 
 [[noreturn]] void usage() {
-    fprintf(stderr, "usage: roller-remap-helper [--socket PATH] [--uid UID] [--sink ID] [--accel off|low|medium|high]"
+    fprintf(stderr, "usage: roller-remap-helper [--socket PATH] [--uid UID] [--sink ID] [--accel off|low|medium]"
                     " [--control-stdin] [--verbose]\n");
     exit(2);
 }

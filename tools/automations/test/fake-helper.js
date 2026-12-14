@@ -31,7 +31,7 @@ if (argv.indexOf('--control-stdin') >= 0 && mode !== 'crash') {  // crash: nothi
       const line = buf.slice(0, i);
       buf = buf.slice(i + 1);
       if (logf) fs.appendFileSync(logf, 'cmd ' + process.pid + ' ' + line + '\n');
-      const m = /^accel (off|low|medium|high)$/.exec(line);
+      const m = /^accel (off|low|medium)$/.exec(line);
       if (m) err('acceleration ' + m[1]); else err('ignored command: ' + line);
     }
   });

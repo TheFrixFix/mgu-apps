@@ -6,7 +6,7 @@
 #       | node car-probes/decode-audio.js --stamp --marks > temp/visit4/roller-test.tsv
 #
 #   $1  seconds with the helper running (default 180)    $2  seconds after it stops (default 90); each at most 600
-#   $3  the helper's acceleration: off (default, exactly the clicks, as on visit 4), low, medium or high
+#   $3  the helper's acceleration: off (default, exactly the clicks, as on visit 4), low or medium
 #       (native/roller-remap/src/accel.h), e.g. hu 'sh -s 120 30 medium' < …
 #
 # Needs the hand install (install.js) and a head-unit restart since, so the HMI has the hook. Without the hook the
@@ -25,7 +25,7 @@ main() {
   HELPER=${ROLLER_TEST_HELPER:-$R/var/opt/automations/current/roller-remap-helper}
   A=${1:-180}; B=${2:-90}; C=${3:-off}
   case "$A$B" in ''|*[!0-9]*) echo "# roller-test: the two times must be whole seconds"; exit 2;; esac
-  case "$C" in off|low|medium|high) ;; *) echo "# roller-test: acceleration must be off, low, medium or high"; exit 2;; esac
+  case "$C" in off|low|medium) ;; *) echo "# roller-test: acceleration must be off, low or medium"; exit 2;; esac
   if [ "$A" -gt 600 ] || [ "$B" -gt 600 ]; then echo "# roller-test: at most 600 s each"; exit 2; fi
   [ -x "$HELPER" ] || { echo "# roller-test: no $HELPER (install first)"; exit 1; }
   [ -x "$H" ] || { echo "# roller-test: no $H (Comfort's hmictl)"; exit 1; }

@@ -9,6 +9,7 @@
 set -u
 B=${BUNDLE:-/tool/visit/out/automations-visit.js}
 V=$(cd "$(dirname "$0")/.." && pwd)
+VER=$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$V/../component.json" | head -1)   # the service version the bundle installs
 T=$(mktemp -d /tmp/visit-test.XXXXXX)
 trap 'rm -rf "$T"' EXIT
 R=$T/root; CALLS=$T/calls; BIN=$T/bin
@@ -100,9 +101,9 @@ check "install without --go: dry run, lists the 17 writes, writes nothing" "[ \$
 # ---- install
 vis install --go
 snap > "$T/s1"
-check "install --go: exit 0" "[ \$(rc) = 0 ] && grep -q 'result: installed 0.1.0' '$T/out'" "$T/out"
-check "  ...every file with its sha256 and mode, current -> versions/0.1.0" \
-  "[ \"\$(readlink $R/var/opt/automations/current)\" = versions/0.1.0 ] && [ \"\$(stat -c %a $R/var/opt/automations/versions/0.1.0/roller-remap-helper)\" = 755 ] && [ \"\$(stat -c %a $R/var/opt/automations/versions/0.1.0/lib/hook.js)\" = 644 ] && cmp -s $R/var/opt/automations/versions/0.1.0/guard.sh $V/../preload/guard.sh"
+check "install --go: exit 0" "[ \$(rc) = 0 ] && grep -q 'result: installed $VER' '$T/out'" "$T/out"
+check "  ...every file with its sha256 and mode, current -> versions/$VER" \
+  "[ \"\$(readlink $R/var/opt/automations/current)\" = versions/$VER ] && [ \"\$(stat -c %a $R/var/opt/automations/versions/$VER/roller-remap-helper)\" = 755 ] && [ \"\$(stat -c %a $R/var/opt/automations/versions/$VER/lib/hook.js)\" = 644 ] && cmp -s $R/var/opt/automations/versions/$VER/guard.sh $V/../preload/guard.sh"
 check "  ...the two units and the hmi drop-in, byte for byte" \
   "cmp -s $R/etc/systemd/system/automations-hook-guard.service $V/../preload/automations-hook-guard.service && cmp -s $R/etc/systemd/system/automations-hook-check.service $V/../preload/automations-hook-check.service && cmp -s $R/etc/systemd/system/hmi.service.d/zzz-automations-hook.conf $V/../preload/hmi.service.d-zzz-automations-hook.conf"
 check "  ...nothing else changed: 17 new entries in the file list, and 3 parent folders' times" \

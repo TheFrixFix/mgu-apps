@@ -8,7 +8,7 @@
  * Automations: the iDrive page for the Automations backend. One native list
  * page (rhmiData/uiDescriptions/ID7): the title, a "Steering wheel" header,
  * the "Roller controls volume" checkbox and a status line under it, then the
- * "Volume acceleration" drop-down (Off, Low, Medium, High): picking an item
+ * "Volume acceleration" drop-down (Off, Low, Medium): picking an item
  * sends {"cmd":"set","feature":"rollerRemap","acceleration":<level>}; the
  * backend's state decides the item shown, and the drop-down is greyed
  * whenever the roller checkbox is.

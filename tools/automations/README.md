@@ -4,17 +4,20 @@
 The root service behind the Automations app (`apps/automations/`). It serves the control socket of
 [`docs/automations-protocol.md`](../../docs/automations-protocol.md) and carries out the **master switch** and its one feature,
 `rollerRemap`: while on, it runs `roller-remap-helper` (`native/roller-remap/`) as a child process, with the user's
-volume acceleration level (`rollerRemap.acceleration`: off, low (default), medium, high).
+volume acceleration level (`rollerRemap.acceleration`: off, low, medium (default)).
 
-**For now `rollerRemap` is on by default** (since 0.1.1): a fresh install works without the app, whose page can't
-open yet. A saved `false` is honoured. Back to off once the app can switch it (`lib/settings.js`, `DEFAULT_ROLLER_ENABLED`).
+**Since 0.1.2** (2026-12-14) the levels are off / low / medium: medium is the curve picked on the car at visit 5
+(then called low), low is a new, gentler one, and high is gone. `rollerRemap` is off on a fresh install again (0.1.1
+had it on while the app couldn't open its page); settings version 2 carries an older file over (below).
 
 Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
 
 - `automations.js`: entry point, config from the environment (see its header), status, SIGTERM.
 - `lib/settings.js`: `settings.json` (on the car `/var/opt/automations/settings.json`), written atomically
-  (temp file, fsync, rename, fsync of the folder); unknown fields are kept; a broken file means defaults (on, low,
-  for now); a missing `rollerRemap.enabled` means on (for now), a missing or unknown `rollerRemap.acceleration` means `low`.
+  (temp file, fsync, rename, fsync of the folder); unknown fields are kept; a broken file means defaults (off, medium);
+  a missing or unknown `rollerRemap.acceleration` means `medium`. Settings version 2: a version-1 file (service 0.1.0
+  and 0.1.1) has its level carried over (`low`, `medium`, `high` → `medium`, `off` stays) and, without
+  `rollerRemap.enabled`, stays on (0.1.1's default); in a version-2 file a missing `enabled` means off.
 - `lib/server.js`: `/run/automations/ctl.sock`, mode 0666, newline-delimited JSON, state on connect and after
   every change (coalesced to one per 100 ms).
 - `lib/helper.js`: runs the helper, restarts it with backoff (1 s doubling to 30 s; reset after 30 s up or once it
@@ -97,7 +100,7 @@ copied to the unit first.
   mgu-deploy's state and drop-ins, enable links, and any `systemctl` reload/start/stop. Uninstall removes exactly the
   manifest's paths plus the tool's own files beside `versions/`, and restores the parent folders' times. Its header
   says what each refusal guards against.
-- `roller-test.sh` (`hu 'sh -s 180 90 [off|low|medium|high]' < …`): the helper by hand for a fixed time, with the
+- `roller-test.sh` (`hu 'sh -s 180 90 [off|low|medium]' < …`): the helper by hand for a fixed time, with the
   given acceleration (default off, as on visit 4), with `0xB505`/`0xB020`
   subscriptions running on until the second time; ends by itself, removes `/run/roller-remap/` if it made it.
 - `backend-run.sh` (`hu 'sh -s 240' < …`): `automations.js` by hand in four steps (feature on, master off, master

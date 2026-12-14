@@ -12,7 +12,7 @@
 // same direction**: the first notification after a pause or a reversal is always x1, so a slow single click is
 // exactly one step (fine control) and a reversal resets the acceleration. Then the safety limits:
 //   - a cap per notification (up and down apart): an accelerated step never exceeds it. The knob's own fastest
-//     notifications on visit 4 moved the volume +4 and -7, so Medium caps at +4 / -6;
+//     notifications on visit 4 moved the volume +4 and -7, so Medium caps at +3 / -4 and Low at +2 / -3;
 //   - upward only, a budget of extra (accelerated) steps per second, a token bucket that starts full: however long
 //     a fast spin up lasts, acceleration adds at most this many steps a second;
 //   - acceleration never sends fewer steps than the notification's own clicks (Off: exactly the clicks, as before).
@@ -24,7 +24,9 @@
 
 namespace roller_remap {
 
-enum class Accel { Off = 0, Low = 1, Medium = 2, High = 3 };
+// Medium is the curve the user picked on the car as "Low" (visit 5, 2026-12-14); Low is gentler still: a fast
+// single click doubles, but a notification never goes past +2 / -3, with half the upward budget (2026-12-14).
+enum class Accel { Off = 0, Low = 1, Medium = 2 };
 
 struct AccelCurve {
     int brisk_mult;     // gap < kBriskMs
@@ -40,9 +42,8 @@ constexpr int kFastMs = 150;
 // Off is x1 everywhere: exactly the clicks.
 inline AccelCurve accel_curve(Accel a) {
     switch (a) {
-    case Accel::Low: return {1, 2, 3, 4, 6};
-    case Accel::Medium: return {2, 3, 4, 6, 12};
-    case Accel::High: return {2, 4, 6, 8, 20};
+    case Accel::Low: return {1, 2, 2, 3, 3};
+    case Accel::Medium: return {1, 2, 3, 4, 6};
     case Accel::Off: break;
     }
     return {1, 1, 0, 0, 0};
@@ -52,15 +53,14 @@ inline const char *accel_name(Accel a) {
     switch (a) {
     case Accel::Low: return "low";
     case Accel::Medium: return "medium";
-    case Accel::High: return "high";
     case Accel::Off: break;
     }
     return "off";
 }
 
-// "off", "low", "medium", "high" -> true and *out; anything else -> false.
+// "off", "low", "medium" -> true and *out; anything else -> false.
 inline bool accel_parse(const char *s, Accel *out) {
-    static const Accel all[] = {Accel::Off, Accel::Low, Accel::Medium, Accel::High};
+    static const Accel all[] = {Accel::Off, Accel::Low, Accel::Medium};
     for (Accel a : all)
         if (strcmp(s, accel_name(a)) == 0) { *out = a; return true; }
     return false;
