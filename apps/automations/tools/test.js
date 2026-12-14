@@ -413,12 +413,12 @@ async function main() {
     assert.deepStrictEqual([eset.cmd, eset.feature, eset.enabled, typeof eset.id], ['set', 'easyExit', true, 'number']);
     await until('starting', () => eeOn.checked() && eeStatus.visible && eeStatus.text() === 'Starting…');
     ok(`"Driver seat" sends ${JSON.stringify(eset)}; the pushed state ticks it, "Starting…"`);
-    const eeCases = [['ready', 'Ready'], ['exiting', 'Moving out'], ['out', 'Out'], ['error', 'Not working']];
+    const eeCases = [['ready', 'Ready'], ['exiting', 'Moving out'], ['out', 'Out'], ['returning', 'Returning'], ['error', 'Not working']];
     for (const [st, text] of eeCases) {
         be2.pushFeature('easyExit', { enabled: true, status: st });
         await until(`easy exit ${st}`, () => eeOn.enabled && eeOn.checked() && eeStatus.visible && eeStatus.text() === text);
     }
-    ok('easy exit states: ready "Ready", exiting "Moving out", out "Out", error "Not working"');
+    ok('easy exit states: ready "Ready", exiting "Moving out", out "Out", returning "Returning", error "Not working"');
     be2.pushFeature('easyExit', { status: 'master-off' });
     be2.push({ status: 'master-off' }, { enabled: false, hookLoaded: true, restartNeeded: false });
     await until('easy exit master off', () => !eeOn.enabled && eeOn.checked() && eeStatus.text() === 'Automations are off');

@@ -76,6 +76,7 @@ const EASY_EXIT_TEXT = {
     ready: 'Ready',
     exiting: 'Moving out',
     out: 'Out',
+    returning: 'Returning',
     'master-off': 'Automations are off'
 };
 const NEEDS_NEWER_SERVICE = 'Needs a newer Automations service';

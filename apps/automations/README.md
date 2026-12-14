@@ -55,6 +55,7 @@ the layout of the combined Automations UI prototype; more rows come with the lat
 | `ready` | ticked | "Ready" |
 | `exiting` | ticked | "Moving out" |
 | `out` | ticked | "Out" |
+| `returning` | ticked | "Returning" |
 | `error` | ticked | "Not working" |
 | master off (`master-off`) | greyed, showing the kept setting | "Automations are off" |
 
