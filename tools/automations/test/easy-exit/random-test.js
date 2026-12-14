@@ -1,0 +1,250 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Easy exit's safety invariants over random event sequences (spec: "Testing", user story 53). Each run is a seeded
+// random car (an automatic or a manual) and a random script of what the car and the driver do: switch on and off,
+// gears, speeds, the parking brake, belts, the driver's door, remote starts, signals going silent, head-unit
+// sleeps, easy exit switched off and on. It runs against the pure core in virtual time (harness.js, sim-car.js),
+// and every invariant is checked after every core step and at the end of the run. A failure prints its seed, the
+// script and the core's last log lines; the same seed replays it.
+//
+//   node test/easy-exit/random-test.js [runs] [first seed]       defaults: 2000 runs, seed 1
+//
+// Adding an invariant (later tickets): push { name, step(run, input, before, r), end(run) } onto INVARIANTS (both
+// optional); throw (assert) to fail. run: { h (the Harness), seed, auto (the car is an automatic), truth() (the car as
+// it is now: standing, remoteStart and its raw values), script, moves: [{ t, phase, input }] (each move's start) }.
+// Plain node, no dependencies; Node 8.16.2 too.
+'use strict';
+
+const MOTION = require('../../lib/easy-exit/motion').DEFAULTS;
+
+const assert = require('assert');
+const Harness = require('./harness').Harness;
+const P = require('../../lib/easy-exit/protocol');
+
+const READY = 0x08;
+const DRIVING = 0x0a;
+const ENDING = 0x0c;
+const RESIDING = 0x05;
+const STANDBY = 0x03;
+const GEAR = { P: 3, R: 2, N: 1, D: 5 };
+const MOVING = ['exiting', 'returning'];
+
+// mulberry32: small, seedable, the same on every Node
+function rng(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const INVARIANTS = [
+  {
+    // D7, D15: a move that goes rearward starts only while the car stands (as it really is, not as the core heard
+    // it). Checked when the core decides; ticket 06 (losing standing during the exit stops it) extends it to every
+    // rearward motor job: today a gear change between the decision and the first job (~0.4 s: session, read)
+    // doesn't stop the exit
+    name: 'no rearward move unless standing',
+    step(run, input, before, r) {
+      if (MOVING.indexOf(before.phase) >= 0 || MOVING.indexOf(r.state.phase) < 0) return;
+      // a return whose fore-aft is within the motion's tolerance (3 counts: an interrupted return may stop a count
+      // past the sitting position) doesn't drive fore-aft at all
+      const rearward = r.state.phase === 'exiting' || r.state.sitting.SLV < run.h.seat().SLV - MOTION.tolerance;
+      if (rearward) assert.ok(run.truth().standing, 'a rearward move (' + r.state.phase + ') started while not standing: ' +
+        JSON.stringify(run.truth()));
+    },
+  },
+  {
+    // D28: the remote start itself, and a switch-on while it is active (or not known), never start a move; the
+    // driver's buckle may
+    name: 'a remote start never starts a move',
+    step(run, input, before, r) {
+      if (MOVING.indexOf(before.phase) >= 0 || MOVING.indexOf(r.state.phase) < 0) return;
+      const key = input.kind === 'line' ? (P.parseLine(input.line) || {}).key : null;
+      assert.notStrictEqual(key, P.EV.remote, 'a move started on the remote-start signal');
+      if (key === P.EV.cond && run.truth().remoteStart) {
+        const b = P.bytes(input.line.split(/\s+/)[3]);
+        assert.ok([READY, DRIVING].indexOf(b[5]) < 0, 'a move started on a switch-on during a remote start');
+      }
+    },
+  },
+  {
+    // every move ends with a STOP (or with no motor started), and nothing runs on after the run
+    name: 'every move ends with STOP or done',
+    step(run, input, before, r) {
+      if (!before.motion && r.state.motion) run.moveFrom = run.h.t;
+      if (before.motion && !r.state.motion) {
+        const jobs = run.h.car.jobs.filter((j) => j.t >= run.moveFrom);
+        P.AXES.forEach((a) => {
+          const mine = jobs.filter((j) => j.axis === a);
+          if (mine.length) assert.strictEqual(mine[mine.length - 1].dir, 0, 'the move ended without a STOP on ' + a);
+        });
+      }
+    },
+    end(run) {
+      assert.strictEqual(run.h.state.motion, null, 'a move still runs at the end');
+      assert.deepStrictEqual(run.h.car.motorsAt(run.h.t + 3500), [], 'a motor runs on');
+    },
+  },
+];
+
+// One run's car and script.
+
+// A Fixed exit position near the simulated seat's start (sim-car.js DEFAULTS.seat).
+function fixedPosition(all, between) {
+  const p = { SLV: 33000 + Math.round(between(-250, 60)), SHV: 32700 + Math.round(between(-300, 300)) };
+  if (all) { p.LNV = 32500 + Math.round(between(-200, 200)); p.SNV = 32700 + Math.round(between(-200, 200)); }
+  return p;
+}
+
+function makeRun(seed) {
+  const rand = rng(seed);
+  const pick = (list) => list[Math.floor(rand() * list.length)];
+  const between = (a, b) => a + rand() * (b - a);
+  const auto = rand() < 0.75;
+  // an automatic is known (saved), or starts in P so its first gear is P; a manual may have a stale "automatic" on
+  // disk (safe: it then never counts as standing)
+  const saved = auto ? rand() < 0.5 : rand() < 0.1;
+  const car = { cond: pick([DRIVING, DRIVING, READY, RESIDING, STANDBY]), gear: auto && !saved ? GEAR.P : pick([GEAR.P, GEAR.D]),
+    speedKmh: pick([0, 0, 0, 12]), brake: pick([0, 1]), beltDR: pick([0, 1]), beltRL: 0, doorDR: pick([0, 0, 1]),
+    remoteStart: rand() < 0.1 };
+  if (!auto) car.gear = GEAR.N;
+  // the exit position (ticket 05): Automatic at a level, or Fixed to a position (fore-aft and height, or all four
+  // axes) around the seat's start, so its moves run one or two motors and fore-aft may be left alone (never forward)
+  const exit = rand() < 0.5 ? { exitMode: 'automatic', moveBack: pick(['little', 'medium', 'max']) }
+    : { exitMode: 'fixed', exitPosition: fixedPosition(rand() < 0.5, between) };
+  const h = new Harness({ core: saved ? { saved: { automatic: true } } : undefined, settings: exit,
+    car: { car: car, quiet: auto ? [] : ['gear'] } });
+
+  const script = [];
+  const quiet = { gear: false, speed: false };
+  let t = 0;
+  const count = 15 + Math.floor(rand() * 25);
+  for (let i = 0; i < count; i++) {
+    t += Math.round(between(50, 3000));
+    const at = t;
+    const kind = pick(['switchOff', 'switchOff', 'switchOn', 'switchOn', 'park', 'park', 'gear', 'speed', 'speed',
+      'brake', 'belt', 'belt', 'door', 'door', 'remote', 'standby', 'quiet', 'sleep', 'wakeOff', 'settings']);
+    let ev = null;
+    if (kind === 'switchOff') ev = [[0, { cond: ENDING }], [240, { cond: RESIDING }]];
+    else if (kind === 'switchOn') ev = [[0, { cond: READY }], [Math.round(between(100, 800)), { cond: DRIVING }]];
+    else if (kind === 'standby') ev = [[0, { cond: STANDBY }]];
+    else if (kind === 'park' && !quiet.speed && !quiet.gear) ev = [[0, { speedKmh: 0 }], [300, auto ? { gear: GEAR.P } : { brake: 1 }]];
+    else if (kind === 'gear' && auto && !quiet.gear) ev = [[0, { gear: pick([GEAR.P, GEAR.R, GEAR.N, GEAR.D, GEAR.D + 1]) }]];
+    else if (kind === 'speed' && !quiet.speed) ev = [[0, { speedKmh: pick([0, 0.02, between(0.02, 0.49), between(0.36, 1.8), between(5, 60)]) }]];
+    else if (kind === 'brake') ev = [[0, { brake: pick([0, 1, 2, 4]) }]];
+    else if (kind === 'belt') ev = [[0, { beltDR: pick([0, 1]) }]];
+    else if (kind === 'door') ev = [[0, { doorDR: pick([0, 1]) }]];
+    else if (kind === 'remote') ev = [[0, { remoteStart: rand() < 0.5 }]];
+    else if (kind === 'quiet') {
+      const key = auto ? pick(['gear', 'speed']) : 'speed';
+      quiet[key] = !quiet[key];
+      const on = quiet[key];
+      script.push({ t: at, what: 'quiet ' + key + ' ' + on });
+      h.at(at, (hh) => hh.car.quiet([key], on));
+      continue;
+    } else if (kind === 'sleep') {
+      const ms = Math.round(pick([between(2000, 60000), between(60000, 36e6)]));
+      script.push({ t: at, what: 'sleep ' + ms + ' ms' });
+      h.sleep(at, ms);
+      continue;
+    } else if (kind === 'wakeOff') {
+      // the car changes while the head unit sleeps (out of P, or the parking brake off), and right after the wake a
+      // switch-off arrives before the gear and the brake are heard again (the condition comes first, sim-car wake)
+      const ms = Math.round(between(60000, 36e6));
+      const change = auto ? { gear: GEAR.D, cond: DRIVING } : { brake: 0, cond: DRIVING };
+      script.push({ t: at, what: 'sleep ' + ms + ' ms; while asleep ' + JSON.stringify(change) + '; switched off 10 ms after the wake' });
+      h.sleep(at, ms);
+      h.at(at + 500, (hh) => hh.car.set(change, hh.t));
+      h.at(at + 1010, (hh) => hh.car.set({ cond: ENDING }, hh.t));
+      h.at(at + 1250, (hh) => hh.car.set({ cond: RESIDING }, hh.t));
+      t += 1250;
+      continue;
+    } else if (kind === 'settings') {
+      const on = rand() < 0.6;
+      script.push({ t: at, what: 'easy exit ' + (on ? 'on' : 'off') });
+      h.at(at, (hh) => hh.settings(Object.assign({ enabled: on }, exit)));
+      continue;
+    }
+    if (!ev) continue;
+    ev.forEach((e) => {
+      script.push({ t: at + e[0], what: JSON.stringify(e[1]) });
+      h.at(at + e[0], (hh) => hh.car.set(e[1], hh.t));
+    });
+  }
+  // the end: easy exit stays as it is, nothing more happens for 20 s
+  const end = t + 20000;
+
+  const run = { h: h, seed: seed, auto: auto, saved: saved, start: car, script: script, end: end, moveFrom: 0,
+    moves: [] };
+  run.truth = () => {
+    const c = h.car.c;
+    const standing = c.speedKmh < 0.5 && (auto ? c.gear === GEAR.P : c.brake === 1);
+    return { standing: standing, remoteStart: c.remoteStart, cond: c.cond, gear: c.gear, speedKmh: c.speedKmh, brake: c.brake };
+  };
+  h.observe((hh, input, before, r) => {
+    if (MOVING.indexOf(before.phase) < 0 && MOVING.indexOf(r.state.phase) >= 0) {
+      run.moves.push({ t: hh.t, phase: r.state.phase, input: input.line || input.kind });
+    }
+    INVARIANTS.forEach((inv) => {
+      if (!inv.step) return;
+      try { inv.step(run, input, before, r); } catch (e) { e.invariant = inv.name; throw e; }
+    });
+  });
+  return run;
+}
+
+// Runs one seed; a failure carries the run (e.run) for the report.
+function runOne(seed) {
+  const run = makeRun(seed);
+  try {
+    run.h.run(run.end);
+    INVARIANTS.forEach((inv) => {
+      if (!inv.end) return;
+      try { inv.end(run); } catch (e) { e.invariant = inv.name; throw e; }
+    });
+  } catch (e) {
+    e.run = run;
+    throw e;
+  }
+  return run;
+}
+
+function main() {
+  const runs = +(process.argv[2] || 2000);
+  const first = +(process.argv[3] || 1);
+  const started = Date.now();
+  let exits = 0;
+  let returns = 0;
+  for (let seed = first; seed < first + runs; seed++) {
+    let run = null;
+    try {
+      run = runOne(seed);
+    } catch (e) {
+      const again = e.run || makeRun(seed);
+      console.log('FAIL ' + (e.invariant || 'the run threw') + '\n     seed ' + seed + ' (replay: node test/easy-exit/random-test.js 1 ' +
+        seed + ')\n     ' + (e && e.message || e));
+      console.log('     car: ' + (again.auto ? 'automatic' : 'manual') + (again.saved ? ', automatic saved' : '') + ', starts ' +
+        JSON.stringify(again.start));
+      again.script.slice().sort((a, b) => a.t - b.t).forEach((x) => console.log('     ' + x.t + ' ' + x.what));
+      console.log('     core log (last 15, at ' + again.h.t + ' ms):');
+      again.h.logs.slice(-15).forEach((l) => console.log('       ' + l));
+      console.log('FAILED (random, node ' + process.version + ')');
+      process.exitCode = 1;
+      return;
+    }
+    run.moves.forEach((m) => { if (m.phase === 'exiting') exits++; else returns++; });
+  }
+  // the runs must reach the cases that matter, or they prove little
+  assert.ok(exits > runs / 5 && returns > runs / 20, 'too few moves: ' + exits + ' exits, ' + returns + ' returns');
+  console.log('PASSED: ' + runs + ' random runs (seeds ' + first + '-' + (first + runs - 1) + '), ' + INVARIANTS.length +
+    ' invariants, ' + exits + ' exits, ' + returns + ' returns, ' + ((Date.now() - started) / 1000).toFixed(1) +
+    ' s (random, node ' + process.version + ')');
+}
+
+if (require.main === module) main();
+
+module.exports = { INVARIANTS: INVARIANTS, runOne: runOne, makeRun: makeRun };

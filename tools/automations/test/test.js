@@ -613,6 +613,7 @@ test('easy exit: switched on from the app, the car switches off in P, the fake s
   assert.deepStrictEqual(seen.slice(-3), ['ready', 'exiting', 'out'], seen.join(' '));
   const st = JSON.parse(fs.readFileSync(t.b.eeState, 'utf8'));
   assert.strictEqual(st.sitting.SLV, before, 'the sitting position is saved');
+  assert.strictEqual(st.automatic, true, 'and that the car is an automatic (it reported P)');
 });
 
 test('easy exit: settings from before version 3 read as off; off stops the car helper', async (t) => {
@@ -634,7 +635,7 @@ test('easy exit: settings from before version 3 read as off; off stops the car h
 });
 
 test('easy exit: out, the backend restarts: Out restored, nothing moves; the next buckle returns the seat and ' +
-  'clears the saved state (written atomically)', async (t) => {
+  'clears the saved positions (written atomically); the gearbox memory stays', async (t) => {
   await t.b.start();
   let c = t.client();
   await waitFor(() => c.states().length === 1, 'first state');
@@ -667,7 +668,7 @@ test('easy exit: out, the backend restarts: Out restored, nothing moves; the nex
   await waitFor(() => c.last().easyExit.status === 'ready', 'ready again', 10000);
   await sleep(300);
   assert.ok(Math.abs(t.b.car().seat.SLV - sat) <= 10, 'back: ' + sat + ' -> ' + t.b.car().seat.SLV);
-  assert.ok(!fs.existsSync(t.b.eeState), 'the saved state cleared');
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(t.b.eeState, 'utf8')), { automatic: true }, 'the positions cleared');
 });
 
 test('easy exit: "save current position" from the app stores the fake seat\'s fore-aft and height (all four with ' +

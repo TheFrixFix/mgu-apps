@@ -4,7 +4,7 @@
 // output. The backend shell (lib/easy-exit.js) owns the helper process, the files and the timers, and feeds it.
 // Node 8 compatible. Spec: the workspace's .scratch/easy-exit/spec.md ("Architecture", the state machine table).
 //
-//   init(opts) -> state                       opts: { motion: overrides of motion.js DEFAULTS, exitBy: counts,
+//   init(opts) -> state                       opts: { motion: overrides of motion.js DEFAULTS,
 //                                                    saved: what out.persist last gave (the shell's file) }
 //   A saved state restores Out (spec: "start | saved state on disk | Out | none"): nothing moves until a new
 //   return event. One that makes no sense is ignored.
@@ -30,7 +30,9 @@
 //   moveBack: 'little' | 'medium' | 'max', exitPosition: { SLV, SHV[, LNV, SNV] } | null, ... }
 //
 // States (spec): disabled, idle, exiting, out, returning; fault follows (ticket 06).
-// Persisted (D27): { sitting, out } when the exit finishes; null when the return finishes. Never during a move.
+// Persisted (D27, D15): { automatic, sitting, out } when the exit finishes; { automatic } (or null on a manual) when
+// the return finishes; { automatic: true } once, when gear P is first seen (after the move, if one runs). Never
+// during a move.
 'use strict';
 
 const P = require('./protocol');
@@ -42,15 +44,33 @@ const motion = require('./motion');
 // minus). Fixed: the saved position (settings.exitPosition), fore-aft never forward.
 const MOVE_BACK = { little: 100, medium: 200, max: 250 };
 const DEFAULT_MOVE_BACK = 'medium';
+// A wake from a sleep: the wall clock moved this much further than the monotonic one, which pauses while the head
+// unit sleeps (workspace car-docs/head-unit.md, "Clocks across a sleep"). A wall clock set by hand or by the car
+// looks the same; it only makes the readings stale, the safe side.
+const WAKE_JUMP_MS = 1000;
 
 function validPosition(p) {
   return !!p && typeof p === 'object' && P.AXES.every((a) => p[a] === undefined ||
     (typeof p[a] === 'number' && p[a] % 1 === 0 && p[a] >= 8192 && p[a] <= 57344));
 }
 
+// The saved state: { automatic: true } once gear P has been seen (D15), plus { sitting, out } while Out.
 function restored(saved) {
-  if (!saved || typeof saved !== 'object' || !validPosition(saved.sitting) || saved.sitting.SLV === undefined) return null;
-  return { sitting: saved.sitting, out: validPosition(saved.out) ? saved.out : null };
+  const r = { automatic: false, sitting: null, out: null };
+  if (!saved || typeof saved !== 'object') return r;
+  r.automatic = saved.automatic === true;
+  if (validPosition(saved.sitting) && saved.sitting.SLV !== undefined) {
+    r.sitting = saved.sitting;
+    r.out = validPosition(saved.out) ? saved.out : null;
+  }
+  return r;
+}
+
+function toSave(s) {
+  const v = {};
+  if (s.automatic) v.automatic = true;
+  if (s.sitting) { v.sitting = s.sitting; v.out = s.out; }
+  return Object.keys(v).length ? v : null;
 }
 
 function init(opts) {
@@ -65,11 +85,14 @@ function init(opts) {
     subsLeft: null,       // subscriptions not yet answered; null before the helper is up
     subError: '',
     car: signals.init(),
+    clockGap: null,       // wall - mono at the last input: a jump in it is a sleep
     motion: null,
     moving: null,         // what the running move is: 'exit' | 'return'
     learned: {},          // speed and coast per axis and direction (lib/easy-exit/motion.js); kept while running
-    sitting: saved ? saved.sitting : null,  // where the driver sat, kept from the exit until the return
-    out: saved ? saved.out : null,          // where the exit left the seat
+    sitting: saved.sitting,  // where the driver sat, kept from the exit until the return
+    out: saved.out,          // where the exit left the seat
+    automatic: saved.automatic,       // gear P has ever been seen: an automatic (D15)
+    automaticSaved: saved.automatic,  // ... and that is on disk
   };
 }
 
@@ -88,6 +111,7 @@ function step(prev, input) {
   const s = JSON.parse(JSON.stringify(prev));
   const out = { helper: [], persist: undefined, status: null, log: [], wakeAt: null, saved: [] };
   const ctx = { now: input.mono, wall: input.wall, out: out, log: (t) => out.log.push(t) };
+  wakeCheck(s, ctx);
 
   if (input.kind === 'settings') onSettings(s, ctx, input);
   else if (input.kind === 'helper') onHelper(s, ctx, input.up);
@@ -95,10 +119,23 @@ function step(prev, input) {
   else if (input.kind === 'tick') onTick(s, ctx);
   else if (input.kind === 'save-position') onSavePosition(s, ctx, input.id);
 
+  if (s.automatic && !s.automaticSaved && !s.motion && out.persist === undefined) out.persist = toSave(s);
+  if (out.persist !== undefined) s.automaticSaved = !!(out.persist && out.persist.automatic);
   out.status = status(s);
   const w = Math.min(linkLib.wakeAt(s.link), s.motion ? motion.wakeAt(s.motion) : Infinity);
   out.wakeAt = w === Infinity ? null : w;
   return { state: s, out: out };
+}
+
+// D7: after a sleep every reading is stale until it is heard again; the monotonic clock paused across it, so a gear
+// P from before a long sleep would otherwise look fresh.
+function wakeCheck(s, ctx) {
+  const gap = ctx.wall - ctx.now;
+  if (s.clockGap !== null && Math.abs(gap - s.clockGap) > WAKE_JUMP_MS) {
+    ctx.log('woke from a sleep (the wall clock jumped ' + Math.round((gap - s.clockGap) / 1000) + ' s): every reading is stale');
+    s.car = signals.init();
+  }
+  s.clockGap = gap;
 }
 
 function onSettings(s, ctx, input) {
@@ -133,6 +170,7 @@ function onLine(s, ctx, line) {
   if (!msg) return;
   if (msg.type === 'ev') {
     const edges = signals.onEvent(s.car, msg, ctx.now);
+    if (s.car.gear === signals.GEAR_P && !s.automatic) { s.automatic = true; ctx.log('gear P seen: an automatic'); }
     edges.forEach((e) => onEdge(s, ctx, e));
   }
   answers(s, ctx, linkLib.onLine(s.link, ctx, msg));
@@ -178,7 +216,7 @@ function onEdge(s, ctx, e) {
   if (e.type === 'buckled' || e.type === 'switched-on') { onReturnEvent(s, ctx, e); return; }
   if (e.type !== 'switched-off') return;
   if (s.phase !== 'idle' || !linkReady(s) || s.motion) return;
-  if (!signals.standing(s.car)) { ctx.log('switched off, not standing: no exit'); return; }
+  if (!signals.standing(s.car, ctx.now, s.automatic)) { ctx.log('switched off, not standing: no exit'); return; }
   const targets = exitTargets(s.settings);
   if (!targets) { ctx.log('switched off while standing: Fixed, but no exit position saved: no exit'); return; }
   ctx.log('switched off while standing: exit');
@@ -228,7 +266,7 @@ function moveDone(s, ctx, r) {
       s.phase = 'idle';
       s.sitting = null;
       s.out = null;
-      ctx.out.persist = null;
+      ctx.out.persist = toSave(s);
     } else {
       s.phase = 'out';   // keeps the sitting position: the next return event tries again (ticket 06: Fault)
     }
@@ -243,7 +281,7 @@ function moveDone(s, ctx, r) {
     s.sitting = r.from;
     s.out = r.pos;
     if (s.phase === 'exiting') s.phase = 'out';
-    ctx.out.persist = { sitting: s.sitting, out: s.out };
+    ctx.out.persist = toSave(s);
   }
 }
 

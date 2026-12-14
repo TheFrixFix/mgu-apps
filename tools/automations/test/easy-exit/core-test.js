@@ -29,8 +29,11 @@ function switchOffAt(h, t) {
   h.at(t + 240, () => h.car.set({ cond: RESIDING }, h.t));
 }
 
+// The backend has seen P before (its saved state says automatic), so only the exit and the return write the state.
+const AUTOMATIC = { saved: { automatic: true } };
+
 function standingInP(opts) {
-  return new Harness(Object.assign({ car: { car: { cond: DRIVING, gear: P, speedKmh: 0 } } }, opts));
+  return new Harness(Object.assign({ core: AUTOMATIC, car: { car: { cond: DRIVING, gear: P, speedKmh: 0 } } }, opts));
 }
 
 // Every motor job the module carried out after the first is answered by a STOP or the module's own end.
@@ -62,7 +65,7 @@ test('switch-off in P: the seat moves back by the default, Automatic Medium (200
 
 
 test('auto start/stop at a light (driving throughout, the car rolls, stops in D, pulls away): nothing moves', () => {
-  const h = new Harness({ car: { car: { cond: READY, gear: P, speedKmh: 0 } } });
+  const h = new Harness({ core: AUTOMATIC, car: { car: { cond: READY, gear: P, speedKmh: 0 } } });
   h.at(500, () => h.car.set({ cond: DRIVING }, h.t));                       // switched on
   h.at(1500, () => h.car.set({ gear: D }, h.t));
   h.at(2000, () => h.car.set({ speedKmh: 12 }, h.t));
@@ -78,7 +81,7 @@ test('auto start/stop at a light (driving throughout, the car rolls, stops in D,
 });
 
 test('switch-off in D (standing, not in P): nothing moves', () => {
-  const h = new Harness({ car: { car: { cond: DRIVING, gear: D, speedKmh: 0 } } });
+  const h = new Harness({ core: AUTOMATIC, car: { car: { cond: DRIVING, gear: D, speedKmh: 0 } } });
   switchOffAt(h, 2000);
   h.run(8000);
   assert.deepStrictEqual(h.car.jobs, []);
@@ -172,7 +175,7 @@ function outAndBackIn(h, opts) {
 }
 
 function standingInPBuckled(opts) {
-  return new Harness(Object.assign({ car: { car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 1, doorDR: 0 } } }, opts));
+  return new Harness(Object.assign({ core: AUTOMATIC, car: { car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 1, doorDR: 0 } } }, opts));
 }
 
 test('return: buckled after the exit with the door shut, the seat returns to where the driver sat; the app sees returning', () => {
@@ -299,12 +302,14 @@ test('remote start replayed (visit 4, bug 020): the seat goes out at the switch-
   assertMotorsStopped(h);
 });
 
-test('flash wear: over the replayed exit and return, the state is written exactly twice (exit finished, return ' +
-  'finished), never during a move', () => {
+test('flash wear: over the replayed exit and return, the state is written exactly three times (P first seen, exit ' +
+  'finished, return finished), never during a move', () => {
   const h = replayVisit4();
   h.run(VISIT4.end);
-  assert.deepStrictEqual(h.persists.map((p) => p.value === null ? 'cleared' : 'saved'), ['saved', 'cleared']);
-  h.persists.forEach((p) => {
+  assert.deepStrictEqual(h.persists.map((p) => Object.keys(p.value).sort().join()), ['automatic', 'automatic,out,sitting',
+    'automatic']);
+  assert.ok(h.persists[0].t < 1000, 'P seen in the first second: ' + h.persists[0].t);
+  h.persists.slice(1).forEach((p) => {
     assert.deepStrictEqual(h.car.motorsAt(p.t), [], 'no motor runs at ' + p.t);
     assert.ok(p.t > VISIT4.switchOff && p.t < VISIT4.switchOff + 6000 || p.t > VISIT4.buckled && p.t < VISIT4.buckled + 6000,
       'when a move finished: ' + p.t);
@@ -313,7 +318,7 @@ test('flash wear: over the replayed exit and return, the state is written exactl
 
 test('restart while out: the saved state restores Out without moving the seat, even with the driver buckled, the ' +
   'door shut and the car on; the next buckle returns it', () => {
-  const saved = { sitting: { SLV: 33000 }, out: { SLV: 32900 } };
+  const saved = { automatic: true, sitting: { SLV: 33000 }, out: { SLV: 32900 } };
   const h = new Harness({ core: { saved: saved },
     car: { seat: { SLV: 32900 }, car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 1, doorDR: 0 } } });
   h.run(20000);
@@ -324,7 +329,8 @@ test('restart while out: the saved state restores Out without moving the seat, e
   h.at(22000, () => h.car.set({ beltDR: 1 }, h.t));
   h.run(35000);
   assert.ok(Math.abs(h.seat().SLV - 33000) <= TOLERANCE, 'returned: ' + h.seat().SLV);
-  assert.deepStrictEqual(h.persists.map((p) => p.value), [null], 'cleared when the return finished');
+  assert.deepStrictEqual(h.persists.map((p) => p.value), [{ automatic: true }], 'cleared when the return finished ' +
+    '(the gearbox memory stays)');
 });
 
 test('restart: a saved state that makes no sense is ignored (Idle, nothing moves)', () => {
@@ -380,7 +386,7 @@ test('Fixed: the exit reaches the saved fore-aft and height; backrest and seat t
   assert.strictEqual(h.status, 'out');
   assert.ok(h.car.maxMotors <= 2, 'at most two motors at once: ' + h.car.maxMotors);
   assertMotorsStopped(h);
-  assert.deepStrictEqual(h.persists[0].value.sitting, { SLV: SEAT.SLV, SHV: SEAT.SHV }, 'sitting: the axes the exit moves');
+  assert.deepStrictEqual(h.persists.filter((p) => p.value && p.value.sitting)[0].value.sitting, { SLV: SEAT.SLV, SHV: SEAT.SHV }, 'sitting: the axes the exit moves');
 });
 
 test('Fixed with all axes saved: the exit reaches all four, never more than two motors at once; the return brings ' +
@@ -468,6 +474,207 @@ test('speeds learned per axis and direction: a slower height motor (engine off) 
   near(h, 'SLV', SEAT.SLV, 'back');
   near(h, 'SHV', SEAT.SHV, 'back');
   assertMotorsStopped(h);
+});
+
+// --- what counts as standing (ticket 04) -------------------------------------------------------------------------
+
+const NEUTRAL = 1;
+const BRAKE_ON = 1;
+const BRAKE_OFF = 0;
+
+test('creeping in D at 0.36-1.8 km/h never counts as standing, even with a P heard moments before', () => {
+  [0.36, 0.8, 1.8].forEach((kmh) => {
+    const h = new Harness({ car: { car: { cond: DRIVING, gear: P, speedKmh: 0 } } });
+    h.at(1000, () => h.car.set({ gear: D }, h.t));
+    h.at(1200, () => h.car.set({ speedKmh: kmh }, h.t));
+    switchOffAt(h, 1500);
+    h.run(8000);
+    assert.deepStrictEqual(h.car.jobs, [], kmh + ' km/h');
+  });
+});
+
+test('a gear P heard more than 2 s ago does not count (the gear signal went silent)', () => {
+  const h = standingInP();
+  h.at(1000, () => h.car.quiet(['gear'], true));      // the last P was heard at ~502 ms
+  switchOffAt(h, 2600);
+  h.run(9000);
+  assert.deepStrictEqual(h.car.jobs, []);
+  assert.ok(h.logs.some((l) => /not standing/.test(l)), h.logs.join('\n'));
+});
+
+test('a gear P heard within 2 s counts (the gear signal silent for less than that)', () => {
+  const h = standingInP();
+  h.at(1000, () => h.car.quiet(['gear'], true));
+  switchOffAt(h, 2300);
+  h.run(9000);
+  assert.ok(h.car.jobs.length > 0, 'the seat moved');
+});
+
+test('rpm never counts (Comfort\'s bug 003): rolling with the engine stopped and the speed still coming, no exit', () => {
+  // rpm is a getter the core never asks for; the speed reports the roll, whatever the engine does
+  const h = new Harness({ car: { car: { cond: DRIVING, gear: D, speedKmh: 8 } } });
+  h.at(1000, () => h.car.set({ gear: P }, h.t));       // as a broken gear reading could say
+  switchOffAt(h, 1500);
+  h.run(8000);
+  assert.deepStrictEqual(h.car.jobs, []);
+  assert.ok(h.sent.every((x) => !/ 0xb513 /.test(x.line)), 'no rpm request');
+});
+
+// The head unit sleeps at `at` for `ms` of wall time and wakes WAKE later (monotonic: its clock paused meanwhile).
+const WAKE = 1000;
+
+test('a sleep makes every reading stale: a switch-off heard after the wake, before the gear and speed are heard ' +
+  'again, moves nothing, though P and 0 km/h were heard moments before the sleep (monotonic)', () => {
+  const h = standingInP();
+  h.sleep(4600, 3600 * 1000);                        // the last P at ~4502 ms
+  // after the wake the condition comes first (visit 4: the condition, then the gear 30 ms later)
+  h.at(4600 + WAKE + 5, () => h.car.set({ cond: ENDING }, h.t));
+  h.run(12000);
+  assert.deepStrictEqual(h.car.jobs, []);
+});
+
+test('after a sleep, no exit until both gear and speed are heard again; then it exits', () => {
+  const h = standingInP();
+  h.at(4000, () => h.car.quiet(['speed'], true));
+  h.sleep(4600, 3600 * 1000);
+  h.at(8000, () => h.car.set({ cond: READY }, h.t));   // the gear is heard again, the speed not yet
+  switchOffAt(h, 9000);
+  h.run(12000);
+  assert.deepStrictEqual(h.car.jobs, [], 'gear heard again, speed not');
+  h.at(13000, () => { h.car.quiet(['speed'], false); h.car.set({ speedKmh: 0.3 }, h.t); });
+  h.at(13500, () => h.car.set({ speedKmh: 0 }, h.t));
+  h.at(14000, () => h.car.set({ cond: READY }, h.t));
+  switchOffAt(h, 15000);
+  h.run(22000);
+  assert.ok(h.car.jobs.length > 0 && h.car.jobs[0].t >= 15000, 'the exit once both are heard');
+});
+
+test('after a wake, a switch-on heard before the remote-start status is heard again is no return (D28: unknown ' +
+  'counts as active)', () => {
+  const h = standingInPBuckled();
+  outAndBackIn(h);
+  h.at(30000, () => h.car.set({ cond: 0x03 }, h.t));
+  h.at(31000, () => h.car.set({ remoteStart: true }, h.t));
+  h.sleep(32000, 600 * 1000);
+  // the car comes back: condition at +0, doors at +60, remote start at +160; a switch-on reported at +100
+  h.at(32000 + WAKE + 100, () => h.car.set({ cond: READY }, h.t));
+  h.run(45000);
+  assert.ok(h.car.jobs.every((j) => j.t < 9000), 'nothing moves after the exit');
+  assert.deepStrictEqual(h.statuses.slice(-1), ['out']);
+});
+
+// A car that never sends a gear (a manual): the speed and the parking brake decide.
+function manualCar(car, opts) {
+  return new Harness(Object.assign({ car: { quiet: ['gear'], car: Object.assign({ cond: DRIVING, gear: NEUTRAL, speedKmh: 0,
+    brake: BRAKE_ON }, car) } }, opts));
+}
+
+test('manual rule: no gear signal ever, standing with the parking brake on: the seat moves back; nothing persisted ' +
+  'about the gearbox', () => {
+  const h = manualCar({});
+  switchOffAt(h, 2000);
+  h.run(10000);
+  assert.ok(h.car.jobs.length > 0, 'the seat moved');
+  assert.deepStrictEqual(h.persists.map((p) => p.value.automatic), [undefined], 'the exit only');
+});
+
+test('manual rule: parking brake off, applying (4) or releasing (2), or never heard; or rolling with it on: no exit', () => {
+  [{ brake: BRAKE_OFF }, { brake: 4 }, { brake: 2 }, { brake: BRAKE_ON, speedKmh: 0.8 }].forEach((c) => {
+    const h = manualCar(c);
+    switchOffAt(h, 2000);
+    h.run(10000);
+    assert.deepStrictEqual(h.car.jobs, [], JSON.stringify(c));
+  });
+  const h = manualCar({}, { car: { quiet: ['gear', 'brake'], car: { cond: DRIVING, speedKmh: 0, brake: BRAKE_ON } } });
+  switchOffAt(h, 2000);
+  h.run(10000);
+  assert.deepStrictEqual(h.car.jobs, [], 'brake never heard');
+});
+
+test('manual rule only without a gear signal: a car that reports D (never P yet), parking brake on, 0 km/h: no exit', () => {
+  const h = new Harness({ car: { car: { cond: DRIVING, gear: D, speedKmh: 0, brake: BRAKE_ON } } });
+  switchOffAt(h, 2000);
+  h.run(10000);
+  assert.deepStrictEqual(h.car.jobs, []);
+});
+
+test('gear P seen once makes it an automatic, saved at once: when the gear goes silent the manual rule no longer ' +
+  'applies (parking brake on, 0 km/h, no exit)', () => {
+  const h = new Harness({ car: { car: { cond: DRIVING, gear: P, speedKmh: 0, brake: BRAKE_ON } } });
+  h.run(1000);
+  assert.deepStrictEqual(h.persists.map((p) => p.value), [{ automatic: true }], 'saved when P was first heard');
+  h.at(1000, () => h.car.quiet(['gear'], true));
+  switchOffAt(h, 5000);
+  h.run(12000);
+  assert.deepStrictEqual(h.car.jobs, []);
+  assert.strictEqual(h.persists.length, 1, 'saved once');
+});
+
+test('the automatic is remembered across a restart: no gear heard after it, parking brake on, 0 km/h: no exit', () => {
+  const h = manualCar({}, { core: { saved: { automatic: true } } });
+  switchOffAt(h, 2000);
+  h.run(10000);
+  assert.deepStrictEqual(h.car.jobs, []);
+  assert.deepStrictEqual(h.statuses, ['starting', 'ready'], 'restored as Idle, not Out');
+  assert.deepStrictEqual(h.persists, [], 'nothing new to save');
+});
+
+test('the automatic memory stays when the return finishes; Out is still restored from a saved state that has it', () => {
+  const h = standingInPBuckled();
+  outAndBackIn(h);
+  h.at(25000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(40000);
+  assert.deepStrictEqual(h.persists.map((p) => Object.keys(p.value).sort().join()), ['automatic,out,sitting', 'automatic']);
+  const r = new Harness({ core: { saved: h.persists[0].value }, car: { car: { cond: DRIVING, gear: P, speedKmh: 0 } } });
+  r.run(3000);
+  assert.deepStrictEqual(r.statuses, ['out']);
+});
+
+// The visit-2 drive (fixtures/visit2-drive.tsv, its header has the timeline): the car's own condition,
+// gear, speed, parking brake and doors replayed; the simulated car adds the seat, the belts (never buckled: none in
+// the capture) and the remote start (not active). The backend has not seen P before: it learns it at the start.
+const VISIT2 = { switchOff: 31924, switchOn: 102427, parkedOff: 488986, switchOnAgain: 518998, end: 526000,
+  // switch-offs injected into the drive: rolling, at stops in D (auto start/stop), coasting fast
+  injected: [{ t: 300000, what: 'rolling' }, { t: 310000, what: 'stopped in D' }, { t: 380000, what: 'stopped in D' },
+    { t: 155000, what: 'creeping' }, { t: 400000, what: 'fast' }] };
+function replayVisit2(inject) {
+  const rec = loadRecording(path.join(__dirname, 'fixtures', 'visit2-drive.tsv'));
+  const h = new Harness({ wall0: rec.wall0, car: { quiet: ['cond', 'gear', 'speed', 'brake', 'door'] } });
+  h.replay(rec.events);
+  (inject || []).forEach((t) => h.replay([{ t: t, line: 'ev 0x1531 0x8002 0c001112020c02' },
+    { t: t + 240, line: 'ev 0x1531 0x8002 0500111202050e' }, { t: t + 2000, line: 'ev 0x1531 0x8002 0a001112020a02' }]));
+  return h;
+}
+
+// The moves of a run, each as the time its first motor job went out.
+function moveStarts(h) {
+  const starts = [];
+  let last = -Infinity;
+  h.car.jobs.forEach((j) => { if (j.dir !== 0 && j.t - last > 3500) starts.push(j.t); if (j.dir !== 0) last = j.t; });
+  return starts;
+}
+
+test('visit-2 drive replayed: the seat goes out at the two switch-offs in P and returns at the switch-ons after ' +
+  'them; nothing moves while driving, reversing, creeping or at a light', () => {
+  const h = replayVisit2();
+  h.run(VISIT2.end);
+  const starts = moveStarts(h);
+  const near = (t, at) => t >= at && t - at < 800;
+  assert.strictEqual(starts.length, 4, 'four moves: ' + starts);
+  assert.ok(near(starts[0], VISIT2.switchOff) && near(starts[1], VISIT2.switchOn) && near(starts[2], VISIT2.parkedOff) &&
+    near(starts[3], VISIT2.switchOnAgain), 'at the switch-offs and switch-ons: ' + starts);
+  assertMotorsStopped(h);
+});
+
+test('visit-2 drive with switch-offs injected while rolling, creeping, fast and at stops in D: none of them moves ' +
+  'the seat', () => {
+  const h = replayVisit2(VISIT2.injected.map((x) => x.t));
+  h.run(VISIT2.end);
+  VISIT2.injected.forEach((x) => {
+    assert.ok(h.car.jobs.every((j) => j.t < x.t || j.t > x.t + 3000), 'a move at the ' + x.what + ' switch-off (' + x.t + ')');
+    assert.ok(h.logs.indexOf(x.t + ' switched off, not standing: no exit') >= 0, 'refused at ' + x.t);
+  });
+  assert.strictEqual(moveStarts(h).length, 4, 'the four real moves still happen');
 });
 
 let passed = 0;

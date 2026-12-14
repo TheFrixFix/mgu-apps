@@ -142,17 +142,27 @@ below hold for every feature alike, and a new feature adds its own key and its o
   two motors at once (three stall the backrest), with speed and coast learned per axis and direction; every move
   ends with a STOP on each axis it ran and has a deadline. Auto start/stop keeps the condition at driving and
   never triggers it.
+- **Standing:** the last speed heard under 0.5 km/h and, on an automatic, gear P heard within the last 2 s (the car
+  repeats the gear every ~0.5 s; creeping in D never counts). The backend takes the car for an automatic once it
+  has seen gear P, and remembers that on disk. A car that has never reported a gear is a manual: there the parking
+  brake must be reported on (1; while it is being applied or released the car reports 4 and 2, which don't count).
+  A car that reports a gear but never P is neither and never counts as standing. A reading not heard means not
+  standing; engine speed is never used (it reads 0 while rolling with the engine stopped). After the head unit
+  sleeps, every reading is stale until it is heard again: the backend sees a sleep as the wall clock jumping
+  against its monotonic clock, which pauses while the unit sleeps.
 - **The return:** once the seat is out, it returns (every axis the exit moved) to where the driver sat when, with the driver's door shut, the
   driver's belt goes from unbuckled to buckled, or the car is switched on (into ready to drive or driving) while no
-  remote start is active. Only events after the exit finished count: staying buckled from before the switch-off
-  returns nothing. A remote start (the car's "remote start active" signal; the condition stays standby) never
+  remote start is active (or before the remote-start status has been heard). Only events after the exit finished
+  count: staying buckled from before the switch-off returns nothing. A remote start (the car's "remote start active" signal; the condition stays standby) never
   returns the seat, and a switch-on heard while it is still active doesn't either (on the car the driver's
   brake+start arrived ~0.6 s before the signal cleared: buckling returns the seat then). A belt or door message
   not heard yet, or a belts message with a bad CRC, counts as not buckled / not shut. A return that fails leaves
   the feature out; the next return event tries again.
 - **Saved state:** where the driver sat and where the seat ended are saved in `/var/opt/automations/easy-exit.json`
-  (atomically: temp file, fsync, rename) when the exit finishes, and the file is deleted when the return finishes:
-  about two writes per drive, never periodic, never during a move. At start the backend reads it: easy exit comes
+  (atomically: temp file, fsync, rename) when the exit finishes, and dropped from it when the return finishes:
+  about two writes per drive, never periodic, never during a move. The file also keeps `"automatic": true`, written
+  once, when gear P is first seen (after the move if one runs); on a manual car it is deleted when the return
+  finishes. At start the backend reads it: easy exit comes
   back as `out` and waits for a new return event; restoring never moves the seat. A file that makes no sense is
   ignored.
 - **Off:** stops a running move (STOP), then the helper.

@@ -8,12 +8,17 @@
 //   const h = new Harness({ car: { ... sim-car opts }, settings: { enabled: true } })
 //   h.at(t, fn)        runs fn(h) at time t (car changes: h.car.set(patch, h.t))
 //   h.replay(events)   car lines at their times, beside the simulated car: [{ t, line }] (loadRecording)
+//   h.sleep(t, ms, wakeAfter)  the head unit sleeps at t for ms of wall time: the car goes silent, the wall clock
+//                      jumps by ms (the monotonic one pauses), and wakeAfter ms later (default 1000) the car wakes
+//                      and sends its current values again (sim-car wake)
 //   h.run(t)           runs until time t
 //   h.settings(s)      a settings change now
 //   h.statuses         the distinct statuses the core reported, in order: 'ready', 'exiting', ...
 //   h.persists         every state the core asked to persist: { t, value }
 //   h.sent             every line the core sent: { t, line }
 //   h.logs             the core's log lines
+//   h.observe(fn)      fn(h, input, before, r) after every core step: before is the core state passed in, r what
+//                      step returned (r.state, r.out); random-test.js checks its invariants this way
 //   loadRecording(file) -> { wall0, events: [{ t, line }] }   a car capture (speed-capture / climate-capture TSV,
 //                      workspace notes/recordings.md): its ev lines as helper lines at their ms
 'use strict';
@@ -38,6 +43,7 @@ class Harness {
     this.script = [];
     this.wakeAt = null;
     this.wallShift = 0;
+    this.observers = [];
     this.state = core.init(o.core);
     this.input({ kind: 'settings', settings: Object.assign({ enabled: true }, o.settings), master: o.master !== false });
     this.input({ kind: 'helper', up: true });
@@ -46,7 +52,8 @@ class Harness {
   input(inp) {
     inp.mono = this.t;
     inp.wall = this.wall0 + this.t + this.wallShift;
-    const r = core.step(this.state, inp);
+    const before = this.state;
+    const r = core.step(before, inp);
     this.state = r.state;
     const out = r.out;
     out.log.forEach((l) => this.logs.push(this.t + ' ' + l));
@@ -55,8 +62,11 @@ class Harness {
     if (st !== this.status) { this.status = st; this.statuses.push(out.status.status); }
     this.wakeAt = out.wakeAt;
     out.helper.forEach((line) => { this.sent.push({ t: this.t, line: line }); this.car.input(line, this.t); });
+    this.observers.forEach((fn) => fn(this, inp, before, r));
     return r;
   }
+
+  observe(fn) { this.observers.push(fn); }
 
   settings(s, master) { this.input({ kind: 'settings', settings: Object.assign({ enabled: true }, s), master: master !== false }); }
 
@@ -65,6 +75,12 @@ class Harness {
   replay(events) {
     events.forEach((e) => this.script.push({ t: e.t, fn: (h) => h.input({ kind: 'line', line: e.line }) }));
     this.script.sort((a, b) => a.t - b.t);   // stable: lines at the same ms keep their order
+  }
+
+  sleep(t, ms, wakeAfter) {
+    const w = wakeAfter === undefined ? 1000 : wakeAfter;
+    this.at(t, (h) => { h.car.sleep(h.t); h.wallShift += ms; });
+    this.at(t + w, (h) => h.car.wake(h.t));
   }
 
   run(until) {

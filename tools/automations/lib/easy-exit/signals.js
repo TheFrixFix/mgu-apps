@@ -6,8 +6,9 @@
 // (null while unheard; times are the monotonic ms they were heard at).
 //
 // Edges (what the state machine reacts to): switched-off, switched-on (into ready to drive or driving from any
-// other heard condition: a condition first heard as on is no edge), buckled (the driver's belt from heard
-// unbuckled to buckled: a belt first heard buckled is no edge). Remote start: the car's "remote start active"
+// other heard condition: a condition first heard as on is no edge; remote: true while the remote start is active
+// or not heard yet, D28), buckled (the driver's belt from heard unbuckled to buckled: a belt first heard buckled is
+// no edge). Remote start: the car's "remote start active"
 // (statusEngineRunParkFunction, byte 5 of the park functions = 2); the condition stays standby during one.
 'use strict';
 
@@ -17,6 +18,8 @@ const P = require('./protocol');
 const COND = { READY: 0x08, DRIVING: 0x0a, ENDING: 0x0c, RESIDING: 0x05, STANDBY: 0x03 };
 const GEAR_P = 3;
 const STANDING_KMH = 0.5;
+const BRAKE_ON = 1;
+const GEAR_FRESH_MS = 2000;   // the car repeats the gear every ~0.5-0.7 s (at most 1.05 s seen)
 
 const BELT_BUCKLED = 1;
 const BELT_UNBUCKLED = 0;
@@ -49,7 +52,7 @@ function onEvent(car, ev, now) {
     if ((prev === COND.READY || prev === COND.DRIVING) && (car.cond === COND.ENDING || car.cond === COND.RESIDING)) {
       edges.push({ type: 'switched-off' });
     }
-    if (prev !== null && !isOn(prev) && isOn(car.cond)) edges.push({ type: 'switched-on', remote: car.remoteStart === true });
+    if (prev !== null && !isOn(prev) && isOn(car.cond)) edges.push({ type: 'switched-on', remote: car.remoteStart !== false });
   } else if (ev.key === P.EV.gear && b.length >= 1) {
     car.gear = b[0];
     car.gearAt = now;
@@ -73,10 +76,15 @@ function onEvent(car, ev, now) {
   return edges;
 }
 
-// Standing, the simple form (ticket 04 adds freshness, the manual rule and sleeps): gear P and the last speed
-// heard under 0.5 km/h. Unheard means not standing.
-function standing(car) {
-  return car.gear === GEAR_P && car.speedKmh !== null && car.speedKmh < STANDING_KMH;
+// Standing (spec D7, D15): the last speed heard under 0.5 km/h (no age limit: the car sends nothing while it
+// stands, after one final 0), and on an automatic gear P heard within GEAR_FRESH_MS, on a manual (no P ever seen,
+// no gear heard) the parking brake heard on (1; 4 and 2, applying and releasing, are not). A car that reports a
+// gear but has never reported P is neither: not standing. Unheard means not standing; engine speed is never asked.
+// automatic: the car has ever reported P (the core remembers it).
+function standing(car, now, automatic) {
+  if (car.speedKmh === null || !(car.speedKmh < STANDING_KMH)) return false;
+  if (automatic || car.gear !== null) return car.gear === GEAR_P && car.gearAt !== null && now - car.gearAt <= GEAR_FRESH_MS;
+  return car.brake === BRAKE_ON;
 }
 
 function doorShut(car) { return car.doorDR === 'shut'; }
