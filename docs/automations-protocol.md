@@ -60,12 +60,26 @@ Replies to commands:
 - `get` makes the backend send a fresh `state` line (and the reply).
 - `set` changes the setting; the new `state` follows. Setting the current value is fine (`ok:true`).
 - `set` of a feature while the master switch is off is refused: `ok:false`, `error:"master off"`.
+- `master` takes only `enabled`; any other field is refused (`error:"master takes only enabled (not …)"`).
 - `acceleration` (only with `rollerRemap`) sets the level; `enabled` may then be left out, or sent in the same line. A level other than the three: `ok:false`, `error:"acceleration must be one of off, low, medium"`. Allowed while the feature is off (kept for its next start).
 - Unknown commands or features: `ok:false`, connection stays open. A line that isn't JSON: ignored and logged.
 
+## Features
+
+Every key of the state other than `version` and `master` is a **feature**, and `set`'s `feature` names one. In the
+backend each feature is a module behind one interface (`tools/automations/lib/backend.js` says it), so the rules
+below hold for every feature alike, and a new feature adds its own key and its own `set` fields without changing them:
+
+- Its state is an object with at least `enabled` (the user's setting, persisted), `status` and `detail`; while the
+  master switch is off, `status` is `master-off` and `detail` empty, whatever the feature would report.
+- `set` with `enabled` (a boolean) and/or the feature's own fields (`rollerRemap`: `acceleration`). Fields the
+  feature doesn't know are ignored; a line with neither is refused (`enabled must be true or false`). Checks run in
+  this order: unknown feature, `enabled` not a boolean, the feature's own fields, nothing to set, master off.
+- Its settings are a section of the same name in the backend's settings file.
+
 ## How the backend carries out the master switch
 
-- **Off:** stops every feature's process (the roller helper), then creates the flag file **`/var/opt/automations/hook-disabled`** (atomically; synced). The loaded hook passes everything on, because the helper is stopped.
+- **Off:** stops every feature's process (the roller helper), waits until all have stopped, then creates the flag file **`/var/opt/automations/hook-disabled`** (atomically; synced). The loaded hook passes everything on, because the helper is stopped.
 - **On:** removes the flag file, starts the features that are enabled. If the hook isn't loaded yet, `rollerRemap` reports `no-hook` until the next head-unit start.
 - **Whether the hook loads at boot** depends on how it was installed:
   - **From the Store** (the hook is the preload tool `automations-hook` of `mgu-repo.json`): the Store's own boot guard loads it whenever it is installed and its strikes allow; the flag file plays no part. Removing the hook in the Store takes it out at the next start.

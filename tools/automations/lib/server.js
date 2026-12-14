@@ -6,13 +6,13 @@
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
-const settingsLib = require('./settings');
+const settingsLib = require('./settings');  // mkdirp
 
 const MAX_LINE = 64 * 1024;
 const COALESCE_MS = 100;
 
-// handlers: { getState() -> object, set(feature, enabled) -> null | error string,
-//             setAcceleration(level) -> null | error string }
+// handlers: { getState() -> object, set(msg) -> null | error string } (lib/backend.js: the master switch and the
+// features; this file is only the transport)
 class ControlServer {
   constructor(opts) {
     this.socketPath = opts.socketPath;
@@ -96,17 +96,7 @@ class ControlServer {
       this.write(sock, this.stateLine());
       this.write(sock, reply(true));
     } else if (msg.cmd === 'set') {
-      if (msg.feature !== 'rollerRemap' && msg.feature !== 'master') { this.write(sock, reply(false, 'unknown feature')); return; }
-      const hasAccel = msg.acceleration !== undefined;
-      if (hasAccel && msg.feature !== 'rollerRemap') { this.write(sock, reply(false, 'acceleration is a rollerRemap setting')); return; }
-      if (hasAccel && settingsLib.LEVELS.indexOf(msg.acceleration) < 0) {
-        this.write(sock, reply(false, 'acceleration must be one of ' + settingsLib.LEVELS.join(', ')));
-        return;
-      }
-      if (msg.enabled === undefined && !hasAccel) { this.write(sock, reply(false, 'enabled must be true or false')); return; }
-      if (msg.enabled !== undefined && typeof msg.enabled !== 'boolean') { this.write(sock, reply(false, 'enabled must be true or false')); return; }
-      let err = hasAccel ? this.h.setAcceleration(msg.acceleration) : null;
-      if (!err && msg.enabled !== undefined) err = this.h.set(msg.feature, msg.enabled);
+      const err = this.h.set(msg);
       this.write(sock, err ? reply(false, err) : reply(true));
       this.changed();
     } else {

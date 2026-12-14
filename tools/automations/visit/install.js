@@ -13,7 +13,8 @@
 //
 // What install writes (the manifest; nothing else):
 //   /var/opt/automations/versions/0.1.0/{libroller-remap-hook.so, roller-remap-helper, guard.sh, automations.js,
-//       lib/settings.js, lib/helper.js, lib/hook.js, lib/server.js}   and the link /var/opt/automations/current
+//       lib/settings.js, lib/helper.js, lib/hook.js, lib/server.js, lib/backend.js, lib/roller-remap.js}   and the link
+//       /var/opt/automations/current
 //   /var/opt/automations/visit-manifest.json   (what it wrote, the folders it made, the parents' times before)
 //   /etc/systemd/system/automations-hook-guard.service, automations-hook-check.service,
 //       hmi.service.d/zzz-automations-hook.conf   (hmi.service.d made only if missing)

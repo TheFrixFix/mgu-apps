@@ -3,6 +3,7 @@
 // process whose comm is HmiMain3D (or Hmi8). Node 8 compatible.
 'use strict';
 
+const EventEmitter = require('events');
 const fs = require('fs');
 const path = require('path');
 
@@ -34,4 +35,27 @@ function checkHook(procRoot) {
   return { loaded: false, detail: 'hook not loaded in the HMI (pid ' + pid + ')' };
 }
 
-module.exports = { checkHook: checkHook, findHmiPid: findHmiPid, HOOK_LIB: HOOK_LIB };
+// The hook's state, re-read every pollMs: .loaded, .detail; emits 'change' when either changes.
+class HookWatcher extends EventEmitter {
+  constructor(procRoot, pollMs) {
+    super();
+    this.procRoot = procRoot;
+    this.pollMs = pollMs;
+    this.timer = null;
+    this.read();
+  }
+
+  read() {
+    const h = checkHook(this.procRoot);
+    const changed = h.loaded !== this.loaded || h.detail !== this.detail;
+    this.loaded = h.loaded;
+    this.detail = h.detail;
+    return changed;
+  }
+
+  start() { this.timer = setInterval(() => { if (this.read()) this.emit('change'); }, this.pollMs); }
+
+  stop() { clearInterval(this.timer); this.timer = null; }
+}
+
+module.exports = { checkHook: checkHook, findHmiPid: findHmiPid, HookWatcher: HookWatcher, HOOK_LIB: HOOK_LIB };

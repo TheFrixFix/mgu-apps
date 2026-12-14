@@ -24,6 +24,8 @@ const FILES = [   // installed path under versions/<v>/, source, mode
   ['lib/helper.js', path.join(TOOL, 'lib/helper.js'), '0644'],
   ['lib/hook.js', path.join(TOOL, 'lib/hook.js'), '0644'],
   ['lib/server.js', path.join(TOOL, 'lib/server.js'), '0644'],
+  ['lib/backend.js', path.join(TOOL, 'lib/backend.js'), '0644'],
+  ['lib/roller-remap.js', path.join(TOOL, 'lib/roller-remap.js'), '0644'],
 ];
 const ETC = [
   ['automations-hook-guard.service', path.join(TOOL, 'preload/automations-hook-guard.service')],

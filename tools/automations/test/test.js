@@ -488,6 +488,76 @@ test('acceleration: bad values refused; master off refuses; enabled and accelera
   assert.strictEqual(c.last().rollerRemap.acceleration, 'low');
 });
 
+// The feature interface (lib/backend.js), in-process with two fake feature modules: the master switch and `set`
+// work over every feature, with nothing feature-specific in the backend.
+function fakeFeature(name, calls) {
+  const EventEmitter = require('events');
+  const f = new EventEmitter();
+  f.name = name;
+  f.running = false;
+  f.loadSettings = (raw) => ({ enabled: !!raw && raw.enabled === true, level: (raw && raw.level) || 'a' });
+  f.parseSet = (msg) => {
+    if (msg.level === undefined) return { patch: {} };
+    if (['a', 'b'].indexOf(msg.level) < 0) return { error: 'level must be a or b' };
+    return { patch: { level: msg.level } };
+  };
+  f.state = (section) => ({ enabled: section.enabled, status: f.running ? 'active' : 'off', detail: '', level: section.level });
+  f.apply = (section) => { calls.push(name + (section.enabled ? ' run ' : ' idle ') + section.level); f.running = section.enabled; };
+  f.stop = (cb) => { calls.push(name + ' stop'); setTimeout(() => { f.running = false; cb(); }, 20); };
+  return f;
+}
+function fakeHook() { const EventEmitter = require('events'); const h = new EventEmitter(); h.loaded = true; h.detail = ''; return h; }
+function inProcess(t, saved) {
+  const Backend = require('../lib/backend').Backend;
+  const file = path.join(t.dir, 'var', 'settings.json');
+  if (saved) { fs.mkdirSync(path.join(t.dir, 'var')); fs.writeFileSync(file, JSON.stringify(saved)); }
+  const calls = [];
+  const b = new Backend({ settingsFile: file, flagFile: path.join(t.dir, 'var', 'hook-disabled'), hook: fakeHook(),
+    features: [fakeFeature('one', calls), fakeFeature('two', calls)], log: () => {} });
+  return { b: b, calls: calls, file: file, flag: path.join(t.dir, 'var', 'hook-disabled') };
+}
+
+test('feature modules: start applies every feature; master off stops every one, then writes the flag; on starts the enabled ones', async (t) => {
+  const x = inProcess(t, { version: 2, master: { enabled: true }, one: { enabled: true, level: 'b' } });
+  x.b.start();
+  assert.deepStrictEqual(x.calls, ['one run b', 'two idle a']);
+  assert.deepStrictEqual(x.b.getState(), { version: 1, master: { enabled: true, hookLoaded: true, restartNeeded: false },
+    one: { enabled: true, status: 'active', detail: '', level: 'b' }, two: { enabled: false, status: 'off', detail: '', level: 'a' } });
+  x.calls.length = 0;
+  assert.strictEqual(x.b.set({ feature: 'master', enabled: false }), null);
+  assert.deepStrictEqual(x.calls, ['one stop', 'two stop']);
+  assert.ok(!fs.existsSync(x.flag), 'flag only after every feature has stopped');
+  await waitFor(() => fs.existsSync(x.flag), 'flag written');
+  const s = x.b.getState();
+  assert.deepStrictEqual([s.one.status, s.two.status, s.one.enabled], ['master-off', 'master-off', true]);
+  x.calls.length = 0;
+  assert.strictEqual(x.b.set({ feature: 'master', enabled: true }), null);
+  assert.ok(!fs.existsSync(x.flag), 'flag removed');
+  assert.deepStrictEqual(x.calls, ['one run b', 'two idle a']);
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(x.file, 'utf8')).master, { enabled: true });
+});
+
+test('feature modules: set goes to the named feature (saved, applied); refused while master is off, for an unknown feature, and as the feature says', async (t) => {
+  const x = inProcess(t, { version: 2, master: { enabled: true } });
+  x.b.start();
+  x.calls.length = 0;
+  assert.strictEqual(x.b.set({ feature: 'two', enabled: true, level: 'b' }), null);
+  assert.deepStrictEqual(x.calls, ['two run b'], 'only the named feature, once');
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(x.file, 'utf8')).two, { enabled: true, level: 'b' });
+  assert.strictEqual(x.b.set({ feature: 'two', level: 'b' }), null);
+  assert.deepStrictEqual(x.calls, ['two run b'], 'the same value again changes nothing');
+  assert.strictEqual(x.b.set({ feature: 'three', enabled: true }), 'unknown feature');
+  assert.strictEqual(x.b.set({ feature: 'one', level: 'z' }), 'level must be a or b');
+  assert.strictEqual(x.b.set({ feature: 'one', enabled: 1 }), 'enabled must be true or false');
+  assert.strictEqual(x.b.set({ feature: 'one' }), 'enabled must be true or false');
+  assert.ok(x.b.set({ feature: 'master', level: 'a' }), 'master takes only enabled');
+  x.b.set({ feature: 'master', enabled: false });
+  assert.strictEqual(x.b.set({ feature: 'one', enabled: true }), 'master off');
+  assert.strictEqual(x.b.set({ feature: 'two', level: 'a' }), 'master off');
+  assert.strictEqual(JSON.parse(fs.readFileSync(x.file, 'utf8')).two.level, 'b');
+  await waitFor(() => fs.existsSync(x.flag), 'flag written');
+});
+
 async function main() {
   const only = process.argv[2];
   for (const tc of tests) {

@@ -12,14 +12,26 @@ had it on while the app couldn't open its page); settings version 2 carries an o
 
 Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
 
-- `automations.js`: entry point, config from the environment (see its header), status, SIGTERM.
+- `automations.js`: entry point, config from the environment (see its header), wires the parts below, SIGTERM.
+  Nothing feature-specific beyond the list of feature modules it builds.
+- `lib/backend.js`: the settings, the master switch and the features, behind the protocol's `get` and `set`. Each
+  feature is a **module** with one interface (the file's header): `name`; `loadSettings(raw, fileVersion)` reads its
+  own section of `settings.json`; `parseSet(msg)` checks its own `set` fields and returns a patch or an error;
+  `state(section)` is its part of the state; `apply(section, prev)` brings what it runs in line with its settings
+  (only while the master switch is on); `stop(cb)`; it emits `change`. The backend does the rest the same way for
+  every feature: unknown features and `set`s while the master is off are refused, `enabled` is checked, a change is
+  saved and then applied, master off stops every feature and writes the flag once all have stopped, master on
+  removes it and applies every feature, and status reads `master-off` while the master is off.
+- `lib/roller-remap.js`: the `rollerRemap` feature module: its settings (levels, version-1 carry-over below), the
+  helper (`lib/helper.js`) and its status.
 - `lib/settings.js`: `settings.json` (on the car `/var/opt/automations/settings.json`), written atomically
-  (temp file, fsync, rename, fsync of the folder); unknown fields are kept; a broken file means defaults (off, medium);
+  (temp file, fsync, rename, fsync of the folder); owns the file's `version` and `master`, each feature module reads
+  its own section; unknown fields are kept; a broken file means defaults (off, medium);
   a missing or unknown `rollerRemap.acceleration` means `medium`. Settings version 2: a version-1 file (service 0.1.0
   and 0.1.1) has its level carried over (`low`, `medium`, `high` → `medium`, `off` stays) and, without
   `rollerRemap.enabled`, stays on (0.1.1's default); in a version-2 file a missing `enabled` means off.
 - `lib/server.js`: `/run/automations/ctl.sock`, mode 0666, newline-delimited JSON, state on connect and after
-  every change (coalesced to one per 100 ms).
+  every change (coalesced to one per 100 ms). Transport only: `set` lines go whole to `lib/backend.js`.
 - `lib/helper.js`: runs the helper, restarts it with backoff (1 s doubling to 30 s; reset after 30 s up or once it
   reaches the AudioManager). Status from its stderr: `CommandControl available` = `active`, otherwise
   `starting`; 3 failures in a row without reaching `active` = `error` (detail: exit code and last stderr line).
@@ -32,7 +44,8 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
   enabled features. `master.hookLoaded` comes from the HMI's maps; `restartNeeded` is on but not loaded. The flag
   matters only to the hand install's guard (`preload/guard.sh`); the Store's guard ignores it, and with the helper
   stopped the loaded hook passes everything on. A feature toggle never needs a restart.
-- `lib/hook.js`: `no-hook` unless `/proc/<HmiMain3D pid>/maps` lists `libroller-remap-hook.so` (re-read every 5 s;
+- `lib/hook.js`: `HookWatcher` (`master.hookLoaded`, and `rollerRemap`'s `no-hook`): `no-hook` unless
+  `/proc/<HmiMain3D pid>/maps` lists `libroller-remap-hook.so` (re-read every 5 s;
   no HMI process also counts as `no-hook`). It wins over `error`/`starting`/`active`; the helper runs anyway.
 
 ## Test
@@ -42,8 +55,8 @@ node test/test.js       # Mac's node
 test/node8.sh           # the car's Node 8.16.2 in Docker (node:8.16.2-slim), 300 s limit, --rm
 ```
 
-The real `automations.js` against `test/fake-helper.js` (stands in for the binary) and a fake `/proc` tree:
-23 tests.
+The real `automations.js` against `test/fake-helper.js` (stands in for the binary) and a fake `/proc` tree, plus
+`lib/backend.js` in-process with two fake feature modules (the master switch and `set` over every feature): 26 tests.
 
 ```
 sh test/guard_test.sh       # preload/guard.sh on a fake root: boot (strikes, flag file, merged preloads) and check
@@ -67,7 +80,8 @@ The Store installs this from the repo tree (`../../mgu-repo.json`, tool `automat
 `research/docs/store-tool-lifecycle.md` says how the Store reads it.
 
 - `component.json`: an mgu-store tool, files under `/var/opt/automations/current/`, settings beside `versions/`. It
-  lists exactly what the Store packs: `automations.js`, `lib/*.js`, and `roller-remap-helper` (0755) from
+  lists exactly what the Store packs: `automations.js`, every `lib/*.js` (by name: a new one must be added there and
+  to `visit/bundle.js`), and `roller-remap-helper` (0755) from
   `prebuilt/`. The Store downloads the whole folder but packs only these, so nothing of `visit/`, `preload/` or
   `test/` reaches the unit (`visit/bundle.js` refuses to drift from these modes, and `bench/store-sim.js` in the
   workspace checks each kit's file list).
@@ -94,7 +108,7 @@ copied to the unit first.
 - `bundle.js` (Mac): builds `out/automations-visit.js` (git-ignored), `install.js` with every file inside (base64,
   sha256). Run after `native/roller-remap/build.sh`.
 - `install.js` (runs on the unit, `hu 'node - <cmd>' < out/automations-visit.js`): `check` (read-only), `install`
-  and `uninstall` (dry runs; `--go` writes), `status`. Writes 17 paths: the Store's layout under
+  and `uninstall` (dry runs; `--go` writes), `status`. Writes 19 paths: the Store's layout under
   `/var/opt/automations/` (`versions/0.1.0/`, `current`, `visit-manifest.json`) and the three preload units under
   `/etc/systemd/system/` (`/` read-write only for those). Leaves out recmgr's and the crash handler's lists,
   mgu-deploy's state and drop-ins, enable links, and any `systemctl` reload/start/stop. Uninstall removes exactly the
