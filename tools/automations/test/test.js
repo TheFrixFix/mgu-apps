@@ -91,7 +91,8 @@ class Backend {
     }
     throw new Error('timed out waiting: the backend accepts connections');
   }
-  // The fake car (test/fake-car-helper.js): set({ cond, gear, speedKmh }) changes it; car() is what it last wrote.
+  // The fake car (test/fake-car-helper.js): set({ cond, gear, speedKmh, beltDR, doorDR, remoteStart, ... }) changes
+  // it; car() is what it last wrote.
   setCar(patch) { fs.appendFileSync(this.carCtl, JSON.stringify({ set: patch }) + '\n'); }
   car() { try { return JSON.parse(fs.readFileSync(this.carState, 'utf8')); } catch (e) { return null; } }
   helperPids(kind, log) {
@@ -629,6 +630,43 @@ test('easy exit: settings from before version 3 read as off; off stops the car h
   await waitFor(() => !alive(pid), 'car helper stopped');
   c.send({ cmd: 'set', id: 3, feature: 'easyExit', enabled: 'yes' });
   assert.strictEqual((await c.reply(3)).error, 'enabled must be true or false');
+});
+
+test('easy exit: out, the backend restarts: Out restored, nothing moves; the next buckle returns the seat and ' +
+  'clears the saved state (written atomically)', async (t) => {
+  await t.b.start();
+  let c = t.client();
+  await waitFor(() => c.states().length === 1, 'first state');
+  c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
+  await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
+  await waitFor(() => t.b.car(), 'the fake car writes its state');
+  const sat = t.b.car().seat.SLV;
+  t.b.setCar({ beltDR: 1 });
+  t.b.setCar({ cond: COND_ENDING });
+  setTimeout(() => t.b.setCar({ cond: COND_RESIDING }), 240);
+  await waitFor(() => c.last().easyExit.status === 'out', 'out', 10000);
+  await waitFor(() => fs.existsSync(t.b.eeState), 'the state saved');
+  assert.deepStrictEqual(fs.readdirSync(path.dirname(t.b.eeState)).filter((f) => /tmp/.test(f)), [], 'no temp file left');
+  const out = t.b.car().seat.SLV;
+  await t.b.stop();
+
+  // the restarted backend (its helper plays the same car: the driver still buckled, the door shut)
+  t.b.out = '';
+  await t.b.start();
+  c = t.client();
+  await waitFor(() => c.last() && c.last().easyExit.status === 'out', 'out after the restart');
+  await sleep(1500);
+  assert.deepStrictEqual(t.b.car().jobs, [], 'nothing moved after the restart');
+  assert.strictEqual(c.last().easyExit.status, 'out');
+  assert.ok(Math.abs(t.b.car().seat.SLV - out) <= 2, 'still out');
+  t.b.setCar({ beltDR: 0 });
+  await sleep(500);
+  t.b.setCar({ beltDR: 1 });
+  await waitFor(() => c.states().some((s) => s.easyExit.status === 'returning'), 'returning', 5000);
+  await waitFor(() => c.last().easyExit.status === 'ready', 'ready again', 10000);
+  await sleep(300);
+  assert.ok(Math.abs(t.b.car().seat.SLV - sat) <= 10, 'back: ' + sat + ' -> ' + t.b.car().seat.SLV);
+  assert.ok(!fs.existsSync(t.b.eeState), 'the saved state cleared');
 });
 
 async function main() {

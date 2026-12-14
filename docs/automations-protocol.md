@@ -44,8 +44,8 @@ On connect, and to every client after any change (coalesced, at most every 100 m
 | `no-hook` | enabled, but the HMI hook isn't loaded (not installed, or turned off by the boot guard): the roller is unchanged | checkbox on, status "Needs a head-unit restart" |
 | `error` | enabled, helper keeps failing (`detail` says why) | checkbox on, status "Not working" |
 
-`easyExit.status` values (the spec's states; more come with the later easy exit tickets: returning, blocked, fault,
-the Disabled reasons):
+`easyExit.status` values (the spec's states; more come with the later easy exit tickets: blocked, fault, the
+Disabled reasons):
 
 | Value | Meaning | App shows (Easy exit page, status line) |
 |---|---|---|
@@ -55,7 +55,8 @@ the Disabled reasons):
 | `error` | on; the car helper keeps failing (`detail` says why; also while the helper binary is missing) | "Not working" |
 | `ready` | on, waiting: switching the car off while it stands in P moves the seat back | "Ready" |
 | `exiting` | the seat is moving back | "Moving out" |
-| `out` | the seat is in its exit position (the sitting position is kept) | "Out" |
+| `out` | the seat is in its exit position (the sitting position is kept); also after a backend restart or head-unit reboot while out, without moving the seat | "Out" |
+| `returning` | the seat is moving back to where the driver sat | "Returning" |
 
 Replies to commands:
 
@@ -118,8 +119,20 @@ below hold for every feature alike, and a new feature adds its own key and its o
   says. When the car is switched off (VehicleCondition from ready or driving to ending or residing) while it stands
   (gear P and the last speed heard under 0.5 km/h), the driver's seat moves back 100 counts fore-aft, steered by
   position; every move ends with a STOP and has a deadline. Auto start/stop keeps the condition at driving and
-  never triggers it. Where the driver sat and where the seat ended are saved in
-  `/var/opt/automations/easy-exit.json` (atomically) when the exit finishes.
+  never triggers it.
+- **The return:** once the seat is out, it returns to where the driver sat when, with the driver's door shut, the
+  driver's belt goes from unbuckled to buckled, or the car is switched on (into ready to drive or driving) while no
+  remote start is active. Only events after the exit finished count: staying buckled from before the switch-off
+  returns nothing. A remote start (the car's "remote start active" signal; the condition stays standby) never
+  returns the seat, and a switch-on heard while it is still active doesn't either (on the car the driver's
+  brake+start arrived ~0.6 s before the signal cleared: buckling returns the seat then). A belt or door message
+  not heard yet, or a belts message with a bad CRC, counts as not buckled / not shut. A return that fails leaves
+  the feature out; the next return event tries again.
+- **Saved state:** where the driver sat and where the seat ended are saved in `/var/opt/automations/easy-exit.json`
+  (atomically: temp file, fsync, rename) when the exit finishes, and the file is deleted when the return finishes:
+  about two writes per drive, never periodic, never during a move. At start the backend reads it: easy exit comes
+  back as `out` and waits for a new return event; restoring never moves the seat. A file that makes no sense is
+  ignored.
 - **Off:** stops a running move (STOP), then the helper.
 - Settings: `easyExit: { "enabled": bool }` in `settings.json`, settings version 3.
 
@@ -145,6 +158,9 @@ Every request has a decimal id, repeated in its answer; answers may come in any 
   diagnostic request in flight (urgent STOPs aside) and matches answers by unit, service and echoed bytes. Frames:
   `tools/automations/lib/easy-exit/protocol.js`, and the workspace's `car-docs/seat-module.md`.
 - **What the core subscribes to:** `0x1531 1 1 2 0x8002` (VehicleCondition), `0x1536 1 1 4 0x8004` (gear),
-  `0xb519 1 1 1 0x8008 0x803e` (speed, parking brake), `0xf8a6 128 1 1 0x8001` (the gateway's answers).
+  `0xb519 1 1 1 0x8008 0x803e` (speed, parking brake), `0x3530 1 1 1 0x8001` (belts: the driver's in byte 2,
+  bits 0-1; CRC in byte 0), `0x5530 1 1 1 0x8001` (doors: the driver's in byte 2, 1 open, 0 shut),
+  `0xb538 1 1 1 0x8016` (park functions: byte 5 = 2 while a remote start is active), `0xf8a6 128 1 1 0x8001` (the
+  gateway's answers).
 - Close to `hmictl serve`'s lines (the workspace bench speaks those), plus request ids and `urgent`.
 - The process ending counts as every request failing; the backend restarts it with backoff and subscribes again.

@@ -14,6 +14,9 @@ const SUBS = [
   ['cond', '0x1531 1 1 2 0x8002'],          // VehicleCondition: condition = byte 5
   ['gear', '0x1536 1 1 4 0x8004'],          // statusGearSelectionDrive: 3 = P
   ['speed', '0xb519 1 1 1 0x8008 0x803e'],  // vehicle speed (u16 BE / 64 km/h) and the parking brake
+  ['belts', '0x3530 1 1 1 0x8001'],         // belts and occupancy: driver's belt in byte 2, CRC in byte 0
+  ['doors', '0x5530 1 1 1 0x8001'],         // doors: driver's door in byte 2 (1 open, 0 shut)
+  ['remote', '0xb538 1 1 1 0x8016'],        // park functions: byte 5 = 2 while a remote start is active
   ['gateway', '0xf8a6 128 1 1 0x8001'],     // TASU diagnostic gateway: the seat module's answers
 ];
 
@@ -22,6 +25,9 @@ const EV = {
   gear: '0x1536 0x8004',
   speed: '0xb519 0x8008',
   brake: '0xb519 0x803e',
+  belt: '0x3530 0x8001',
+  door: '0x5530 0x8001',
+  remote: '0xb538 0x8016',
   gateway: '0xf8a6 0x8001',
 };
 

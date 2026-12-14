@@ -2,18 +2,23 @@
 // Runs easy exit's pure core (lib/easy-exit/core.js) against the simulated car (sim-car.js) in virtual time: every
 // line the core sends reaches the car at once, every line the car sends reaches the core at its time, and the core
 // gets a tick when it asked for one (out.wakeAt). Times are explicit: the monotonic ms of the run, and the wall
-// clock as wall0 + that (a sleep can be added later by shifting wall).
+// clock as wall0 + that + wallShift (a head-unit sleep: the monotonic clock pauses, the wall clock jumps; add the
+// sleep's length to h.wallShift at the moment it ends).
 //
 //   const h = new Harness({ car: { ... sim-car opts }, settings: { enabled: true } })
 //   h.at(t, fn)        runs fn(h) at time t (car changes: h.car.set(patch, h.t))
+//   h.replay(events)   car lines at their times, beside the simulated car: [{ t, line }] (loadRecording)
 //   h.run(t)           runs until time t
 //   h.settings(s)      a settings change now
 //   h.statuses         the distinct statuses the core reported, in order: 'ready', 'exiting', ...
 //   h.persists         every state the core asked to persist: { t, value }
 //   h.sent             every line the core sent: { t, line }
 //   h.logs             the core's log lines
+//   loadRecording(file) -> { wall0, events: [{ t, line }] }   a car capture (speed-capture / climate-capture TSV,
+//                      workspace notes/recordings.md): its ev lines as helper lines at their ms
 'use strict';
 
+const fs = require('fs');
 const core = require('../../lib/easy-exit/core');
 const SimCar = require('./sim-car').SimCar;
 
@@ -32,6 +37,7 @@ class Harness {
     this.logs = [];
     this.script = [];
     this.wakeAt = null;
+    this.wallShift = 0;
     this.state = core.init(o.core);
     this.input({ kind: 'settings', settings: Object.assign({ enabled: true }, o.settings), master: o.master !== false });
     this.input({ kind: 'helper', up: true });
@@ -39,7 +45,7 @@ class Harness {
 
   input(inp) {
     inp.mono = this.t;
-    inp.wall = this.wall0 + this.t;
+    inp.wall = this.wall0 + this.t + this.wallShift;
     const r = core.step(this.state, inp);
     this.state = r.state;
     const out = r.out;
@@ -55,6 +61,11 @@ class Harness {
   settings(s, master) { this.input({ kind: 'settings', settings: Object.assign({ enabled: true }, s), master: master !== false }); }
 
   at(t, fn) { this.script.push({ t: t, fn: fn }); this.script.sort((a, b) => a.t - b.t); }
+
+  replay(events) {
+    events.forEach((e) => this.script.push({ t: e.t, fn: (h) => h.input({ kind: 'line', line: e.line }) }));
+    this.script.sort((a, b) => a.t - b.t);   // stable: lines at the same ms keep their order
+  }
 
   run(until) {
     for (let guard = 0; guard < 1e6; guard++) {
@@ -73,4 +84,16 @@ class Harness {
   seat() { return this.car.seatAt(this.t); }
 }
 
-module.exports = { Harness: Harness, WALL0: WALL0 };
+function loadRecording(file) {
+  const text = fs.readFileSync(file, 'utf8');
+  const start = /start (\S+Z)/.exec(text);
+  const events = [];
+  text.split('\n').forEach((line) => {
+    const c = line.split('\t');
+    if (line[0] === '#' || c[1] !== 'ev' || !/^\d+$/.test(c[0])) return;
+    events.push({ t: +c[0], line: 'ev ' + c[2] + ' ' + c[3] });
+  });
+  return { wall0: start ? Date.parse(start[1]) : WALL0, events: events };
+}
+
+module.exports = { Harness: Harness, WALL0: WALL0, loadRecording: loadRecording };

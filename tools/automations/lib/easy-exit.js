@@ -3,7 +3,9 @@
 // pure core (lib/easy-exit/core.js): it runs the car helper (lib/helper.js HelperRunner, its stdout piped), feeds
 // the core every helper line, the helper's start and end, the settings and ticks, each with its wall-clock and
 // monotonic time, and carries out what the core says: lines to the helper, the state to persist, the status for
-// the app, log lines, and when to tick next. Node 8 compatible.
+// the app, log lines, and when to tick next. The persisted state (opts.stateFile) is written atomically (temp file,
+// fsync, rename) only when the core says so, deleted when it says null, and handed to the core at start, which
+// restores Out from it without moving anything. Node 8 compatible.
 'use strict';
 
 const EventEmitter = require('events');
@@ -25,6 +27,16 @@ function loadSettings(raw, fileVersion) {
 
 function parseSet() { return { patch: {} }; }
 
+// The state the core last asked to persist (lib/easy-exit/core.js init's `saved`), or null.
+function loadState(file, log) {
+  let raw;
+  try { raw = fs.readFileSync(file, 'utf8'); } catch (e) {
+    if (e.code !== 'ENOENT') log('easy exit: cannot read ' + file + ': ' + e.message);
+    return null;
+  }
+  try { return JSON.parse(raw); } catch (e) { log('easy exit: ' + file + ' is not JSON; ignored'); return null; }
+}
+
 function monoNow() { const t = process.hrtime(); return t[0] * 1000 + Math.floor(t[1] / 1e6); }
 
 // opts: { helper (path), args, env, stateFile, timing, log, clock: { wall(), mono() } (tests) }
@@ -34,7 +46,9 @@ function createEasyExit(opts) {
   const clock = opts.clock || { wall: () => Date.now(), mono: monoNow };
   const helper = new HelperRunner({ cmd: opts.helper, args: opts.args || [], env: opts.env, log: log, timing: opts.timing,
     stdout: true });
-  let state = core.init(opts.core);
+  const saved = loadState(opts.stateFile, log);
+  let state = core.init(Object.assign({}, opts.core, { saved: saved }));
+  if (saved && state.sitting) log('easy exit: restored out (sitting at ' + JSON.stringify(state.sitting) + '); waits for a return event');
   let status = { status: 'off', detail: '' };
   let timer = null;
   let section = { enabled: false };

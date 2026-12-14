@@ -5,7 +5,8 @@
 //
 //   const car = new SimCar(opts)
 //   car.input(line, t)      a request line from the backend at time t (ms)
-//   car.set(patch, t)       the car changes: { cond, gear, speedKmh, brake }
+//   car.set(patch, t)       the car changes: { cond, gear, speedKmh, brake, beltDR, beltRL, doorDR, remoteStart }
+//                           (belts 0 unbuckled, 1 buckled; doorDR 0 shut, 1 open; remoteStart true/false)
 //   car.nextAt()            when it next has a line to send (Infinity: none)
 //   car.take(t)             the lines due by t, in order: [{ t, line }]
 //   car.seatAt(t)           the seat's hall counters at t: { SLV, SHV, LNV, SNV }
@@ -16,8 +17,11 @@
 // Numbers from the workspace car-docs (vehicle-signals.md, seat-module.md): condition on change, gear every ~500 ms,
 // speed every 20 ms while rolling then a final 0, never while standing. The seat module answers ~200 ms after a
 // request (it acts on it halfway), a motor starts ~100 ms after its job and stops by itself 3.0 s after the last
-// one, coasts ~6 counts after a STOP; fore-aft 45.5 counts/s forward, 51.3 rearward.
-// Not modelled yet: belts, doors, remote start (tickets 03, 07), the seat switch (06).
+// one, coasts ~6 counts after a STOP; fore-aft 45.5 counts/s forward, 51.3 rearward. Belts every ~200 ms (CRC and
+// alive counter as the car sends them), the doors every 5 s and on change, remote start ("remote start active" in
+// the park functions) on change.
+// opts.quiet: signals the car does not send by itself (a recording replayed beside it sends them): ['cond', ...].
+// Not modelled yet: the seat switch (06).
 'use strict';
 
 const P = require('../../lib/easy-exit/protocol');
@@ -35,12 +39,25 @@ const DEFAULTS = {
   watchdogMs: 3000,     // the module stops a motor this long after its last job
   gearEveryMs: 500,
   speedEveryMs: 20,
+  beltEveryMs: 200,
+  doorEveryMs: 5000,
+  quiet: [],
   needsExtended: true,  // motor jobs refused (NRC 0x7F) outside the extended session (ASSUMED on the car)
   silentGateway: false, // the module never answers (a lost gateway)
-  car: { cond: 0x0a, gear: 3, speedKmh: 0, brake: 1 },
+  car: { cond: 0x0a, gear: 3, speedKmh: 0, brake: 1, beltDR: 0, beltRL: 0, doorDR: 0, remoteStart: false },
 };
 
-const SUB_KEYS = { '0x1531': ['cond'], '0x1536': ['gear'], '0xb519': ['speed', 'brake'], '0xf8a6': [] };
+const SUB_KEYS = { '0x1531': ['cond'], '0x1536': ['gear'], '0xb519': ['speed', 'brake'], '0x3530': ['belt'],
+  '0x5530': ['door'], '0xb538': ['remote'], '0xf8a6': [] };
+// signals the car repeats: key -> the option with its period
+const PERIODIC = { gear: 'gearEveryMs', belt: 'beltEveryMs', door: 'doorEveryMs' };
+
+// The belts message's CRC (workspace car-docs/vehicle-signals.md; our own car-probes/speed-capture.js).
+function crc3530(b) {
+  let c = 0;
+  for (let i = 1; i < b.length; i++) { c ^= b[i]; for (let k = 0; k < 8; k++) c = ((c << 1) & 255) ^ ((c & 128) ? 0x1d : 0); }
+  return c ^ 0x21;
+}
 
 class SimCar {
   constructor(opts) {
@@ -56,8 +73,8 @@ class SimCar {
     this.baseT = {};         // axis -> time base is valid at
     this.motor = {};         // axis -> { dir, from (moving since), until (stops at, by itself) }
     this.ext = false;
-    this.nextGear = Infinity;
-    this.nextSpeed = Infinity;
+    this.next = { gear: Infinity, belt: Infinity, door: Infinity, speed: Infinity };   // when each repeats
+    this.alive = 0;
     this.jobs = [];
     this.requests = [];
   }
@@ -68,34 +85,56 @@ class SimCar {
   speedHex() { return P.hexN(Math.min(0xfffe, Math.round(this.c.speedKmh * 64)), 4); }
 
   sendSignal(t, key) {
-    if (!this.subs[key]) return;
+    if (!this.subs[key] || this.o.quiet.indexOf(key) >= 0) return;
     // as the car sends it: the condition in byte 5 (byte 0 usually repeats it, but not always: decode byte 5)
     if (key === 'cond') this.ev(t, 'cond', P.hexN(this.c.cond, 2) + '00111202' + P.hexN(this.c.cond, 2) + '02');
     if (key === 'gear') this.ev(t, 'gear', P.hexN(this.c.gear, 2));
     if (key === 'speed') this.ev(t, 'speed', this.speedHex());
     if (key === 'brake') this.ev(t, 'brake', P.hexN(this.c.brake, 2));
+    if (key === 'belt') {
+      // byte 1: alive counter (bits 0-3); bytes 2-6: belt in bits 0-1, occupancy 4 (no sensor) in bits 2-4, as the
+      // car's idle bytes f0 e0 f0 f0 aa show; byte 0 the CRC
+      this.alive = (this.alive + 1) % 15;
+      const b = [0, 0xf0 | this.alive, 0xf0 | this.c.beltDR, 0xe0, 0xf0 | this.c.beltRL, 0xf0, 0xaa];
+      b[0] = crc3530(b);
+      this.ev(t, 'belt', P.hexOf(b));
+    }
+    if (key === 'door') this.ev(t, 'door', '0108' + P.hexN(this.c.doorDR, 2) + '00030300000000ffffffff00');
+    if (key === 'remote') this.ev(t, 'remote', '0101010' + (this.c.remoteStart ? '20002' : '10001') + '020f');
+  }
+
+  repeat(t, key) {
+    this.next[key] = this.subs[key] ? t + this.o[PERIODIC[key]] : Infinity;
   }
 
   set(patch, t) {
     const was = Object.assign({}, this.c);
     Object.assign(this.c, patch);
-    if (patch.cond !== undefined && patch.cond !== was.cond) this.sendSignal(t, 'cond');
-    if (patch.gear !== undefined && patch.gear !== was.gear) { this.sendSignal(t, 'gear'); if (this.subs.gear) this.nextGear = t + this.o.gearEveryMs; }
-    if (patch.brake !== undefined && patch.brake !== was.brake) this.sendSignal(t, 'brake');
-    if (patch.speedKmh !== undefined && patch.speedKmh !== was.speedKmh) {
+    const changed = (k) => patch[k] !== undefined && patch[k] !== was[k];
+    if (changed('cond')) this.sendSignal(t, 'cond');
+    if (changed('gear')) { this.sendSignal(t, 'gear'); this.repeat(t, 'gear'); }
+    if (changed('brake')) this.sendSignal(t, 'brake');
+    if (changed('beltDR') || changed('beltRL')) { this.sendSignal(t, 'belt'); this.repeat(t, 'belt'); }
+    if (changed('doorDR')) { this.sendSignal(t, 'door'); this.repeat(t, 'door'); }
+    if (changed('remoteStart')) this.sendSignal(t, 'remote');
+    if (changed('speedKmh')) {
       this.sendSignal(t, 'speed');                 // the first value at once; the final 0 too
-      this.nextSpeed = this.c.speedKmh > 0 && this.subs.speed ? t + this.o.speedEveryMs : Infinity;
+      this.next.speed = this.c.speedKmh > 0 && this.subs.speed ? t + this.o.speedEveryMs : Infinity;
     }
   }
 
   nextAt() {
-    return Math.min(this.queue.length ? this.queue[0].t : Infinity, this.nextGear, this.nextSpeed);
+    const n = this.next;
+    return Math.min(this.queue.length ? this.queue[0].t : Infinity, n.gear, n.belt, n.door, n.speed);
   }
 
   take(t) {
-    while (this.nextGear <= t || this.nextSpeed <= t) {
-      if (this.nextGear <= this.nextSpeed) { this.sendSignal(this.nextGear, 'gear'); this.nextGear += this.o.gearEveryMs; }
-      else { this.sendSignal(this.nextSpeed, 'speed'); this.nextSpeed += this.o.speedEveryMs; }
+    for (;;) {
+      const keys = Object.keys(this.next).filter((k) => this.next[k] <= t);
+      if (!keys.length) break;
+      const k = keys.reduce((a, b) => (this.next[b] < this.next[a] ? b : a));
+      this.sendSignal(this.next[k], k);
+      this.next[k] += k === 'speed' ? this.o.speedEveryMs : this.o[PERIODIC[k]];
     }
     const out = [];
     while (this.queue.length && this.queue[0].t <= t) out.push(this.queue.shift());
@@ -157,9 +196,12 @@ class SimCar {
     if (w[0] === 'sub') {
       const keys = SUB_KEYS[w[2]] || [];
       this.emit(t + 1, 'ok ' + id);
-      keys.forEach((k) => { this.subs[k] = true; this.sendSignal(t + 2, k); });
-      if (this.subs.gear && this.nextGear === Infinity) this.nextGear = t + 2 + this.o.gearEveryMs;
-      if (this.subs.speed && this.c.speedKmh > 0) this.nextSpeed = t + 2 + this.o.speedEveryMs;
+      keys.forEach((k) => {
+        this.subs[k] = true;
+        this.sendSignal(t + 2, k);
+        if (PERIODIC[k] && this.next[k] === Infinity) this.repeat(t + 2, k);
+      });
+      if (this.subs.speed && this.c.speedKmh > 0) this.next.speed = t + 2 + this.o.speedEveryMs;
       return;
     }
     if (w[0] !== 'call') { this.emit(t + 1, 'error ' + id + ' unknown request'); return; }

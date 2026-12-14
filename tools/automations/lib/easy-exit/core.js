@@ -4,7 +4,10 @@
 // output. The backend shell (lib/easy-exit.js) owns the helper process, the files and the timers, and feeds it.
 // Node 8 compatible. Spec: the workspace's .scratch/easy-exit/spec.md ("Architecture", the state machine table).
 //
-//   init(opts) -> state                       opts: { motion: overrides of motion.js DEFAULTS, exitBy: counts }
+//   init(opts) -> state                       opts: { motion: overrides of motion.js DEFAULTS, exitBy: counts,
+//                                                    saved: what out.persist last gave (the shell's file) }
+//   A saved state restores Out (spec: "start | saved state on disk | Out | none"): nothing moves until a new
+//   return event. One that makes no sense is ignored.
 //   step(state, input) -> { state, out }      the state passed in is not changed
 //
 // input: { kind, wall, mono, ... }  (wall: ms since the epoch; mono: monotonic ms, pauses while the unit sleeps)
@@ -20,7 +23,8 @@
 //   wakeAt: mono ms | null                    when the core wants a tick
 // }
 //
-// States (spec): disabled, idle, exiting, out (ticket 02); returning and fault follow (tickets 03, 06).
+// States (spec): disabled, idle, exiting, out, returning; fault follows (ticket 06).
+// Persisted (D27): { sitting, out } when the exit finishes; null when the return finishes. Never during a move.
 'use strict';
 
 const P = require('./protocol');
@@ -30,8 +34,19 @@ const motion = require('./motion');
 
 const EXIT_BY = -100;   // counts fore-aft (rearward); ticket 05 makes it a setting
 
+function validPosition(p) {
+  return !!p && typeof p === 'object' && P.AXES.every((a) => p[a] === undefined ||
+    (typeof p[a] === 'number' && p[a] % 1 === 0 && p[a] >= 8192 && p[a] <= 57344));
+}
+
+function restored(saved) {
+  if (!saved || typeof saved !== 'object' || !validPosition(saved.sitting) || saved.sitting.SLV === undefined) return null;
+  return { sitting: saved.sitting, out: validPosition(saved.out) ? saved.out : null };
+}
+
 function init(opts) {
   const o = opts || {};
+  const saved = restored(o.saved);
   return {
     opts: { motion: o.motion || null, exitBy: o.exitBy || EXIT_BY },
     phase: 'disabled',
@@ -42,8 +57,9 @@ function init(opts) {
     subError: '',
     car: signals.init(),
     motion: null,
-    sitting: null,        // where the driver sat, kept from the exit until the return
-    out: null,            // where the exit left the seat
+    moving: null,         // what the running move is: 'exit' | 'return'
+    sitting: saved ? saved.sitting : null,  // where the driver sat, kept from the exit until the return
+    out: saved ? saved.out : null,          // where the exit left the seat
   };
 }
 
@@ -54,7 +70,7 @@ function status(s) {
   if (!s.settings.enabled) return { status: 'off', detail: '' };
   if (!s.master) return { status: 'master-off', detail: '' };
   if (!linkReady(s) && s.phase === 'idle') return { status: 'starting', detail: s.subError };
-  const map = { idle: 'ready', exiting: 'exiting', out: 'out', disabled: 'off' };
+  const map = { idle: 'ready', exiting: 'exiting', out: 'out', returning: 'returning', disabled: 'off' };
   return { status: map[s.phase], detail: '' };
 }
 
@@ -132,6 +148,7 @@ function answers(s, ctx, list) {
 }
 
 function onEdge(s, ctx, e) {
+  if (e.type === 'buckled' || e.type === 'switched-on') { onReturnEvent(s, ctx, e); return; }
   if (e.type !== 'switched-off') return;
   if (s.phase !== 'idle' || !linkReady(s) || s.motion) return;
   if (!signals.standing(s.car)) { ctx.log('switched off, not standing: no exit'); return; }
@@ -140,11 +157,40 @@ function onEdge(s, ctx, e) {
   const t = {};
   t.SLV = { by: s.opts.exitBy };
   s.motion = motion.start(s.link, ctx, t, s.opts.motion);
+  s.moving = 'exit';
+}
+
+// Out -> Returning (D5, D11): the driver's belt newly buckled, or a switch-on that isn't a remote start, with the
+// driver's door shut at that moment. Only edges heard while Out count: the exit has finished.
+function onReturnEvent(s, ctx, e) {
+  if (s.phase !== 'out' || !linkReady(s) || s.motion) return;
+  const what = e.type === 'buckled' ? 'driver buckled' : 'switched on';
+  if (e.type === 'switched-on' && e.remote) { ctx.log(what + ' during a remote start: no return'); return; }
+  if (!signals.doorShut(s.car)) { ctx.log(what + ', the driver\'s door not shut: no return'); return; }
+  ctx.log(what + ', door shut: return');
+  s.phase = 'returning';
+  s.motion = motion.start(s.link, ctx, { SLV: { to: s.sitting.SLV } }, s.opts.motion);
+  s.moving = 'return';
 }
 
 function moveDone(s, ctx, r) {
+  const moving = s.moving;
   s.motion = null;
+  s.moving = null;
   ctx.log('move ' + (r.ok ? 'done' : 'failed: ' + r.why) + ' at ' + JSON.stringify(r.pos));
+  if (moving === 'return') {
+    if (s.phase !== 'returning') return;     // stopped (disabled): the sitting position is kept
+    if (r.ok) {
+      // Returning -> Idle: the sitting position is used up
+      s.phase = 'idle';
+      s.sitting = null;
+      s.out = null;
+      ctx.out.persist = null;
+    } else {
+      s.phase = 'out';   // keeps the sitting position: the next return event tries again (ticket 06: Fault)
+    }
+    return;
+  }
   if (r.from.SLV === undefined) {
     // nothing moved: the sitting position was never read
     if (s.phase === 'exiting') s.phase = 'idle';

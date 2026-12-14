@@ -2,8 +2,13 @@
 // Easy exit: the car's signals, decoded from the helper's event lines into what the state machine needs. Pure.
 // Layouts from the workspace car-docs/vehicle-signals.md (car-tested). Node 8 compatible.
 //
-// The car part of the core's state: { cond, gear, gearAt, speedKmh, speedAt, brake } (null while unheard; times are
-// the monotonic ms they were heard at).
+// The car part of the core's state: { cond, gear, gearAt, speedKmh, speedAt, brake, beltDR, doorDR, remoteStart }
+// (null while unheard; times are the monotonic ms they were heard at).
+//
+// Edges (what the state machine reacts to): switched-off, switched-on (into ready to drive or driving from any
+// other heard condition: a condition first heard as on is no edge), buckled (the driver's belt from heard
+// unbuckled to buckled: a belt first heard buckled is no edge). Remote start: the car's "remote start active"
+// (statusEngineRunParkFunction, byte 5 of the park functions = 2); the condition stays standby during one.
 'use strict';
 
 const P = require('./protocol');
@@ -13,7 +18,24 @@ const COND = { READY: 0x08, DRIVING: 0x0a, ENDING: 0x0c, RESIDING: 0x05, STANDBY
 const GEAR_P = 3;
 const STANDING_KMH = 0.5;
 
-function init() { return { cond: null, gear: null, gearAt: null, speedKmh: null, speedAt: null, brake: null }; }
+const BELT_BUCKLED = 1;
+const BELT_UNBUCKLED = 0;
+const ALIVE_UNAVAILABLE = 15;
+const REMOTE_START_ACTIVE = 2;
+
+function init() {
+  return { cond: null, gear: null, gearAt: null, speedKmh: null, speedAt: null, brake: null, beltDR: null, doorDR: null,
+    remoteStart: null };
+}
+
+function isOn(cond) { return cond === COND.READY || cond === COND.DRIVING; }
+
+// The belts message's CRC over bytes 1-6 (workspace car-docs/vehicle-signals.md, from our own probe).
+function crc3530(b) {
+  let c = 0;
+  for (let i = 1; i < b.length; i++) { c ^= b[i]; for (let k = 0; k < 8; k++) c = ((c << 1) & 255) ^ ((c & 128) ? 0x1d : 0); }
+  return c ^ 0x21;
+}
 
 // One event { key, hex } at time now -> the edges it makes: [{ type: 'switched-off' }, ...]. Updates car.
 // Events often arrive twice: everything here is a level, or an edge of one.
@@ -27,6 +49,7 @@ function onEvent(car, ev, now) {
     if ((prev === COND.READY || prev === COND.DRIVING) && (car.cond === COND.ENDING || car.cond === COND.RESIDING)) {
       edges.push({ type: 'switched-off' });
     }
+    if (prev !== null && !isOn(prev) && isOn(car.cond)) edges.push({ type: 'switched-on', remote: car.remoteStart === true });
   } else if (ev.key === P.EV.gear && b.length >= 1) {
     car.gear = b[0];
     car.gearAt = now;
@@ -36,6 +59,16 @@ function onEvent(car, ev, now) {
     car.speedAt = now;
   } else if (ev.key === P.EV.brake && b.length >= 1) {
     car.brake = b[0];
+  } else if (ev.key === P.EV.belt && b.length >= 7) {
+    // a bad CRC or an unavailable alive counter: the belt is unknown
+    const ok = crc3530(b) === b[0] && (b[1] & 15) !== ALIVE_UNAVAILABLE;
+    const prev = car.beltDR;
+    car.beltDR = ok ? b[2] & 3 : null;
+    if (prev === BELT_UNBUCKLED && car.beltDR === BELT_BUCKLED) edges.push({ type: 'buckled' });
+  } else if (ev.key === P.EV.door && b.length >= 3) {
+    car.doorDR = b[2] === 0 ? 'shut' : b[2] === 1 ? 'open' : null;
+  } else if (ev.key === P.EV.remote && b.length >= 6) {
+    car.remoteStart = b[5] === REMOTE_START_ACTIVE;
   }
   return edges;
 }
@@ -46,4 +79,6 @@ function standing(car) {
   return car.gear === GEAR_P && car.speedKmh !== null && car.speedKmh < STANDING_KMH;
 }
 
-module.exports = { init: init, onEvent: onEvent, standing: standing, COND: COND, GEAR_P: GEAR_P };
+function doorShut(car) { return car.doorDR === 'shut'; }
+
+module.exports = { init: init, onEvent: onEvent, standing: standing, doorShut: doorShut, COND: COND, GEAR_P: GEAR_P };
