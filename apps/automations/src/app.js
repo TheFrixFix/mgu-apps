@@ -58,7 +58,8 @@ class AutomationsApp extends OnlineApp {
         this._written = {};
         this._lastPress = {};
         this._rhmiReady = false;
-        this._shutdown = null;
+        /* not _shutdown: oap-sdk 4.20.2's OnlineApp has a _shutdown method of its own, which start() binds */
+        this._shutdownPromise = null;
         this.on('initialized', () => {
             this._onInitialized().catch((err) => logger.error(`automations init failed: ${err && err.message}`));
         });
@@ -181,7 +182,7 @@ class AutomationsApp extends OnlineApp {
     }
 
     _openPage(uuid) {
-        if (this._shutdown || !this.rhmiApplication || !uuid) {
+        if (this._shutdownPromise || !this.rhmiApplication || !uuid) {
             return Promise.resolve();
         }
         return Promise.resolve(this.rhmiApplication.openEntryState(uuid))
@@ -280,16 +281,16 @@ class AutomationsApp extends OnlineApp {
     }
 
     _onShutdown(reason) {
-        if (this._shutdown) {
-            return this._shutdown;
+        if (this._shutdownPromise) {
+            return this._shutdownPromise;
         }
         logger.info(`automations shutdown: ${JSON.stringify(reason)}`);
         this._client.stop();
-        this._shutdown = Promise.resolve()
+        this._shutdownPromise = Promise.resolve()
             .then(() => (this.destroyBundles ? this.destroyBundles() : null))
             .catch((err) => logger.info(`destroyBundles: ${err && err.message}`))
             .then(() => process.exit(0));
-        return this._shutdown;
+        return this._shutdownPromise;
     }
 }
 

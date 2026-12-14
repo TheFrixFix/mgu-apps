@@ -183,6 +183,23 @@ async function filelogChecks(mainLog) {
 }
 
 const realLoad = Module._load;
+/* Every member name the oap-sdk's OnlineApp uses itself (fields and methods, read in the unit's donor
+ * ts_diagnostic_service@4.20.2 and in 4.31.14). An app that assigns or defines one of them breaks the SDK:
+ * 0.1.3 set this._shutdown and 4.20.2's start() failed on this._shutdown.bind (visit 5). The app may read
+ * some of them (_initialized, _appStatusService), never set them. */
+const SDK_MEMBERS = ["_appBookmarksProxy", "_appStatus", "_appStatusService", "_audioStatus", "_changeVisibilityHandler", "_createAppBookmarksProxy", "_createAppStatusService", "_createRhmiApplication", "_createStartWidgetRhmiApplication", "_entryPoints", "_error", "_executeHandler", "_folderInitializer", "_getExecutedBookmarkUuid", "_getExecutedEntryPointUuidAndReason", "_getInitialVisibilityData", "_getManagedEntryPoints", "_getRhmiDescriptions", "_getStartParameter", "_heartbeat", "_hmiStatus", "_initHeartbeat", "_initialized", "_lastExecutedBookmarkUuid", "_lastExecutedEntryPointReason", "_lastExecutedEntryPointUuid", "_loadJoynrPromise", "_multiLanguageStringBundleFactory", "_oapControllerListener", "_packageJson", "_participantIdGenerator", "_privateEntryPointProxy", "_provisioningNotifierFactory", "_registeredEntryPoints", "_rhmiManager", "_sendStatus", "_shutdown", "_shutdownHeartbeat", "_shuttingDown", "_startWidgetMultiLanguageStringBundleFactory", "_startWidgetRhmiResourcesLocator", "_started", "_tryRegisterPrivateEntryPoint", "_uiDescription", "_useCaseFactory", "_visibilityData", "appBookmarksProxy", "appHmiVisible", "appStatus", "appStatusService", "asyncEntryPointFactory", "asyncProvisioningNotifierFactory", "asyncResourceBundleFactory", "asyncResourceManagerFactory", "asyncRhmiApplicationFactory", "asyncRhmiDescriptionsFactory", "asyncRhmiManagerFactory", "asyncStringBundleFactory", "audioStatus", "changeVisibilityHandler", "conditionalLoading", "createAppBookmarksProxy", "createAppStatusService", "createRegisteredEntryPoint", "createRhmiApplication", "createStartWidgetRhmiApplication", "currentVehicleUnits", "destroyBundles", "entryPointUuidToDomainsRegisteredAfterStart", "entryPoints", "error", "executeHandler", "folderInitializer", "getAppId", "getBundles", "getEntryPointFactory", "getExecutedBookmarkUuid", "getExecutedEntryPointUuidAndReason", "getInitialVisibilityData", "getManagedEntryPoints", "getStartParameter", "handleStartWidgetConfigurationMessage", "heartbeat", "hmiStatus", "initHeartbeat", "initialized", "instanceDomainSuffix", "isInitialized", "joynrProviderFactory", "joynrProxyFactory", "lastExecutedBookmarkUuid", "lastExecutedEntryPointReason", "lastExecutedEntryPointUuid", "loadEntryPointsPromise", "loadInitialRegisteredEntryPoints", "loadJoynr", "loadJoynrPromise", "loadedJoynr", "multiLanguageStringBundleFactory", "oapControllerListener", "onlineAppAnalytics", "packageJson", "parseStartReason", "participantIdGenerator", "privateEntryPointProxy", "processStartWidgetEvents", "registeredEntryPoints", "resourceBundle", "rhmiManager", "rhmiResourcesLocator", "sdkVersion", "sendStatus", "shutdown", "shutdownHeartbeat", "shuttingDown", "startReason", "startWidgetMultiLanguageStringBundleFactory", "startWidgetRhmiApplication", "startWidgetRhmiResourcesLocator", "started", "stringBundle", "tryRegisterPrivateEntryPoint", "uiDescription", "updateAllRegisteredEntryPoints", "useCaseFactory", "userManagerPromise", "version", "visibilityData", "wakeUpOnDemandProxy"];
+
+function sdkNameCheck(sdk) {
+    const { AutomationsApp } = require(path.join(HERE, 'src/app.js'));
+    const base = Object.keys(new sdk.OnlineApp());
+    const app = new AutomationsApp();
+    const own = Object.keys(app).filter((k) => base.indexOf(k) < 0);
+    const methods = Object.getOwnPropertyNames(AutomationsApp.prototype).filter((k) => k !== 'constructor');
+    const clash = own.concat(methods).filter((k) => SDK_MEMBERS.indexOf(k) >= 0);
+    assert.deepStrictEqual(clash, [], `the app must not set or define the SDK's own members: ${clash.join(', ')}`);
+    ok(`the app sets and defines none of the ${SDK_MEMBERS.length} member names the SDK's OnlineApp uses (${own.length} fields, ${methods.length} methods checked)`);
+}
+
 async function main() {
     staticChecks();
     const sdk = fakeSdk(UI, APPDESC);
@@ -193,6 +210,7 @@ async function main() {
     const exits = [];
     process.exit = (code) => { exits.push(code); };
 
+    sdkNameCheck(sdk);
     require(path.join(HERE, MANIFEST.modules[0]));
     const roller = sdk.byName.autoRoller;
     const status = sdk.byName.autoRollerStatus;

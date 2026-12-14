@@ -207,7 +207,14 @@ function fakeSdk(ui, appDescription, opts) {
             this.lastExecutedEntryPointUuid = o.lastUuid || null;
             holder.app = this;
         }
-        start() { setImmediate(() => this.emit('initialized')); return Promise.resolve(); }
+        /* as oap-sdk 4.20.2's start(): it binds its own private methods, so an app that overwrote one fails here */
+        start() {
+            this._oapControllerListener = { getsTerminated: this._shutdown.bind(this), error: this._error.bind(this) };
+            setImmediate(() => this.emit('initialized'));
+            return Promise.resolve();
+        }
+        _shutdown() { return Promise.resolve(); }
+        _error() {}
         initialized() { calls.push('initialized'); this._initialized = true; this.emit('test:ready'); return Promise.resolve(); }
         getVisibilityData() { return o.startReason ? { visible: true, reason: o.startReason, sourceUuid: o.lastUuid } : null; }
         getLastExecutedEntryPointUuid() { return this.lastExecutedEntryPointUuid || null; }
