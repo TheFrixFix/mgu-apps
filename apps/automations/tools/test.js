@@ -50,8 +50,16 @@ function staticChecks() {
     const ee = UI.containers['2'];
     assert.deepStrictEqual([ee.name, ee.properties.ParentState.value], ['ST_OnlineApps_AutomationsEasyExit', 1], 'the Easy exit page, child of the main page');
     assert(/<container id="2" type="state" widget="LT_State_Wide">\s*<property id="9" value="1"\/>/.test(XML), 'its parent in the layout too');
-    assert.deepStrictEqual(Object.keys(ee.components).map((id) => ee.components[id].name), ['autoEeTitle', 'autoEeOn', 'autoEeStatus']);
+    assert.deepStrictEqual(Object.keys(ee.components).map((id) => ee.components[id].name), ['autoEeTitle', 'autoEeOn', 'autoEeStatus',
+        'autoEeHeadPosition', 'autoEeMode', 'autoEeSave', 'autoEeSaved', 'autoEeAllAxes', 'autoEeMoveBack']);
     assert.strictEqual(ee.components['31'].rows[0].Text.value, 'Driver seat');
+    const eeTexts = (id) => { const k = ee.components[id]; return k.rows.map((r) => (r.Text || r.ItemText).value); };
+    assert.deepStrictEqual([eeTexts('33'), ee.components['34'].cells.HeaderText.value, eeTexts('34'), eeTexts('35'),
+        eeTexts('37'), ee.components['38'].cells.HeaderText.value, eeTexts('38')],
+        [['Exit position'], 'Exit position', ['Fixed', 'Automatic'], ['Save current position as exit position'],
+            ['Save all axes'], 'Seat moves back', ['A little', 'Medium', 'Max']], 'the exit position rows, as the prototype');
+    assert(/id="33" type="label" widget="LT_Label_Header_1Row">\s*<property id="2" value="1"\/>\s*<property id="3" value="0"\/>/.test(XML), 'its header unfocusable');
+    ['34', '38'].forEach((id) => assert(new RegExp(`id="${id}" type="dropDownMenu" widget="LT_DropDownMenu_1Row_2Col3070">\\s*<property id="2" value="1"\\/>\\s*<property id="3" value="3"\\/>`).test(XML), `drop-down ${id}`));
     ['en_GB', 'en_US', 'de_DE'].forEach((l) => {
         const t = JSON.parse(fs.readFileSync(path.join(PKG, `rhmiData/variantGroups/Common/texts/${l}.json`), 'utf8'));
         assert(t.SID_AUTO_EE_TITLE, `${l}: the Easy exit title`);
@@ -427,6 +435,57 @@ async function main() {
     sdk.byName.ST_OnlineApps_AutomationsEasyExit.emit('visible', { visible: true });
     await until('get on show', () => be2.received.filter((l) => /"cmd":"get"/.test(l)).length === nGet + 1);
     ok('showing the Easy exit page sends get');
+
+    // 11. the exit position rows (Fixed / Automatic)
+    const eeMode = sdk.byName.autoEeMode;
+    const eeSave = sdk.byName.autoEeSave;
+    const eeSaved = sdk.byName.autoEeSaved;
+    const eeAll = sdk.byName.autoEeAllAxes;
+    const eeBack = sdk.byName.autoEeMoveBack;
+    be2.push({ enabled: true, status: 'active' }, { enabled: true, hookLoaded: true, restartNeeded: false });
+    be2.pushFeature('easyExit', { enabled: true, status: 'ready' });
+    await until('older backend: exit rows greyed', () => eeOn.enabled && !eeMode.enabled && !eeSave.enabled && !eeAll.enabled && !eeBack.enabled);
+    ok('a backend without the exit position settings: its rows are greyed');
+    be2.pushFeature('easyExit', { exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null });
+    await until('automatic', () => eeMode.enabled && eeMode.shown() === 'Exit position: Automatic' && eeBack.enabled &&
+        eeBack.shown() === 'Seat moves back: Medium' && !eeSave.enabled && !eeAll.enabled && !eeSaved.visible);
+    ok('Automatic: "Seat moves back" usable (Medium shown); Save current position and Save all axes greyed');
+    await wait(450);
+    eeBack.pick(2);
+    await until('moveBack sent', () => be2.received.some((l) => /"moveBack"/.test(l)));
+    const bset = JSON.parse(be2.received.filter((l) => /"moveBack"/.test(l))[0]);
+    assert.deepStrictEqual([bset.cmd, bset.feature, bset.moveBack, bset.enabled], ['set', 'easyExit', 'max', undefined]);
+    await until('Max shown', () => eeBack.shown() === 'Seat moves back: Max');
+    ok(`picking Max sends ${JSON.stringify(bset)}`);
+    await wait(450);
+    eeMode.pick(0);
+    await until('exitMode sent', () => be2.received.some((l) => /"exitMode":"fixed"/.test(l)));
+    await until('fixed', () => eeMode.shown() === 'Exit position: Fixed' && !eeBack.enabled && eeSave.enabled && eeAll.enabled &&
+        eeSaved.visible && eeSaved.text() === 'No exit position saved');
+    ok('Fixed: Save current position and Save all axes usable, "No exit position saved"; Seat moves back greyed');
+    await wait(450);
+    eeSave.press();
+    await until('save sent', () => be2.received.some((l) => /"saveExitPosition"/.test(l)));
+    assert.strictEqual(JSON.parse(be2.received.filter((l) => /"saveExitPosition"/.test(l))[0]).cmd, 'saveExitPosition');
+    await until('saved', () => eeSaved.text() === 'Exit position saved: fore-aft and height');
+    ok('Save current position sends {"cmd":"saveExitPosition"}; the saved position shows "Exit position saved: fore-aft and height"');
+    await wait(450);
+    eeAll.press();
+    await until('saveAllAxes sent', () => be2.received.some((l) => /"saveAllAxes":true/.test(l)));
+    await until('all ticked', () => eeAll.checked());
+    await wait(450);
+    eeSave.press();
+    await until('all saved', () => eeSaved.text() === 'Exit position saved: all axes');
+    ok('Save all axes sends saveAllAxes true; saving then stores all axes');
+    be2.refuseSave = 'the seat is moving';
+    await wait(450);
+    eeSave.press();
+    await until('refused shown', () => eeSaved.text() === 'Not saved: the seat is moving');
+    ok('a refused save shows "Not saved: <why>"');
+    be2.pushFeature('easyExit', { status: 'master-off' });
+    be2.push({ status: 'master-off' }, { enabled: false, hookLoaded: true, restartNeeded: false });
+    await until('rows greyed, master off', () => !eeMode.enabled && !eeSave.enabled && !eeAll.enabled && !eeBack.enabled);
+    ok('master off: every exit position row greyed');
 
     // 9. tile tap opens the page; shutdown closes the socket and exits
     const app = sdk.holder.app;

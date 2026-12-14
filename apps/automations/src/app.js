@@ -16,7 +16,13 @@
  * Easy exit: an "Easy exit" row under the master switch opens the Easy exit
  * page (container 2, ST_OnlineApps_AutomationsEasyExit): its "Driver seat"
  * checkbox switches easyExit, and a status line under it says what easy exit
- * is doing (Ready, Moving out, Out, ...).
+ * is doing (Ready, Moving out, Out, ...). Under an "Exit position" header:
+ * the "Exit position" drop-down (Fixed, Automatic) sends exitMode; in Fixed,
+ * "Save current position as exit position" sends {"cmd":"saveExitPosition"}
+ * and the line under it says what is saved (or why a save was refused), and
+ * "Save all axes" sends saveAllAxes; in Automatic, "Seat moves back" (A little,
+ * Medium, Max) sends moveBack. The rows that don't apply to the chosen mode
+ * are greyed (the oap-sdk's drop-down can't be hidden).
  *
  * Master switch: the first row, "Automations on", with its own status row
  * shown only while a head-unit restart is needed. While it is off the
@@ -33,7 +39,7 @@ const OnlineApp = require('oap-sdk/src/core/OnlineApp.js');
 const logging = require('oap-sdk/src/logging/logging');
 const { BackendClient } = require('./backend_client.js');
 const filelog = require('./filelog.js');
-const { rollerView, masterView, accelView, easyExitView, ACCEL_LEVELS } = require('./view.js');
+const { rollerView, masterView, accelView, easyExitView, exitPositionView, ACCEL_LEVELS, EXIT_MODES, MOVE_BACKS } = require('./view.js');
 
 const logger = logging.getSDKLogger();
 
@@ -47,6 +53,11 @@ const EE_STATE_NAME = 'ST_OnlineApps_AutomationsEasyExit';
 const EE_BUTTON_NAME = 'autoEasyExit';
 const EE_NAME = 'autoEeOn';
 const EE_STATUS_NAME = 'autoEeStatus';
+const EE_MODE_NAME = 'autoEeMode';
+const EE_SAVE_NAME = 'autoEeSave';
+const EE_SAVED_NAME = 'autoEeSaved';
+const EE_ALL_NAME = 'autoEeAllAxes';
+const EE_BACK_NAME = 'autoEeMoveBack';
 const FEATURE = 'rollerRemap';
 const PRESS_DEDUPE_MS = 400;
 /* Start reasons that mean the user is looking: the tap (or command) that
@@ -67,6 +78,9 @@ class AutomationsApp extends OnlineApp {
         this._written = {};
         this._lastPress = {};
         this._rhmiReady = false;
+        this._saveId = null;
+        this._saveError = '';
+        this._client.on('reply', (msg) => this._onReply(msg));
         /* not _shutdown: oap-sdk 4.20.2's OnlineApp has a _shutdown method of its own, which start() binds */
         this._shutdownPromise = null;
         this.on('initialized', () => {
@@ -129,7 +143,7 @@ class AutomationsApp extends OnlineApp {
         this._state = rhmi.getByName(STATE_NAME);
         this._eeState = rhmi.getByName(EE_STATE_NAME);
         const names = [MASTER_NAME, MASTER_STATUS_NAME, ROLLER_NAME, STATUS_NAME, ACCEL_NAME, EE_BUTTON_NAME, EE_NAME,
-            EE_STATUS_NAME];
+            EE_STATUS_NAME, EE_MODE_NAME, EE_SAVE_NAME, EE_SAVED_NAME, EE_ALL_NAME, EE_BACK_NAME];
         names.forEach((name) => { this._components[name] = rhmi.getByName(name); });
         if (!this._state || !this._eeState || names.some((name) => !this._components[name])) {
             return Promise.reject(new Error('uiDescription lacks the Automations page'));
@@ -152,14 +166,24 @@ class AutomationsApp extends OnlineApp {
         /* the HMI moves the drop-down's choice itself; the backend's state
          * then decides what it shows */
         this._components[ACCEL_NAME].on('action', (ev) => this._onAccel(ev && ev.row));
-        const eeButton = this._components[EE_BUTTON_NAME];
-        eeButton.on('action', () => this._openEasyExit());
-        let eeButtonId = null;
-        try {
-            eeButtonId = Number(eeButton.getId());
-        } catch (e) {
-            /* no id: action events only */
-        }
+        this._components[EE_MODE_NAME].on('action', (ev) => this._onPick(EE_MODE_NAME, ev && ev.row, EXIT_MODES, 'exitMode',
+            (v) => v.mode.available));
+        this._components[EE_BACK_NAME].on('action', (ev) => this._onPick(EE_BACK_NAME, ev && ev.row, MOVE_BACKS, 'moveBack',
+            (v) => v.moveBack.available));
+        /* buttons and the Save all axes checkbox: name -> what a press does */
+        const buttons = {};
+        buttons[EE_BUTTON_NAME] = () => this._openEasyExit();
+        buttons[EE_SAVE_NAME] = () => this._onSave();
+        buttons[EE_ALL_NAME] = () => this._onAllAxes();
+        const buttonById = {};
+        Object.keys(buttons).forEach((name) => {
+            this._components[name].on('action', buttons[name]);
+            try {
+                buttonById[Number(this._components[name].getId())] = buttons[name];
+            } catch (e) {
+                /* no id: action events only */
+            }
+        });
         /* some HMIs deliver presses only as the application's userEvent */
         rhmi.on('userEvent', (ev) => {
             if (!ev || ev.eventType !== 'ACTION') {
@@ -168,8 +192,8 @@ class AutomationsApp extends OnlineApp {
             const name = byId[Number(ev.sourceId)];
             if (name) {
                 this._onPress(name, boxes[name][0], boxes[name][1]);
-            } else if (eeButtonId !== null && Number(ev.sourceId) === eeButtonId) {
-                this._openEasyExit();
+            } else if (buttonById[Number(ev.sourceId)]) {
+                buttonById[Number(ev.sourceId)]();
             }
         });
         rhmi.on('restoreHmi', () => {
@@ -265,6 +289,67 @@ class AutomationsApp extends OnlineApp {
         logger.info(`set rollerRemap acceleration ${level} (id ${id})`);
     }
 
+    /* A press is taken once per PRESS_DEDUPE_MS (action and userEvent may both come). */
+    _fresh(name) {
+        const now = Date.now();
+        if (now - (this._lastPress[name] || 0) < PRESS_DEDUPE_MS) {
+            return false;
+        }
+        this._lastPress[name] = now;
+        return true;
+    }
+
+    /* An exit position drop-down's item picked: set easyExit's field to it. */
+    _onPick(name, row, values, field, usable) {
+        if (!this._fresh(name)) {
+            return;
+        }
+        delete this._written[`${name}:selected`];
+        const value = values[Number(row)];
+        if (!usable(exitPositionView(this._client.state, this._saveError)) || !value) {
+            logger.info(`${name} item ${row} picked while unavailable or unknown; ignored`);
+            this._render();
+            return;
+        }
+        const fields = {};
+        fields[field] = value;
+        const id = this._client.setEasyExit(fields);
+        logger.info(`set easyExit ${field} ${value} (id ${id})`);
+    }
+
+    _onAllAxes() {
+        if (!this._fresh(EE_ALL_NAME)) {
+            return;
+        }
+        delete this._written[`${EE_ALL_NAME}:checked`];
+        const view = exitPositionView(this._client.state, this._saveError).allAxes;
+        if (!view.available) {
+            this._render();
+            return;
+        }
+        const id = this._client.setEasyExit({ saveAllAxes: !view.checked });
+        logger.info(`set easyExit saveAllAxes ${!view.checked} (id ${id})`);
+    }
+
+    _onSave() {
+        if (!this._fresh(EE_SAVE_NAME) || !exitPositionView(this._client.state, this._saveError).save.available) {
+            return;
+        }
+        this._saveError = '';
+        this._saveId = this._client.saveExitPosition();
+        logger.info(`saveExitPosition (id ${this._saveId})`);
+        this._render();
+    }
+
+    _onReply(msg) {
+        if (this._saveId === null || msg.id !== this._saveId) {
+            return;
+        }
+        this._saveId = null;
+        this._saveError = msg.ok ? '' : String(msg.error || 'refused');
+        this._render();
+    }
+
     _render() {
         if (!this._rhmiReady) {
             return;
@@ -274,15 +359,34 @@ class AutomationsApp extends OnlineApp {
         this._renderBox(ROLLER_NAME, STATUS_NAME, rollerView(state));
         this._renderAccel(accelView(state));
         this._renderBox(EE_NAME, EE_STATUS_NAME, easyExitView(state));
+        const ep = exitPositionView(state, this._saveError);
+        this._renderDropDown(EE_MODE_NAME, ep.mode);
+        this._renderDropDown(EE_BACK_NAME, ep.moveBack);
+        this._renderEnabled(EE_SAVE_NAME, ep.save.available);
+        const saved = this._components[EE_SAVED_NAME];
+        this._write(`${EE_SAVED_NAME}:text`, ep.saved.text, (v) => saved.setValue(0, 'Text', v, 'Text'));
+        this._write(`${EE_SAVED_NAME}:visible`, ep.saved.visible, (v) => saved.setVisible(v));
+        const all = this._components[EE_ALL_NAME];
+        this._renderEnabled(EE_ALL_NAME, ep.allAxes.available);
+        this._write(`${EE_ALL_NAME}:checked`, ep.allAxes.checked, (v) => all.setValue(0, 'eParam_RowSelected', v, 'Bool'));
+    }
+
+    _renderAccel(view) {
+        this._renderDropDown(ACCEL_NAME, view);
     }
 
     /* The drop-down has no setEnabled in the oap-sdk, only the property;
      * its choice is the component's SelectedItem cell. */
-    _renderAccel(view) {
-        const dd = this._components[ACCEL_NAME];
-        this._write(`${ACCEL_NAME}:enabled`, view.available, (v) =>
-            (dd.setEnabled ? dd.setEnabled(v) : dd.setProperty('Enabled', v ? 1 : 0, 'UInt')));
-        this._write(`${ACCEL_NAME}:selected`, view.selected, (v) => dd.setValue('SelectedItem', v, 'UInt'));
+    _renderDropDown(name, view) {
+        const dd = this._components[name];
+        this._renderEnabled(name, view.available);
+        this._write(`${name}:selected`, view.selected, (v) => dd.setValue('SelectedItem', v, 'UInt'));
+    }
+
+    _renderEnabled(name, available) {
+        const c = this._components[name];
+        this._write(`${name}:enabled`, available, (v) =>
+            (c.setEnabled ? c.setEnabled(v) : c.setProperty('Enabled', v ? 1 : 0, 'UInt')));
     }
 
     _renderBox(boxName, statusName, view) {
@@ -335,4 +439,4 @@ class AutomationsApp extends OnlineApp {
 }
 
 module.exports = { AutomationsApp, STATE_NAME, ROLLER_NAME, STATUS_NAME, MASTER_NAME, MASTER_STATUS_NAME, ACCEL_NAME,
-    EE_STATE_NAME, EE_BUTTON_NAME, EE_NAME, EE_STATUS_NAME };
+    EE_STATE_NAME, EE_BUTTON_NAME, EE_NAME, EE_STATUS_NAME, EE_MODE_NAME, EE_SAVE_NAME, EE_SAVED_NAME, EE_ALL_NAME, EE_BACK_NAME };

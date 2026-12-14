@@ -79,7 +79,20 @@ class FakeBackend extends EventEmitter {
                 return;
             }
             this._send(sock, { ok: true, id: m.id });
-            this.pushFeature('easyExit', { enabled: m.enabled, status: m.enabled ? 'starting' : 'off', detail: '' });
+            const patch = {};
+            ['exitMode', 'moveBack', 'saveAllAxes'].forEach((k) => { if (m[k] !== undefined) patch[k] = m[k]; });
+            if (m.enabled !== undefined) Object.assign(patch, { enabled: m.enabled, status: m.enabled ? 'starting' : 'off', detail: '' });
+            this.pushFeature('easyExit', patch);
+        } else if (m.cmd === 'saveExitPosition') {
+            /* the seat as the fake has it: fore-aft and height, all four with saveAllAxes */
+            if (this.refuseSave) {
+                this._send(sock, { ok: false, id: m.id, error: this.refuseSave });
+                return;
+            }
+            this._send(sock, { ok: true, id: m.id });
+            const seat = { SLV: 33000, SHV: 32700, LNV: 32500, SNV: 32700 };
+            const all = this.state.easyExit && this.state.easyExit.saveAllAxes;
+            this.pushFeature('easyExit', { exitPosition: all ? seat : { SLV: seat.SLV, SHV: seat.SHV } });
         } else if (m.cmd === 'set' && m.feature === 'rollerRemap' && !this.state.master.enabled) {
             this._send(sock, { ok: false, id: m.id, error: 'master off' });
         } else if (m.cmd === 'set' && m.feature === 'rollerRemap' && m.acceleration !== undefined) {

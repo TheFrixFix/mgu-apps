@@ -98,4 +98,40 @@ function easyExitView(state) {
     return { available: true, checked: e.enabled, status: e.enabled ? text : '' };
 }
 
-module.exports = { easyExitView, EASY_EXIT_TEXT, NEEDS_NEWER_SERVICE, rollerView, masterView, accelView, ACCEL_LEVELS, STATUS_TEXT, NO_SERVICE, MASTER_OFF_STILL_LOADED, MASTER_ON_NOT_LOADED };
+/* The exit position rows (docs/automations-protocol.md, easyExit.exitMode ...),
+ * in the drop-downs' item order. */
+const EXIT_MODES = ['fixed', 'automatic'];
+const MOVE_BACKS = ['little', 'medium', 'max'];
+const NO_EXIT_POSITION = 'No exit position saved';
+
+/* -> { mode: {available, selected}, save: {available}, saved: {visible, text},
+ *      allAxes: {available, checked}, moveBack: {available, selected} }
+ * Fixed: Save current position, its line and Save all axes usable; Automatic:
+ * Seat moves back. Everything greyed while the Driver seat row is (no
+ * backend, master off) or the backend has no exit position settings (older).
+ * saveError: why the last save was refused, or '' */
+function exitPositionView(state, saveError) {
+    const e = state && state.easyExit;
+    const known = !!e && EXIT_MODES.indexOf(e.exitMode) >= 0 && MOVE_BACKS.indexOf(e.moveBack) >= 0;
+    const on = known && easyExitView(state).available;
+    const fixed = known && e.exitMode === 'fixed';
+    let text = '';
+    if (fixed) {
+        if (saveError) {
+            text = `Not saved: ${saveError}`;
+        } else if (!e.exitPosition) {
+            text = NO_EXIT_POSITION;
+        } else {
+            text = `Exit position saved: ${Object.keys(e.exitPosition).length > 2 ? 'all axes' : 'fore-aft and height'}`;
+        }
+    }
+    return {
+        mode: { available: on, selected: known ? EXIT_MODES.indexOf(e.exitMode) : 1 },
+        save: { available: on && fixed },
+        saved: { visible: on && fixed, text: on && fixed ? text : '' },
+        allAxes: { available: on && fixed, checked: known && e.saveAllAxes === true },
+        moveBack: { available: on && !fixed, selected: known ? MOVE_BACKS.indexOf(e.moveBack) : 1 }
+    };
+}
+
+module.exports = { exitPositionView, EXIT_MODES, MOVE_BACKS, NO_EXIT_POSITION, easyExitView, EASY_EXIT_TEXT, NEEDS_NEWER_SERVICE, rollerView, masterView, accelView, ACCEL_LEVELS, STATUS_TEXT, NO_SERVICE, MASTER_OFF_STILL_LOADED, MASTER_ON_NOT_LOADED };

@@ -23,7 +23,7 @@ It is UI only. The work is done by the backend tool `automations` (`../../tools/
 | `src/filelog.js` | the log readable on the car (below) |
 | `src/app.js` | OnlineApp glue: finds the widgets, maps the entry point, checkbox press → `set`, drop-down item → `set … acceleration`, state → widgets |
 | `src/backend_client.js` | socket client, newline JSON, reconnect every 2 s |
-| `src/view.js` | state → `{available, checked, status}` for the master switch, the roller and easy exit, `{available, selected}` for the acceleration drop-down (pure) |
+| `src/view.js` | state → `{available, checked, status}` for the master switch, the roller and easy exit, `{available, selected}` for the acceleration drop-down, and the exit position rows (`exitPositionView`) (pure) |
 | `tools/build.js` | packs `dist/luca_automations@<v>.src.tgz`; with `--sdk <donor>` also the linked OAP tgz |
 | `tools/vendor/` | `oap_link.js`, `oap_pack.js` vendored unchanged from robertnisipeanu/idrive-apps (GPL-3.0-or-later) |
 | `tools/fakes.js` | fake backend socket and fake oap-sdk/RHMI built from the shipped uiDescription |
@@ -70,6 +70,22 @@ Roller (under "Steering wheel"):
 | `no-hook` | ticked | "Needs a head-unit restart" |
 | `error` | ticked | "Not working" (`detail` goes to the log only) |
 | master off (`master-off`) | greyed, showing the kept setting | "Automations are off" |
+
+Under the "Exit position" header (the prototype's rows, without the passenger seat, the column and "Move back to"):
+"Exit position" (a drop-down: Fixed, Automatic) picks `easyExit.exitMode`; "Save current position as exit
+position" (a button) sends `{"cmd":"saveExitPosition","id":n}`, and the line under it says "No exit position saved",
+"Exit position saved: fore-aft and height" / "…: all axes", or "Not saved: <why>" after a refused save; "Save all
+axes" (a checkbox) sends `saveAllAxes`; "Seat moves back" (a drop-down: A little, Medium, Max) picks `moveBack`.
+The oap-sdk's drop-down can't be hidden, so the rows that don't apply are greyed rather than hidden:
+
+| Backend | Exit position | Save current position, its line, Save all axes | Seat moves back |
+|---|---|---|---|
+| no state, a backend without `exitMode` (older), or "Driver seat" greyed (master off) | greyed | greyed, line hidden | greyed |
+| `exitMode` `automatic` | usable | greyed, line hidden | usable, the backend's level |
+| `exitMode` `fixed` | usable | usable, line shown | greyed, the kept level |
+
+Picks and presses send `{"cmd":"set","id":n,"feature":"easyExit","exitMode"|"moveBack"|"saveAllAxes":…}`; a pick on
+a greyed drop-down sends nothing and the backend's value is written back.
 
 Volume acceleration (a native drop-down, `LT_DropDownMenu_1Row_2Col3070` as in Waze on cluster; items Off, Low, Medium):
 

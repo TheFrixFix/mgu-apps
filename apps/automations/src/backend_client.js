@@ -63,6 +63,16 @@ class BackendClient extends EventEmitter {
         return this._send({ cmd: 'set', id: this._nextId++, feature: 'rollerRemap', acceleration: level });
     }
 
+    /* Sends {"cmd":"set","feature":"easyExit",...fields} (exitMode, moveBack, saveAllAxes); its id, or null. */
+    setEasyExit(fields) {
+        return this._send(Object.assign({ cmd: 'set', id: this._nextId++, feature: 'easyExit' }, fields));
+    }
+
+    /* Sends {"cmd":"saveExitPosition"}: the backend reads the seat and saves it as the Fixed exit position. */
+    saveExitPosition() {
+        return this._send({ cmd: 'saveExitPosition', id: this._nextId++ });
+    }
+
     get() {
         return this._send({ cmd: 'get', id: this._nextId++ });
     }
