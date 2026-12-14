@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Automations backend: the easyExit feature module (the interface: lib/backend.js). The shell around easy exit's
+// pure core (lib/easy-exit/core.js): it runs the car helper (lib/helper.js HelperRunner, its stdout piped), feeds
+// the core every helper line, the helper's start and end, the settings and ticks, each with its wall-clock and
+// monotonic time, and carries out what the core says: lines to the helper, the state to persist, the status for
+// the app, log lines, and when to tick next. Node 8 compatible.
+'use strict';
+
+const EventEmitter = require('events');
+const fs = require('fs');
+const HelperRunner = require('./helper').HelperRunner;
+const settingsLib = require('./settings');
+const core = require('./easy-exit/core');
+
+const NAME = 'easyExit';
+// Settings version 3 (easy exit added): a file from before reads as easy exit off.
+const SINCE = 3;
+const STOP_WAIT_MS = 3000;   // the longest wait for a STOP to be answered before the helper is stopped
+
+function loadSettings(raw, fileVersion) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  r.enabled = fileVersion >= SINCE && r.enabled === true;
+  return r;
+}
+
+function parseSet() { return { patch: {} }; }
+
+function monoNow() { const t = process.hrtime(); return t[0] * 1000 + Math.floor(t[1] / 1e6); }
+
+// opts: { helper (path), args, env, stateFile, timing, log, clock: { wall(), mono() } (tests) }
+function createEasyExit(opts) {
+  const f = new EventEmitter();
+  const log = opts.log || function () {};
+  const clock = opts.clock || { wall: () => Date.now(), mono: monoNow };
+  const helper = new HelperRunner({ cmd: opts.helper, args: opts.args || [], env: opts.env, log: log, timing: opts.timing,
+    stdout: true });
+  let state = core.init(opts.core);
+  let status = { status: 'off', detail: '' };
+  let timer = null;
+  let section = { enabled: false };
+  let master = false;
+
+  function feed(input) {
+    input.wall = clock.wall();
+    input.mono = clock.mono();
+    const r = core.step(state, input);
+    state = r.state;
+    const out = r.out;
+    out.helper.forEach((line) => { if (!helper.send(line)) log('easy exit: helper not running, dropped: ' + line); });
+    out.log.forEach((l) => log('easy exit: ' + l));
+    if (out.persist !== undefined) persist(out.persist);
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (out.wakeAt !== null) timer = setTimeout(() => { timer = null; feed({ kind: 'tick' }); }, Math.max(0, out.wakeAt - input.mono));
+    const was = JSON.stringify(status);
+    status = out.status;
+    if (status.status !== 'starting' && helper.phase === 'starting') helper.markActive();
+    if (JSON.stringify(status) !== was) f.emit('change');
+    if (idleWaiters.length && !state.motion) idleWaiters.splice(0).forEach((w) => w());
+  }
+
+  // Calls cb once no move runs (the core's STOP has been answered), or after STOP_WAIT_MS at most: the helper must
+  // stay up to carry the STOP.
+  const idleWaiters = [];
+  function whenIdle(cb) {
+    if (!state.motion || !helper.child) { cb(); return; }
+    let done = false;
+    const once = () => { if (!done) { done = true; clearTimeout(t); cb(); } };
+    const t = setTimeout(() => { log('easy exit: the move did not end in time; stopping the helper anyway'); once(); }, STOP_WAIT_MS);
+    idleWaiters.push(once);
+  }
+
+  function persist(value) {
+    try {
+      if (value === null) { try { fs.unlinkSync(opts.stateFile); } catch (e) { if (e.code !== 'ENOENT') throw e; } }
+      else settingsLib.save(opts.stateFile, value);
+    } catch (e) {
+      log('easy exit: cannot write ' + opts.stateFile + ': ' + e.message);
+    }
+  }
+
+  helper.on('up', () => feed({ kind: 'helper', up: true }));
+  helper.on('down', () => feed({ kind: 'helper', up: false }));
+  helper.on('out', (line) => feed({ kind: 'line', line: line }));
+  helper.on('change', () => f.emit('change'));
+
+  function settings() { feed({ kind: 'settings', settings: section, master: master }); }
+
+  f.name = NAME;
+  f.loadSettings = loadSettings;
+  f.parseSet = parseSet;
+  f.state = (sec) => {
+    let s = status;
+    if (!sec.enabled) s = { status: 'off', detail: '' };
+    else if (helper.failing) s = { status: 'error', detail: helper.lastError };
+    return { enabled: sec.enabled, status: s.status, detail: s.detail };
+  };
+  f.apply = (sec) => {
+    section = sec;
+    master = true;
+    settings();
+    if (sec.enabled) helper.start();
+    else whenIdle(() => { if (!section.enabled) helper.stop(); });
+  };
+  f.stop = (cb) => {
+    master = false;
+    settings();
+    whenIdle(() => helper.stop(cb));
+  };
+  return f;
+}
+
+module.exports = { createEasyExit: createEasyExit, loadSettings: loadSettings };

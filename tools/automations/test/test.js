@@ -13,6 +13,7 @@ const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
 const FAKE = path.join(__dirname, 'fake-helper.js');
+const FAKE_CAR = path.join(__dirname, 'fake-car-helper.js');
 const TIMING = JSON.stringify({ backoffMinMs: 100, backoffMaxMs: 400, stableMs: 5000, errorAfter: 3, stopTimeoutMs: 500 });
 
 let passed = 0;
@@ -54,6 +55,10 @@ class Backend {
     this.modeFile = path.join(this.dir, 'mode');
     this.helperLog = path.join(this.dir, 'helper.log');
     this.flag = path.join(this.dir, 'var', 'hook-disabled');
+    this.eeState = path.join(this.dir, 'var', 'easy-exit.json');
+    this.carCtl = path.join(this.dir, 'car-ctl');
+    this.carState = path.join(this.dir, 'car-state.json');
+    this.carLog = path.join(this.dir, 'car.log');
     this.proc = opts.proc;
     this.helper = FAKE;
     this.out = '';
@@ -64,15 +69,20 @@ class Backend {
       AUTOMATIONS_SOCKET: this.sock, AUTOMATIONS_SETTINGS: this.settings, AUTOMATIONS_HELPER: this.helper, AUTOMATIONS_HOOK_FLAG: this.flag,
       AUTOMATIONS_PROC: this.proc, AUTOMATIONS_HOOK_POLL_MS: '100', AUTOMATIONS_TIMING: TIMING,
       FAKE_HELPER_MODE_FILE: this.modeFile, FAKE_HELPER_LOG: this.helperLog,
+      AUTOMATIONS_EASY_EXIT_HELPER: FAKE_CAR, AUTOMATIONS_EASY_EXIT_STATE: this.eeState,
+      FAKE_CAR_CTL: this.carCtl, FAKE_CAR_STATE: this.carState, FAKE_CAR_LOG: this.carLog,
     });
     this.p = childProcess.spawn(process.execPath, [path.join(ROOT, 'automations.js')], { env: env, stdio: ['ignore', 'ignore', 'pipe'] });
     this.p.stderr.on('data', (d) => { this.out += d; });
     this.exited = new Promise((r) => this.p.on('exit', (code, sig) => r({ code: code, sig: sig })));
     return waitFor(() => fs.existsSync(this.sock), 'socket appears');
   }
-  helperPids(kind) {
+  // The fake car (test/fake-car-helper.js): set({ cond, gear, speedKmh }) changes it; car() is what it last wrote.
+  setCar(patch) { fs.appendFileSync(this.carCtl, JSON.stringify({ set: patch }) + '\n'); }
+  car() { try { return JSON.parse(fs.readFileSync(this.carState, 'utf8')); } catch (e) { return null; } }
+  helperPids(kind, log) {
     let s = '';
-    try { s = fs.readFileSync(this.helperLog, 'utf8'); } catch (e) { return []; }
+    try { s = fs.readFileSync(log || this.helperLog, 'utf8'); } catch (e) { return []; }
     return s.split('\n').filter((l) => l.indexOf(kind + ' ') === 0).map((l) => parseInt(l.split(' ')[1], 10));
   }
   stop() {
@@ -127,7 +137,8 @@ test('first start: state sent on connect, roller off at medium, socket mode 0666
   await waitFor(() => (fs.statSync(t.b.sock).mode & 0o777) === 0o666, 'socket mode 0666');
   const c = t.client();
   await waitFor(() => c.states().length === 1, 'first state');
-  assert.deepStrictEqual(c.last(), { version: 1, master: { enabled: true, hookLoaded: true, restartNeeded: false }, rollerRemap: { enabled: false, status: 'off', detail: '', acceleration: 'medium', accelerationApplied: null } });
+  assert.deepStrictEqual(c.last(), { version: 1, master: { enabled: true, hookLoaded: true, restartNeeded: false }, rollerRemap: { enabled: false, status: 'off', detail: '', acceleration: 'medium', accelerationApplied: null },
+    easyExit: { enabled: false, status: 'off', detail: '' } });
   assert.ok(!fs.existsSync(t.b.flag), 'no flag file');
   assert.deepStrictEqual(t.b.helperPids('start'), []);
   assert.ok(!fs.existsSync(t.b.settings), 'defaults are not written until something is set');
@@ -161,7 +172,7 @@ test('version-1 settings: low becomes medium, medium and high become medium, a m
   d.send({ cmd: 'set', id: 2, feature: 'rollerRemap', enabled: true });
   await d.waitStatus('active');
   const saved = JSON.parse(fs.readFileSync(t.b.settings, 'utf8'));
-  assert.deepStrictEqual([saved.version, saved.rollerRemap], [2, { enabled: true, acceleration: 'medium' }]);
+  assert.deepStrictEqual([saved.version, saved.rollerRemap], [3, { enabled: true, acceleration: 'medium' }]);
   assert.ok(/^args \d+ --accel medium --control-stdin$/m.test(fs.readFileSync(t.b.helperLog, 'utf8')));
   await t.b.stop();
   // version 2: low is the new low, and a missing enabled is the default (off)
@@ -558,6 +569,54 @@ test('feature modules: set goes to the named feature (saved, applied); refused w
   await waitFor(() => fs.existsSync(x.flag), 'flag written');
 });
 
+// Easy exit (the process seam: wiring only; the behaviour is tested at the core seam, test/easy-exit/core-test.js).
+const COND_ENDING = 0x0c;
+const COND_RESIDING = 0x05;
+
+test('easy exit: switched on from the app, the car switches off in P, the fake seat ends 100 counts back; the app sees each state', async (t) => {
+  await t.b.start();
+  const c = t.client();
+  await waitFor(() => c.states().length === 1, 'first state');
+  c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
+  assert.deepStrictEqual(await c.reply(1), { ok: true, id: 1 });
+  await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
+  const saved = JSON.parse(fs.readFileSync(t.b.settings, 'utf8'));
+  assert.deepStrictEqual([saved.version, saved.easyExit], [3, { enabled: true }]);
+  await waitFor(() => t.b.car(), 'the fake car writes its state');
+  const before = t.b.car().seat.SLV;
+  t.b.setCar({ cond: COND_ENDING });
+  setTimeout(() => t.b.setCar({ cond: COND_RESIDING }), 240);
+  await waitFor(() => c.last().easyExit.status === 'out', 'out', 10000);
+  await sleep(300);
+  const car = t.b.car();
+  assert.ok(Math.abs(car.seat.SLV - (before - 100)) <= 10, 'fore-aft ' + before + ' -> ' + car.seat.SLV);
+  assert.strictEqual(car.jobs[car.jobs.length - 1].dir, 0, 'the last job is a STOP');
+  assert.deepStrictEqual(car.motors, [], 'no motor runs');
+  // (starting may be coalesced away: broadcasts are at most every 100 ms)
+  const seen = c.states().map((s) => s.easyExit.status).filter((x, i, a) => x !== a[i - 1]);
+  assert.deepStrictEqual(seen.slice(-3), ['ready', 'exiting', 'out'], seen.join(' '));
+  const st = JSON.parse(fs.readFileSync(t.b.eeState, 'utf8'));
+  assert.strictEqual(st.sitting.SLV, before, 'the sitting position is saved');
+});
+
+test('easy exit: settings from before version 3 read as off; off stops the car helper', async (t) => {
+  fs.mkdirSync(path.join(t.dir, 'var'));
+  fs.writeFileSync(t.b.settings, JSON.stringify({ version: 2, master: { enabled: true }, easyExit: { enabled: true } }));
+  await t.b.start();
+  const c = t.client();
+  await waitFor(() => c.states().length === 1, 'first state');
+  assert.deepStrictEqual(c.last().easyExit, { enabled: false, status: 'off', detail: '' });
+  assert.deepStrictEqual(t.b.helperPids('start', t.b.carLog), [], 'no car helper while off');
+  c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
+  await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
+  const pid = t.b.helperPids('start', t.b.carLog)[0];
+  c.send({ cmd: 'set', id: 2, feature: 'easyExit', enabled: false });
+  await waitFor(() => c.last().easyExit.status === 'off', 'off');
+  await waitFor(() => !alive(pid), 'car helper stopped');
+  c.send({ cmd: 'set', id: 3, feature: 'easyExit', enabled: 'yes' });
+  assert.strictEqual((await c.reply(3)).error, 'enabled must be true or false');
+});
+
 async function main() {
   const only = process.argv[2];
   for (const tc of tests) {
@@ -584,7 +643,7 @@ async function main() {
         if (b.p.exitCode === null && b.p.signalCode === null) b.p.kill('SIGKILL');
         await b.exited;
       }
-      b.helperPids('start').forEach((pid) => { if (alive(pid)) process.kill(pid, 'SIGKILL'); });
+      b.helperPids('start').concat(b.helperPids('start', b.carLog)).forEach((pid) => { if (alive(pid)) process.kill(pid, 'SIGKILL'); });
       rmrf(dir);
     }
   }

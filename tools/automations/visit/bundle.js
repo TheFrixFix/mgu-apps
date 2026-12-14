@@ -26,6 +26,12 @@ const FILES = [   // installed path under versions/<v>/, source, mode
   ['lib/server.js', path.join(TOOL, 'lib/server.js'), '0644'],
   ['lib/backend.js', path.join(TOOL, 'lib/backend.js'), '0644'],
   ['lib/roller-remap.js', path.join(TOOL, 'lib/roller-remap.js'), '0644'],
+  ['lib/easy-exit.js', path.join(TOOL, 'lib/easy-exit.js'), '0644'],
+  ['lib/easy-exit/core.js', path.join(TOOL, 'lib/easy-exit/core.js'), '0644'],
+  ['lib/easy-exit/protocol.js', path.join(TOOL, 'lib/easy-exit/protocol.js'), '0644'],
+  ['lib/easy-exit/signals.js', path.join(TOOL, 'lib/easy-exit/signals.js'), '0644'],
+  ['lib/easy-exit/link.js', path.join(TOOL, 'lib/easy-exit/link.js'), '0644'],
+  ['lib/easy-exit/motion.js', path.join(TOOL, 'lib/easy-exit/motion.js'), '0644'],
 ];
 const ETC = [
   ['automations-hook-guard.service', path.join(TOOL, 'preload/automations-hook-guard.service')],

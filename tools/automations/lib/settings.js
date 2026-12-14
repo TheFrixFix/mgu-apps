@@ -9,7 +9,8 @@ const path = require('path');
 // The file: { version, master: { enabled }, <feature name>: <its section>, ... }. Each feature module reads its own
 // section (loadSettings, lib/backend.js); this file owns only the version and the master switch.
 // Settings version 2 (service 0.1.2, 2026-12-14): the roller's levels were renamed (lib/roller-remap.js).
-const VERSION = 2;
+// Settings version 3: easy exit added (lib/easy-exit.js); a file from before reads as easy exit off.
+const VERSION = 3;
 
 function fresh(features) {
   const s = { version: VERSION, master: { enabled: true } };

@@ -14,7 +14,7 @@ The contract between the **Automations app** (`apps/automations/`, the iDrive UI
 On connect, and to every client after any change (coalesced, at most every 100 ms), the **whole state**:
 
 ```json
-{"state":{"version":1,"master":{"enabled":true,"hookLoaded":true,"restartNeeded":false},"rollerRemap":{"enabled":true,"status":"active","detail":"","acceleration":"medium","accelerationApplied":"medium"}}}
+{"state":{"version":1,"master":{"enabled":true,"hookLoaded":true,"restartNeeded":false},"rollerRemap":{"enabled":true,"status":"active","detail":"","acceleration":"medium","accelerationApplied":"medium"},"easyExit":{"enabled":true,"status":"ready","detail":""}}}
 ```
 
 | Field | Meaning |
@@ -29,7 +29,11 @@ On connect, and to every client after any change (coalesced, at most every 100 m
 | `rollerRemap.acceleration` | the user's acceleration level for the roller's volume steps, persisted: `off`, `low` or `medium` (default; also for a settings file without it or with an unknown level). Since service 0.1.2: `medium` is the curve picked on the car at visit 5, which 0.1.1 called `low`; `low` is gentler; there is no `high` (0.1.1's `low`, `medium` and `high` in a saved file read as `medium`). What each level does: `native/roller-remap/src/accel.h` and the workspace's `car-docs/steering-wheel-remap.md` |
 | `rollerRemap.accelerationApplied` | the level the running helper last confirmed (its `acceleration LEVEL` log line), or `null` while no helper runs. Differs from `acceleration` only for the moment a change takes to reach the helper |
 
-`status` values:
+| `easyExit.enabled` | the user's setting for easy exit, persisted. Default off; a settings file from before settings version 3 (service before easy exit) reads as off |
+| `easyExit.status` | what easy exit is doing, below |
+| `easyExit.detail` | short English text for logs; may be empty |
+
+`rollerRemap.status` values:
 
 | Value | Meaning | App shows |
 |---|---|---|
@@ -39,6 +43,19 @@ On connect, and to every client after any change (coalesced, at most every 100 m
 | `active` | enabled, helper running and the AudioManager available | checkbox on |
 | `no-hook` | enabled, but the HMI hook isn't loaded (not installed, or turned off by the boot guard): the roller is unchanged | checkbox on, status "Needs a head-unit restart" |
 | `error` | enabled, helper keeps failing (`detail` says why) | checkbox on, status "Not working" |
+
+`easyExit.status` values (the spec's states; more come with the later easy exit tickets: returning, blocked, fault,
+the Disabled reasons):
+
+| Value | Meaning | App shows (Easy exit page, status line) |
+|---|---|---|
+| `off` | disabled by the user; its car helper stopped | checkbox off, no status |
+| `master-off` | the master switch is off | checkbox greyed, "Automations are off" |
+| `starting` | on; the car helper is starting or hasn't confirmed its subscriptions yet | "Starting…" |
+| `error` | on; the car helper keeps failing (`detail` says why; also while the helper binary is missing) | "Not working" |
+| `ready` | on, waiting: switching the car off while it stands in P moves the seat back | "Ready" |
+| `exiting` | the seat is moving back | "Moving out" |
+| `out` | the seat is in its exit position (the sitting position is kept) | "Out" |
 
 Replies to commands:
 
@@ -54,6 +71,7 @@ Replies to commands:
 {"cmd":"set","id":2,"feature":"rollerRemap","enabled":false}
 {"cmd":"set","id":3,"feature":"master","enabled":false}
 {"cmd":"set","id":4,"feature":"rollerRemap","acceleration":"low"}
+{"cmd":"set","id":5,"feature":"easyExit","enabled":true}
 ```
 
 - `id` is optional, echoed in the reply.
@@ -92,3 +110,41 @@ below hold for every feature alike, and a new feature adds its own key and its o
 - **Acceleration changed while the helper runs:** the backend writes `accel <level>` to the helper's stdin; the helper switches at once (no restart) and logs `acceleration <level>`, which becomes `accelerationApplied`.
 - **Off:** stops the helper (SIGTERM). Its socket disappears, and the HMI hook passes roller turns to the HMI again: **no HMI restart is needed either way.**
 - **`no-hook`:** the hook is loaded when `/proc/<HmiMain3D pid>/maps` lists `libroller-remap-hook.so`.
+
+## How the backend carries out `easyExit`
+
+- **On:** runs the car helper (`AUTOMATIONS_EASY_EXIT_HELPER`; the native one is ticket 09 of the workspace's
+  `.scratch/easy-exit/`) and feeds easy exit's pure core (`tools/automations/lib/easy-exit/core.js`) with what it
+  says. When the car is switched off (VehicleCondition from ready or driving to ending or residing) while it stands
+  (gear P and the last speed heard under 0.5 km/h), the driver's seat moves back 100 counts fore-aft, steered by
+  position; every move ends with a STOP and has a deadline. Auto start/stop keeps the condition at driving and
+  never triggers it. Where the driver sat and where the seat ended are saved in
+  `/var/opt/automations/easy-exit.json` (atomically) when the exit finishes.
+- **Off:** stops a running move (STOP), then the helper.
+- Settings: `easyExit: { "enabled": bool }` in `settings.json`, settings version 3.
+
+## Easy exit: the helper's line protocol
+
+Between the backend and its car helper: the helper's **stdin** takes requests, its **stdout** carries answers and
+events, one per line; its stderr is for log lines only. IDs are hex with `0x`; payloads hex without, `-` for empty.
+Every request has a decimal id, repeated in its answer; answers may come in any order, events at any time between.
+
+| Backend → helper | Answer |
+|---|---|
+| `sub <id> <svc> <inst> <major> <eventgroup> <event>...` | `ok <id>` once subscribed (current values then follow as events), or `error <id> <text>` |
+| `call <id> <svc> <inst> <method> <major> <hex\|-> [urgent]` | `ok <id> <reply hex\|->` or `error <id> <text>` (`error <id> service 0xb513.1 not there`, `no reply`) |
+
+| Helper → backend (unasked) | |
+|---|---|
+| `ev <svc> <event> <hex>` | an event, e.g. `ev 0x1531 0x8002 0a001112020a02` |
+
+- **`urgent`:** the helper sends this call before every request it still holds (a STOP must never wait behind other
+  traffic); the backend may send it while another call is in flight.
+- **The seat module** is reached through the diagnostic gateway: `call <id> 0xf8a6 128 1 1 <request>` (the `ok`
+  only says the request went out), the module's answer comes as `ev 0xf8a6 0x8001 <answer>`. The core keeps one
+  diagnostic request in flight (urgent STOPs aside) and matches answers by unit, service and echoed bytes. Frames:
+  `tools/automations/lib/easy-exit/protocol.js`, and the workspace's `car-docs/seat-module.md`.
+- **What the core subscribes to:** `0x1531 1 1 2 0x8002` (VehicleCondition), `0x1536 1 1 4 0x8004` (gear),
+  `0xb519 1 1 1 0x8008 0x803e` (speed, parking brake), `0xf8a6 128 1 1 0x8001` (the gateway's answers).
+- Close to `hmictl serve`'s lines (the workspace bench speaks those), plus request ids and `urgent`.
+- The process ending counts as every request failing; the backend restarts it with backoff and subscribes again.

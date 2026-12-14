@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Automations backend: a root service behind the Automations app (docs/automations-protocol.md).
 // This file only wires things up: the features are modules (lib/backend.js says the interface; rollerRemap:
-// lib/roller-remap.js), lib/backend.js runs the settings, the master switch and the features, lib/server.js is the
+// lib/roller-remap.js; easyExit: lib/easy-exit.js), lib/backend.js runs the settings, the master switch and the features, lib/server.js is the
 // socket. Runs on the head unit's Node 8.16.2.
 //
 // Environment (defaults are the head unit's paths):
@@ -13,6 +13,8 @@
 //   AUTOMATIONS_PROC       /proc root (tests)        /proc
 //   AUTOMATIONS_HOOK_POLL_MS  how often the HMI's maps are read   5000
 //   AUTOMATIONS_TIMING     JSON, overrides lib/helper.js DEFAULTS (tests)
+//   AUTOMATIONS_EASY_EXIT_HELPER  easy exit's car helper  <this folder>/easy-exit-helper (ticket 09 builds it)
+//   AUTOMATIONS_EASY_EXIT_STATE   easy exit's saved state /var/opt/automations/easy-exit.json
 'use strict';
 
 const path = require('path');
@@ -20,6 +22,7 @@ const Backend = require('./lib/backend').Backend;
 const HookWatcher = require('./lib/hook').HookWatcher;
 const ControlServer = require('./lib/server').ControlServer;
 const createRollerRemap = require('./lib/roller-remap').createRollerRemap;
+const createEasyExit = require('./lib/easy-exit').createEasyExit;
 
 const env = process.env;
 const cfg = {
@@ -30,6 +33,8 @@ const cfg = {
   proc: env.AUTOMATIONS_PROC || '/proc',
   hookPollMs: parseInt(env.AUTOMATIONS_HOOK_POLL_MS, 10) || 5000,
   timing: env.AUTOMATIONS_TIMING ? JSON.parse(env.AUTOMATIONS_TIMING) : {},
+  easyExitHelper: env.AUTOMATIONS_EASY_EXIT_HELPER || path.join(__dirname, 'easy-exit-helper'),
+  easyExitState: env.AUTOMATIONS_EASY_EXIT_STATE || '/var/opt/automations/easy-exit.json',
 };
 
 function log(s) { process.stderr.write('automations: ' + s + '\n'); }
@@ -42,6 +47,7 @@ if (env.AUTOMATIONS_HELPER_SOCKET) helperEnv.ROLLER_REMAP_SOCKET = env.AUTOMATIO
 
 const features = [
   createRollerRemap({ helper: cfg.helper, env: helperEnv, hook: hook, timing: cfg.timing, log: log }),
+  createEasyExit({ helper: cfg.easyExitHelper, env: env, stateFile: cfg.easyExitState, timing: cfg.timing, log: log }),
 ];
 const backend = new Backend({ settingsFile: cfg.settings, flagFile: cfg.flag, hook: hook, features: features, log: log });
 const server = new ControlServer({ socketPath: cfg.socket, log: log,

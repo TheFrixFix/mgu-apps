@@ -16,6 +16,12 @@
     { "path": "lib/server.js", "from": "lib/server.js", "mode": "0644" },
     { "path": "lib/backend.js", "from": "lib/backend.js", "mode": "0644" },
     { "path": "lib/roller-remap.js", "from": "lib/roller-remap.js", "mode": "0644" },
+    { "path": "lib/easy-exit.js", "from": "lib/easy-exit.js", "mode": "0644" },
+    { "path": "lib/easy-exit/core.js", "from": "lib/easy-exit/core.js", "mode": "0644" },
+    { "path": "lib/easy-exit/protocol.js", "from": "lib/easy-exit/protocol.js", "mode": "0644" },
+    { "path": "lib/easy-exit/signals.js", "from": "lib/easy-exit/signals.js", "mode": "0644" },
+    { "path": "lib/easy-exit/link.js", "from": "lib/easy-exit/link.js", "mode": "0644" },
+    { "path": "lib/easy-exit/motion.js", "from": "lib/easy-exit/motion.js", "mode": "0644" },
     { "path": "roller-remap-helper", "from": "prebuilt/roller-remap-helper", "mode": "0755" }
   ],
   "units": [
