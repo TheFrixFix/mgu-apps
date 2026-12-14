@@ -8,8 +8,13 @@ const path = require('path');
 
 // rollerRemap.acceleration: the roller's volume acceleration (native/roller-remap/src/accel.h), one of LEVELS.
 const LEVELS = ['off', 'low', 'medium', 'high'];
-const DEFAULT_ACCELERATION = 'medium';
-const DEFAULTS = { version: 1, master: { enabled: true }, rollerRemap: { enabled: false, acceleration: DEFAULT_ACCELERATION } };
+// Low: the level the user picked on the car (visit 5, 2026-12-14; Medium felt a little too sensitive).
+const DEFAULT_ACCELERATION = 'low';
+// rollerRemap on by default: TEMPORARY, while the Automations app can't open its page (the workspace's
+// .scratch/steering-roller-remap/issues/12-app-stuck-loading.md), so a fresh install works without it.
+// Back to off once the app can switch it. A saved false is still honoured.
+const DEFAULT_ROLLER_ENABLED = true;
+const DEFAULTS = { version: 1, master: { enabled: true }, rollerRemap: { enabled: DEFAULT_ROLLER_ENABLED, acceleration: DEFAULT_ACCELERATION } };
 
 function mkdirp(dir) {
   if (fs.existsSync(dir)) return;
@@ -35,7 +40,8 @@ function load(file, log) {
   }
   if (!s || typeof s !== 'object' || Array.isArray(s)) s = {};
   if (!s.rollerRemap || typeof s.rollerRemap !== 'object') s.rollerRemap = {};
-  s.rollerRemap.enabled = s.rollerRemap.enabled === true;
+  // missing (a file from before, or never set): the default; otherwise only a real true is on
+  s.rollerRemap.enabled = s.rollerRemap.enabled === undefined ? DEFAULT_ROLLER_ENABLED : s.rollerRemap.enabled === true;
   // files from before acceleration, or with a level this version doesn't know: the default
   if (LEVELS.indexOf(s.rollerRemap.acceleration) < 0) s.rollerRemap.acceleration = DEFAULT_ACCELERATION;
   // files from before the master switch have no master: on
@@ -88,4 +94,4 @@ function syncDir(dir) {
 }
 
 module.exports = { load: load, save: save, writeFlag: writeFlag, removeFlag: removeFlag, mkdirp: mkdirp, DEFAULTS: DEFAULTS,
-  LEVELS: LEVELS, DEFAULT_ACCELERATION: DEFAULT_ACCELERATION };
+  LEVELS: LEVELS, DEFAULT_ACCELERATION: DEFAULT_ACCELERATION, DEFAULT_ROLLER_ENABLED: DEFAULT_ROLLER_ENABLED };

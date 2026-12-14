@@ -4,14 +4,17 @@
 The root service behind the Automations app (`apps/automations/`). It serves the control socket of
 [`docs/automations-protocol.md`](../../docs/automations-protocol.md) and carries out the **master switch** and its one feature,
 `rollerRemap`: while on, it runs `roller-remap-helper` (`native/roller-remap/`) as a child process, with the user's
-volume acceleration level (`rollerRemap.acceleration`: off, low, medium (default), high).
+volume acceleration level (`rollerRemap.acceleration`: off, low (default), medium, high).
+
+**For now `rollerRemap` is on by default** (since 0.1.1): a fresh install works without the app, whose page can't
+open yet. A saved `false` is honoured. Back to off once the app can switch it (`lib/settings.js`, `DEFAULT_ROLLER_ENABLED`).
 
 Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
 
 - `automations.js`: entry point, config from the environment (see its header), status, SIGTERM.
 - `lib/settings.js`: `settings.json` (on the car `/var/opt/automations/settings.json`), written atomically
-  (temp file, fsync, rename, fsync of the folder); unknown fields are kept; a broken file means defaults (off);
-  a missing or unknown `rollerRemap.acceleration` means `medium`.
+  (temp file, fsync, rename, fsync of the folder); unknown fields are kept; a broken file means defaults (on, low,
+  for now); a missing `rollerRemap.enabled` means on (for now), a missing or unknown `rollerRemap.acceleration` means `low`.
 - `lib/server.js`: `/run/automations/ctl.sock`, mode 0666, newline-delimited JSON, state on connect and after
   every change (coalesced to one per 100 ms).
 - `lib/helper.js`: runs the helper, restarts it with backoff (1 s doubling to 30 s; reset after 30 s up or once it

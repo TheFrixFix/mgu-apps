@@ -23,10 +23,10 @@ On connect, and to every client after any change (coalesced, at most every 100 m
 | `master.hookLoaded` | the HMI hook is loaded right now (`/proc/<HmiMain3D pid>/maps` lists `libroller-remap-hook.so`) |
 | `master.restartNeeded` | `master.enabled && !master.hookLoaded`: on, but the hook isn't loaded yet (installed since the last head-unit start, or left out by its boot guard). Off with the hook loaded needs no restart: the hook passes everything on |
 | `version` | protocol version, `1` |
-| `rollerRemap.enabled` | the user's setting, persisted by the backend (survives restarts) |
+| `rollerRemap.enabled` | the user's setting, persisted by the backend (survives restarts). **Default on for now** (service 0.1.1, while the app can't open its page): no settings file, or a file without it, means on; a saved `false` stays off |
 | `rollerRemap.status` | what is actually happening, below |
 | `rollerRemap.detail` | short English text for logs or a status line; may be empty |
-| `rollerRemap.acceleration` | the user's acceleration level for the roller's volume steps, persisted: `off`, `low`, `medium` (default; also for a settings file without it or with an unknown level) or `high`. What each level does: `native/roller-remap/src/accel.h` and the workspace's `car-docs/steering-wheel-remap.md` |
+| `rollerRemap.acceleration` | the user's acceleration level for the roller's volume steps, persisted: `off`, `low` (default since service 0.1.1, the level picked on the car; also for a settings file without it or with an unknown level), `medium` or `high`. What each level does: `native/roller-remap/src/accel.h` and the workspace's `car-docs/steering-wheel-remap.md` |
 | `rollerRemap.accelerationApplied` | the level the running helper last confirmed (its `acceleration LEVEL` log line), or `null` while no helper runs. Differs from `acceleration` only for the moment a change takes to reach the helper |
 
 `status` values:
