@@ -146,7 +146,7 @@ copied to the unit first.
 - `bundle.js` (Mac): builds `out/automations-visit.js` (git-ignored), `install.js` with every file inside (base64,
   sha256). Run after `native/roller-remap/build.sh`.
 - `install.js` (runs on the unit, `hu 'node - <cmd>' < out/automations-visit.js`): `check` (read-only), `install`
-  and `uninstall` (dry runs; `--go` writes), `status`. Writes 19 paths: the Store's layout under
+  and `uninstall` (dry runs; `--go` writes), `status`. Writes 26 paths: the Store's layout under
   `/var/opt/automations/` (`versions/0.1.0/`, `current`, `visit-manifest.json`) and the three preload units under
   `/etc/systemd/system/` (`/` read-write only for those). Leaves out recmgr's and the crash handler's lists,
   mgu-deploy's state and drop-ins, enable links, and any `systemctl` reload/start/stop. Uninstall removes exactly the
