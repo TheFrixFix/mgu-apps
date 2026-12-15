@@ -115,12 +115,14 @@ test('a second switch-off while out moves nothing more', () => {
   assert.strictEqual(h.persists.length, 1);
 });
 
-test('a seat that does not move (stuck), with the no-progress rule off: the move ends at its deadline with a STOP; ' +
-  'nothing runs on', () => {
+test('a seat that does not move (stuck), with the no-progress rule off: each try ends at its deadline with a ' +
+  'STOP; nothing runs on; Fault after the third', () => {
   const h = standingInP({ core: { motion: { stallCounts: 0 } },
     car: { car: { cond: DRIVING, gear: P, speedKmh: 0 }, rates: { SLV: [0, 0] } } });
   switchOffAt(h, 1000);
-  h.run(20000);
+  h.run(60000);
+  assert.ok(/^fault: deadline/.test(h.status), h.status);
+  assert.strictEqual(tries(h).length, 3);
   const stops = h.car.jobs.filter((j) => j.dir === 0);
   assert.ok(stops.length >= 1, 'a STOP');
   // the deadline: 3 s plus the distance at 30 counts/s
@@ -128,16 +130,6 @@ test('a seat that does not move (stuck), with the no-progress rule off: the move
   assertMotorsStopped(h);
   assert.notStrictEqual(h.statuses[h.statuses.length - 1], 'exiting');
   assert.ok(h.logs.some((l) => /deadline/.test(l)), h.logs.join('\n'));
-});
-
-test('the module never answers: nothing moves, the exit gives up and easy exit is ready again', () => {
-  const h = standingInP({ car: { car: { cond: DRIVING, gear: P, speedKmh: 0 }, silentGateway: true } });
-  switchOffAt(h, 1000);
-  h.run(15000);
-  assert.deepStrictEqual(h.car.jobs, []);
-  assert.deepStrictEqual(h.statuses, ['starting', 'ready', 'exiting', 'ready']);
-  assert.deepStrictEqual(h.persists, []);
-  assert.strictEqual(h.wakeAt, null, 'nothing left waiting');
 });
 
 test('easy exit switched off during the exit: the seat stops at once (STOP), the positions are kept', () => {
@@ -165,6 +157,9 @@ test('a STOP goes out at once beside a request in flight (urgent); no motor runs
 });
 
 // --- interruptions and faults (ticket 06) ------------------------------------------------------------------------
+
+// Each try of a move, as the time it opened the extended session: [t].
+function tries(h) { return h.sent.filter((x) => / f26d10000001000000010300( |$)/.test(x.line)).map((x) => x.t); }
 
 // The first STOP the module got at or after t.
 function stopAfter(h, t) { return h.car.jobs.filter((j) => j.dir === 0 && j.t >= t)[0]; }
@@ -370,6 +365,73 @@ test('return while driving never moves rearward; what is left runs at the next s
   assert.ok(Math.abs(h.seat().SLV - 33000) <= TOLERANCE, 'returned to 33000: ' + h.seat().SLV);
   assert.strictEqual(h.status, 'ready');
   assertMotorsStopped(h);
+});
+
+test('Fault: the module never answers: the exit is tried three times, then Fault with its reason; no automatic ' +
+  'move until the next switch-on, which clears it', () => {
+  const h = standingInPBuckled({ car: { car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 1, doorDR: 0 }, silentGateway: true } });
+  switchOffAt(h, 1000);
+  h.run(20000);
+  assert.deepStrictEqual(h.statuses, ['starting', 'ready', 'exiting', 'fault']);
+  assert.ok(/^fault: .*session/.test(h.status), 'the reason: ' + h.status);
+  assert.strictEqual(tries(h).length, 3, 'three tries: ' + tries(h));
+  assert.deepStrictEqual(h.persists, [], 'nothing moved: nothing to keep');
+  // in Fault: a working module, the driver gets out and back in, buckles, switches off: nothing moves
+  h.at(21000, () => { h.car.o.silentGateway = false; });
+  h.at(22000, () => h.car.set({ beltDR: 0, doorDR: 1 }, h.t));
+  h.at(24000, () => h.car.set({ doorDR: 0 }, h.t));
+  h.at(25000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(30000);
+  assert.deepStrictEqual(h.car.jobs, [], 'no move while Fault');
+  assert.ok(/^fault/.test(h.status));
+  // the next switch-on clears it; the next switch-off exits again
+  h.at(31000, () => h.car.set({ cond: READY }, h.t));
+  h.at(31500, () => h.car.set({ cond: DRIVING }, h.t));
+  h.run(33000);
+  assert.strictEqual(h.status, 'ready');
+  switchOffAt(h, 34000);
+  h.run(45000);
+  assert.strictEqual(h.status, 'out');
+  assert.ok(Math.abs(h.seat().SLV - 32800) <= TOLERANCE, 'out: ' + h.seat().SLV);
+  assert.strictEqual(h.wakeAt, null, 'nothing left waiting');
+});
+
+test('Fault: a stalled height motor (not an end stop): three tries, Fault; the seat is not driven again', () => {
+  const h = standingInP({ settings: { exitMode: 'fixed', exitPosition: { SLV: 33000, SHV: 32400 } },
+    car: { car: { cond: DRIVING, gear: P, speedKmh: 0 }, rates: { SHV: [0, 0] } } });
+  switchOffAt(h, 1000);
+  h.run(30000);
+  assert.ok(/^fault: .*stalled: SHV/.test(h.status), h.status);
+  assert.strictEqual(tries(h).length, 3, 'three tries: ' + tries(h));
+  assertMotorsStopped(h);
+});
+
+test('Fault: a failed return keeps the sitting position; three in a row, Fault; the switch-on clears it to Out ' +
+  '(that switch-on returns nothing); the next buckle returns the seat', () => {
+  const h = outReady();
+  h.at(21000, () => { h.car.o.silentGateway = true; });
+  h.at(25000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(40000);
+  assert.ok(/^fault/.test(h.status), h.status);
+  h.at(41000, () => { h.car.o.silentGateway = false; });
+  h.at(42000, () => h.car.set({ cond: READY }, h.t));
+  h.run(46000);
+  assert.strictEqual(h.status, 'out');
+  assert.ok(h.car.jobs.every((j) => j.t < 9000), 'nothing moved since the exit');
+  h.at(47000, () => h.car.set({ beltDR: 0 }, h.t));
+  h.at(48000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(60000);
+  assert.ok(Math.abs(h.seat().SLV - 33000) <= TOLERANCE, 'returned: ' + h.seat().SLV);
+  assert.strictEqual(h.status, 'ready');
+});
+
+test('Fault: two failed tries and then a good one is no Fault; the count starts over', () => {
+  const h = standingInP({ car: { car: { cond: DRIVING, gear: P, speedKmh: 0 }, silentGateway: true } });
+  switchOffAt(h, 1000);
+  h.at(6500, () => { h.car.o.silentGateway = false; });      // during the second try (its request lost)
+  h.run(20000);
+  assert.strictEqual(h.status, 'out');
+  assert.ok(Math.abs(h.seat().SLV - 32800) <= TOLERANCE, 'out: ' + h.seat().SLV);
 });
 
 // --- the return (ticket 03) -------------------------------------------------------------------------------------

@@ -51,6 +51,7 @@ const WAKE_JUMP_MS = 1000;
 // An axis further than this from both where the exit left it and where the driver sat has been moved while out
 // (D14, D22): the seat switch, a memory recall or someone else. The fold returns exactly (car-docs/vehicle-signals.md)
 const MOVED_COUNTS = 10;
+const MAX_FAILURES = 3;   // failed moves in a row before Fault (D25)
 
 function validPosition(p) {
   return !!p && typeof p === 'object' && P.AXES.every((a) => p[a] === undefined ||
@@ -92,6 +93,9 @@ function init(opts) {
     motion: null,
     moving: null,         // what the running move is: 'exit' | 'return'
     resume: false,        // Out with the rearward rest of a return left for the next standstill (D17)
+    exitTargets: null,    // where the running exit goes (a try again goes to the same place)
+    failures: 0,          // failed moves in a row (D25)
+    faultWhy: '',
     learned: {},          // speed and coast per axis and direction (lib/easy-exit/motion.js); kept while running
     sitting: saved.sitting,  // where the driver sat, kept from the exit until the return
     out: saved.out,          // where the exit left the seat
@@ -107,6 +111,7 @@ function status(s) {
   if (!s.settings.enabled) return { status: 'off', detail: '' };
   if (!s.master) return { status: 'master-off', detail: '' };
   if (!linkReady(s) && s.phase === 'idle') return { status: 'starting', detail: s.subError };
+  if (s.phase === 'fault') return { status: 'fault', detail: s.faultWhy };
   const map = { idle: 'ready', exiting: 'exiting', out: 'out', returning: 'returning', disabled: 'off' };
   return { status: map[s.phase], detail: s.phase === 'out' && s.resume ? 'returns at the next standstill' : '' };
 }
@@ -178,6 +183,8 @@ function onSettings(s, ctx, input) {
   s.master = input.master !== false;
   if (enabled(s) && s.phase === 'disabled') {
     s.phase = s.sitting ? 'out' : 'idle';
+    s.failures = 0;
+    s.faultWhy = '';
   } else if (!enabled(s) && s.phase !== 'disabled') {
     // any -> Disabled: stop if moving; keep the sitting and out positions
     if (s.motion) motion.abort(s.motion, s.link, ctx, 'disabled');
@@ -249,6 +256,14 @@ function answers(s, ctx, list) {
 }
 
 function onEdge(s, ctx, e) {
+  if (e.type === 'switched-on' && s.phase === 'fault') {
+    // Fault -> Idle, or Out (D25): this switch-on only clears it; the return waits for the next event
+    ctx.log('switched on: the fault is cleared');
+    s.phase = s.sitting ? 'out' : 'idle';
+    s.failures = 0;
+    s.faultWhy = '';
+    return;
+  }
   if (e.type === 'switched-on' && s.phase === 'exiting' && s.motion) {
     // Exiting -> Out (D13): stop; the sitting position is kept
     ctx.log('switched on during the exit: stop');
@@ -273,7 +288,12 @@ function onEdge(s, ctx, e) {
   if (!targets) { ctx.log('switched off while standing: Fixed, but no exit position saved: no exit'); return; }
   ctx.log('switched off while standing: exit');
   s.phase = 'exiting';
-  s.motion = motion.start(s.link, ctx, targets, s.opts.motion, s.learned);
+  s.exitTargets = targets;
+  startExit(s, ctx);
+}
+
+function startExit(s, ctx) {
+  s.motion = motion.start(s.link, ctx, s.exitTargets, s.opts.motion, s.learned);
   s.moving = 'exit';
 }
 
@@ -305,11 +325,11 @@ function onReturnEvent(s, ctx, e) {
 // about to start: an axis that is neither where the exit left it nor where the driver sat has been moved while
 // out, and nothing moves. A fold returns to one of the two (car-docs/vehicle-signals.md: exactly back, or after
 // an exit to the fore-aft position from before it; Comfort's bug 019), so it never cancels the return.
-function startReturn(s, ctx) {
+function startReturn(s, ctx, again) {
   s.phase = 'returning';
   const targets = {};
   let only = null;
-  if (!returnIfMoved(s) && s.out) {
+  if (!returnIfMoved(s) && s.out && !again) {
     only = { at: {}, counts: MOVED_COUNTS };
     P.AXES.forEach((a) => { if (s.sitting[a] !== undefined && s.out[a] !== undefined) only.at[a] = [s.out[a], s.sitting[a]]; });
   }
@@ -341,12 +361,18 @@ function movedOut(s, ctx, pos) {
   ctx.out.persist = toSave(s);
 }
 
+// A move that failed (not one stopped on purpose, nor a return that found the seat moved) counts towards Fault
+// (D25): it is tried again at once, and three in a row put easy exit into Fault. A move that finishes starts the
+// count over.
 function moveDone(s, ctx, r) {
   const moving = s.moving;
   s.motion = null;
   s.moving = null;
   if (r.learned) s.learned = r.learned;
-  ctx.log('move ' + (r.ok ? 'done' : 'failed: ' + r.why) + ' at ' + JSON.stringify(r.pos));
+  ctx.log('move ' + (r.ok ? 'done' : (r.aborted ? 'stopped: ' : 'failed: ') + r.why) + ' at ' + JSON.stringify(r.pos));
+  const failed = !r.ok && !r.aborted;
+  if (r.ok && !r.held.length && !r.notAt) s.failures = 0;
+  if (failed) s.failures++;
   if (moving === 'return') {
     if (s.phase !== 'returning') return;     // stopped (disabled): the sitting position is kept
     if (r.notAt) {
@@ -361,6 +387,11 @@ function moveDone(s, ctx, r) {
       // Returning -> Idle (D21, D22): the driver took over and the seat stays where they put it
       ctx.log('the seat switch during the return, "return even if the seat was moved" off: stays');
       dropSitting(s, ctx);
+    } else if (failed) {
+      movedOut(s, ctx, r.pos);
+      if (fault(s, ctx, r.why)) return;
+      ctx.log('the return failed (' + s.failures + ' in a row): again');
+      startReturn(s, ctx, true);
     } else {
       // Returning -> Out: the door opened, the seat switch, or the car no longer stands with only rearward drives
       // left; the sitting position is kept, the out position is where the seat stopped
@@ -374,17 +405,42 @@ function moveDone(s, ctx, r) {
     }
     return;
   }
-  if (r.from.SLV === undefined) {
+  // the exit: the sitting position is where the first try found the seat
+  if (r.from.SLV !== undefined && !s.sitting) {
+    s.sitting = r.from;
+    // a try again goes to the same place, not again as far from wherever the seat stopped
+    P.AXES.forEach((a) => {
+      const t = s.exitTargets[a];
+      if (t && t.by !== undefined && r.from[a] !== undefined) s.exitTargets[a] = { to: r.from[a] + t.by };
+    });
+  }
+  if (s.sitting && r.from.SLV !== undefined) s.out = Object.assign({}, s.out, r.pos);
+  if (s.phase === 'exiting' && failed) {
+    if (fault(s, ctx, r.why)) { if (s.sitting) ctx.out.persist = toSave(s); return; }
+    if (isStanding(s, ctx)) {
+      ctx.log('the exit failed (' + s.failures + ' in a row): again');
+      startExit(s, ctx);
+      return;
+    }
+  }
+  if (s.phase !== 'exiting' && s.phase !== 'disabled') return;
+  if (!s.sitting) {
     // nothing moved: the sitting position was never read
     if (s.phase === 'exiting') s.phase = 'idle';
     return;
   }
-  if (s.phase === 'exiting' || s.phase === 'disabled') {
-    s.sitting = r.from;
-    s.out = r.pos;
-    if (s.phase === 'exiting') s.phase = 'out';
-    ctx.out.persist = toSave(s);
-  }
+  if (s.phase === 'exiting') s.phase = 'out';
+  ctx.out.persist = toSave(s);
+}
+
+// Three failed moves in a row: Fault (D25), no automatic move until the next switch-on. -> whether it is.
+function fault(s, ctx, why) {
+  if (s.failures < MAX_FAILURES) return false;
+  ctx.log('fault: ' + s.failures + ' failed moves in a row (' + why + '): no automatic move until the next switch-on');
+  s.phase = 'fault';
+  s.faultWhy = why;
+  s.resume = false;
+  return true;
 }
 
 module.exports = { init: init, step: step, MOVE_BACK: MOVE_BACK, DEFAULT_MOVE_BACK: DEFAULT_MOVE_BACK };
