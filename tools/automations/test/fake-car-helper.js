@@ -5,12 +5,15 @@
 // simulated car of test/easy-exit/sim-car.js in real time.
 //
 // Environment (all optional):
-//   FAKE_CAR_CTL    a file the test appends JSON lines to: {"set":{"cond":12}} changes the car (sim-car set())
+//   FAKE_CAR_CTL    a file the test appends JSON lines to: {"set":{"cond":12}} changes the car (sim-car set());
+//                   {"driveTo":{"axis":"SLV","to":32600}} or {"seatSwitch":{"axis":"SHV","dir":1,"ms":500}}
+//                   moves the seat by itself (sim-car driveTo()/seatSwitch())
 //   FAKE_CAR_STATE  where it writes what the car does, as JSON, whenever that changes:
 //                   { seat: { SLV, ... }, motors: [axis], jobs: [{ t, axis, dir }], car: { cond, gear, ... } }
 //                   It starts from the seat and car found there (a restarted helper plays the same car)
 //   FAKE_CAR_OPTS   JSON options for SimCar (speeds, delays, silentGateway, ...)
 //   FAKE_CAR_LOG    appends "start <pid>" / "term <pid>"
+//   FAKE_CAR_REQUEST_LOG  appends every request line received on stdin (without the newline)
 'use strict';
 
 const fs = require('fs');
@@ -66,7 +69,10 @@ process.stdin.on('data', (d) => {
   while ((i = buf.indexOf('\n')) >= 0) {
     const line = buf.slice(0, i).trim();
     buf = buf.slice(i + 1);
-    if (line) car.input(line, now());
+    if (line) {
+      if (env.FAKE_CAR_REQUEST_LOG) fs.appendFileSync(env.FAKE_CAR_REQUEST_LOG, line + '\n');
+      car.input(line, now());
+    }
   }
   schedule();
 });
@@ -85,6 +91,11 @@ setInterval(() => {
       fresh.slice(0, end).split('\n').filter(Boolean).forEach((l) => {
         const m = JSON.parse(l);
         if (m.set) { log('car ' + JSON.stringify(m.set)); car.set(m.set, now()); }
+        if (m.driveTo) { log('driveTo ' + JSON.stringify(m.driveTo)); car.driveTo(m.driveTo.axis, m.driveTo.to, now()); }
+        if (m.seatSwitch) {
+          log('seatSwitch ' + JSON.stringify(m.seatSwitch));
+          car.seatSwitch(m.seatSwitch.axis, m.seatSwitch.dir, now(), m.seatSwitch.ms || 500);
+        }
       });
       schedule();
     }
