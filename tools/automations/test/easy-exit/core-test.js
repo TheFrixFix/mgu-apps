@@ -465,6 +465,33 @@ test('a failing exit (the seat module silent mid-move): a switch-on, or the rear
   });
 });
 
+// Each move, from opening the extended session to the answer to closing it: [from, to] (the close's answer comes a
+// round trip after the request; to: Infinity while it is still open).
+function moveSpans(h) {
+  const spans = [];
+  h.sent.forEach((x) => {
+    if (/ f26d10000001000000010300( |$)/.test(x.line)) spans.push([x.t, Infinity]);
+    else if (/ f26d10000001000000010100( |$)/.test(x.line) && spans.length) spans[spans.length - 1][1] = x.t;
+  });
+  return spans;
+}
+
+test('D27: a failed return tried again writes the new out position only once no move runs, never as the try again ' +
+  'starts (review finding 3)', () => {
+  const h = outReady();
+  h.at(25000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.at(25600, () => { h.car.o.silentGateway = true; });
+  h.at(33000, () => { h.car.o.silentGateway = false; });
+  h.run(60000);
+  assert.ok(tries(h).filter((t) => t > 25000).length >= 1, 'tried again: ' + tries(h));
+  assert.ok(Math.abs(h.seat().SLV - 33000) <= TOLERANCE, 'returned: ' + h.seat().SLV);
+  const spans = moveSpans(h);
+  h.persists.forEach((p) => {
+    spans.forEach((s) => assert.ok(p.t < s[0] || p.t > s[1], 'a write at ' + p.t + ' during the move ' + s.join('-')));
+  });
+  assert.strictEqual(h.status, 'ready');
+});
+
 test('a return that must go rearward waits while the rear-left belt is buckled ("Disabled with rear passengers" ' +
   'on), and finishes once it is unbuckled', () => {
   const h = outReady();

@@ -196,6 +196,13 @@ const INVARIANTS = [
       assert.ok(!again || !run.stopHeard, 'the ' + (r.state.moving || 'move') + ' tried again after ' + run.stopHeard);
     },
   },
+  {
+    // D27: the state is never written while a move runs (review finding 3)
+    name: 'no write during a move',
+    step(run, input, before, r) {
+      assert.ok(r.out.persist === undefined || !r.state.motion, 'a write while the ' + r.state.moving + ' runs');
+    },
+  },
 ];
 const REAR_GRACE_MS = 500;
 

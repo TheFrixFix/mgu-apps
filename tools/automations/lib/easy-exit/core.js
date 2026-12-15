@@ -45,8 +45,8 @@
 // next switch-on (D25).
 // Persisted (D27, D15): { automatic, sitting, out } when the exit finishes (or stops, or ends in Fault), and when a
 // stopped return leaves the seat elsewhere (the new out position); { automatic } (or null on a manual) when the
-// return finishes or the sitting position is dropped; { automatic: true } once, when gear P is first seen (after the move, if one runs). Never
-// during a move.
+// return finishes or the sitting position is dropped; { automatic: true } once, when gear P is first seen. Never
+// during a move: a write asked for while one runs (or as a failed move's try again starts) waits until it has ended.
 'use strict';
 
 const P = require('./protocol');
@@ -85,6 +85,9 @@ function restored(saved) {
   return r;
 }
 
+// Asks for the state to be written: at the end of the step, or once the move that runs then has ended (D27).
+function save(s) { s.savePending = true; }
+
 function toSave(s) {
   const v = {};
   if (s.automatic) v.automatic = true;
@@ -119,6 +122,7 @@ function init(opts) {
                              // block), until the next switch-off, a switch-on or the return
     automatic: saved.automatic,       // gear P has ever been seen: an automatic (D15)
     automaticSaved: saved.automatic,  // ... and that is on disk
+    savePending: false,               // a write asked for, held until no move runs (D27)
   };
 }
 
@@ -157,8 +161,13 @@ function step(prev, input) {
   enable(s, ctx);
   resume(s, ctx);
 
-  if (s.automatic && !s.automaticSaved && !s.motion && out.persist === undefined) out.persist = toSave(s);
-  if (out.persist !== undefined) s.automaticSaved = !!(out.persist && out.persist.automatic);
+  // D27: written only once no move runs (a failed move's try again starts in the step that asked for the write)
+  if (s.automatic && !s.automaticSaved) s.savePending = true;
+  if (s.savePending && !s.motion) {
+    out.persist = toSave(s);
+    s.savePending = false;
+    s.automaticSaved = !!(out.persist && out.persist.automatic);
+  }
   out.status = status(s);
   let w = Math.min(linkLib.wakeAt(s.link), s.motion ? motion.wakeAt(s.motion) : Infinity);
   // while a move runs, a tick when the gear heard last goes stale: standing is lost then without an event
@@ -415,7 +424,7 @@ function dropSitting(s, ctx) {
   s.phase = 'idle';
   s.sitting = null;
   s.out = null;
-  ctx.out.persist = toSave(s);
+  save(s);
 }
 
 // Where a stopped return left the seat becomes the out position (persisted when it changed), so that "moved while
@@ -429,7 +438,7 @@ function movedOut(s, ctx, pos) {
   });
   if (!changed) return;
   s.out = out;
-  ctx.out.persist = toSave(s);
+  save(s);
 }
 
 // A move that failed (not one stopped on purpose, nor a return that found the seat moved) counts towards Fault
@@ -488,7 +497,7 @@ function moveDone(s, ctx, r) {
   }
   if (s.sitting && r.from.SLV !== undefined) s.out = Object.assign({}, s.out, r.pos);
   if (s.phase === 'exiting' && failed) {
-    if (fault(s, ctx, r.why)) { if (s.sitting) ctx.out.persist = toSave(s); return; }
+    if (fault(s, ctx, r.why)) { if (s.sitting) save(s); return; }
     if (mayExitAgain(s, ctx)) {
       ctx.log('the exit failed (' + s.failures + ' in a row): again');
       startExit(s, ctx);
@@ -502,7 +511,7 @@ function moveDone(s, ctx, r) {
     return;
   }
   if (s.phase === 'exiting') s.phase = 'out';
-  ctx.out.persist = toSave(s);
+  save(s);
 }
 
 // A failed move is tried again only where it could start now (spec D13, D18, D21): the exit while the car stands,
