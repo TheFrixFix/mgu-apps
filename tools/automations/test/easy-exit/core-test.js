@@ -563,39 +563,50 @@ test('after a wake, a switch-on heard before the remote-start status is heard ag
   assert.deepStrictEqual(h.statuses.slice(-1), ['out']);
 });
 
-// A car that never sends a gear (a manual): the speed and the parking brake decide.
+// A car that never sends a gear (a manual): the speed alone decides (D29: the parking brake is not used).
 function manualCar(car, opts) {
   return new Harness(Object.assign({ car: { quiet: ['gear'], car: Object.assign({ cond: DRIVING, gear: NEUTRAL, speedKmh: 0,
     brake: BRAKE_ON }, car) } }, opts));
 }
 
-test('manual rule: no gear signal ever, standing with the parking brake on: the seat moves back; nothing persisted ' +
-  'about the gearbox', () => {
-  const h = manualCar({});
+test('manual rule (D29): no gear signal ever, last speed under 0.5 km/h: the seat moves back, whatever the parking ' +
+  'brake says (on, off, applying, releasing, never heard); nothing persisted about the gearbox', () => {
+  [{ brake: BRAKE_ON }, { brake: BRAKE_OFF }, { brake: 4 }, { brake: 2 }, { speedKmh: 0.4 }].forEach((c) => {
+    const h = manualCar(c);
+    switchOffAt(h, 2000);
+    h.run(10000);
+    assert.ok(h.car.jobs.length > 0, 'the seat moved: ' + JSON.stringify(c));
+    assert.deepStrictEqual(h.persists.map((p) => p.value.automatic), [undefined], 'the exit only');
+  });
+  const h = manualCar({}, { car: { quiet: ['gear', 'brake'], car: { cond: DRIVING, speedKmh: 0, brake: BRAKE_OFF } } });
   switchOffAt(h, 2000);
   h.run(10000);
-  assert.ok(h.car.jobs.length > 0, 'the seat moved');
-  assert.deepStrictEqual(h.persists.map((p) => p.value.automatic), [undefined], 'the exit only');
+  assert.ok(h.car.jobs.length > 0, 'brake never heard');
 });
 
-test('manual rule: parking brake off, applying (4) or releasing (2), or never heard; or rolling with it on: no exit', () => {
-  [{ brake: BRAKE_OFF }, { brake: 4 }, { brake: 2 }, { brake: BRAKE_ON, speedKmh: 0.8 }].forEach((c) => {
+test('manual rule (D29): rolling at 0.5 km/h or more, or no speed ever heard: no exit', () => {
+  [{ speedKmh: 0.5 }, { speedKmh: 0.8 }, { speedKmh: 12 }].forEach((c) => {
     const h = manualCar(c);
     switchOffAt(h, 2000);
     h.run(10000);
     assert.deepStrictEqual(h.car.jobs, [], JSON.stringify(c));
   });
-  const h = manualCar({}, { car: { quiet: ['gear', 'brake'], car: { cond: DRIVING, speedKmh: 0, brake: BRAKE_ON } } });
+  const h = manualCar({}, { car: { quiet: ['gear', 'speed'], car: { cond: DRIVING, speedKmh: 0 } } });
   switchOffAt(h, 2000);
   h.run(10000);
-  assert.deepStrictEqual(h.car.jobs, [], 'brake never heard');
+  assert.deepStrictEqual(h.car.jobs, [], 'speed never heard');
 });
 
-test('manual rule only without a gear signal: a car that reports D (never P yet), parking brake on, 0 km/h: no exit', () => {
-  const h = new Harness({ car: { car: { cond: DRIVING, gear: D, speedKmh: 0, brake: BRAKE_ON } } });
+test('D29: a car that reports gears but has never reported P counts as standing on speed alone (D, 0 km/h: exit; ' +
+  'D, 0.8 km/h: none)', () => {
+  const h = new Harness({ car: { car: { cond: DRIVING, gear: D, speedKmh: 0, brake: BRAKE_OFF } } });
   switchOffAt(h, 2000);
   h.run(10000);
-  assert.deepStrictEqual(h.car.jobs, []);
+  assert.ok(h.car.jobs.length > 0, 'the seat moved');
+  const r = new Harness({ car: { car: { cond: DRIVING, gear: D, speedKmh: 0.8 } } });
+  switchOffAt(r, 2000);
+  r.run(10000);
+  assert.deepStrictEqual(r.car.jobs, []);
 });
 
 test('gear P seen once makes it an automatic, saved at once: when the gear goes silent the manual rule no longer ' +

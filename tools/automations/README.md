@@ -6,7 +6,7 @@ The root service behind the Automations app (`apps/automations/`). It serves the
 `rollerRemap`: while on, it runs `roller-remap-helper` (`native/roller-remap/`) as a child process, with the user's
 volume acceleration level (`rollerRemap.acceleration`: off, low, medium (default)); and `easyExit` (in the making,
 the workspace's `.scratch/easy-exit/`): switching the car off while it stands (gear P heard within 2 s and the last
-speed under 0.5 km/h; on a manual, the parking brake on; stale readings after a head-unit sleep never count) moves
+speed under 0.5 km/h; on a car never seen in P, the speed alone; stale readings after a head-unit sleep never count) moves
 the driver's seat back (to the exit position: Automatic, fore-aft back by A little / Medium / Max, or Fixed, a
 position saved from the seat); the
 driver's new buckle or switch-on, with the door shut, returns it (never a remote start), and the out state survives
@@ -53,8 +53,9 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
   - `signals.js`: the car's events decoded (VehicleCondition byte 5, gear, speed, parking brake, the driver's belt
     with its CRC, the driver's door, remote start active) and the edges: switched off, switched on (remote while
     the remote start is active or not heard yet), buckled; `standing()`: the last speed heard under 0.5 km/h and,
-    on an automatic (or a car that reports a gear), gear P heard within 2 s, on a manual (no gear heard, never P)
-    the parking brake heard on (1); unheard means not standing, engine speed is never used; `doorShut()`;
+    on an automatic (gear P ever seen) gear P heard within 2 s; a car never seen in P (a manual, or one that
+    reports gears but never P) stands on the speed alone (spec D29; the parking brake is not used); unheard means
+    not standing, engine speed is never used; `doorShut()`;
   - `motion.js`: the seat motion controller: axes to their targets, at most two motors at once (the second axis
     started so the two end ~0.6 s apart), steered by position, each job re-sent within 500 ms, each axis' STOP
     (urgent) early by its coast, one round trip and the wait behind another STOP in the gateway (sent at a tick

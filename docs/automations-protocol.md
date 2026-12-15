@@ -144,9 +144,8 @@ below hold for every feature alike, and a new feature adds its own key and its o
   never triggers it.
 - **Standing:** the last speed heard under 0.5 km/h and, on an automatic, gear P heard within the last 2 s (the car
   repeats the gear every ~0.5 s; creeping in D never counts). The backend takes the car for an automatic once it
-  has seen gear P, and remembers that on disk. A car that has never reported a gear is a manual: there the parking
-  brake must be reported on (1; while it is being applied or released the car reports 4 and 2, which don't count).
-  A car that reports a gear but never P is neither and never counts as standing. A reading not heard means not
+  has seen gear P, and remembers that on disk. A car that has never reported P (a manual, or one that reports gears
+  but never P) stands when the last speed heard is under 0.5 km/h; the parking brake is not used. A reading not heard means not
   standing; engine speed is never used (it reads 0 while rolling with the engine stopped). After the head unit
   sleeps, every reading is stale until it is heard again: the backend sees a sleep as the wall clock jumping
   against its monotonic clock, which pauses while the unit sleeps.

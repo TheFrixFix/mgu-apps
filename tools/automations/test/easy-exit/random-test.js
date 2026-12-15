@@ -182,7 +182,8 @@ function makeRun(seed) {
     moves: [] };
   run.truth = () => {
     const c = h.car.c;
-    const standing = c.speedKmh < 0.5 && (auto ? c.gear === GEAR.P : c.brake === 1);
+    // D29: a car the backend has never seen in P stands on the speed alone
+    const standing = c.speedKmh < 0.5 && (h.state.automatic ? c.gear === GEAR.P : true);
     return { standing: standing, remoteStart: c.remoteStart, cond: c.cond, gear: c.gear, speedKmh: c.speedKmh, brake: c.brake };
   };
   h.observe((hh, input, before, r) => {

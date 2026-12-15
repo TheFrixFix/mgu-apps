@@ -18,7 +18,6 @@ const P = require('./protocol');
 const COND = { READY: 0x08, DRIVING: 0x0a, ENDING: 0x0c, RESIDING: 0x05, STANDBY: 0x03 };
 const GEAR_P = 3;
 const STANDING_KMH = 0.5;
-const BRAKE_ON = 1;
 const GEAR_FRESH_MS = 2000;   // the car repeats the gear every ~0.5-0.7 s (at most 1.05 s seen)
 
 const BELT_BUCKLED = 1;
@@ -76,15 +75,15 @@ function onEvent(car, ev, now) {
   return edges;
 }
 
-// Standing (spec D7, D15): the last speed heard under 0.5 km/h (no age limit: the car sends nothing while it
-// stands, after one final 0), and on an automatic gear P heard within GEAR_FRESH_MS, on a manual (no P ever seen,
-// no gear heard) the parking brake heard on (1; 4 and 2, applying and releasing, are not). A car that reports a
-// gear but has never reported P is neither: not standing. Unheard means not standing; engine speed is never asked.
+// Standing (spec D7, D15, D29): the last speed heard under 0.5 km/h (no age limit: the car sends nothing while it
+// stands, after one final 0), and on an automatic gear P heard within GEAR_FRESH_MS. A car that has never reported
+// P (a manual, or one that reports gears but never P) stands on the speed alone (D29: the parking brake is not
+// used). Unheard means not standing; engine speed is never asked.
 // automatic: the car has ever reported P (the core remembers it).
 function standing(car, now, automatic) {
   if (car.speedKmh === null || !(car.speedKmh < STANDING_KMH)) return false;
-  if (automatic || car.gear !== null) return car.gear === GEAR_P && car.gearAt !== null && now - car.gearAt <= GEAR_FRESH_MS;
-  return car.brake === BRAKE_ON;
+  if (!automatic) return true;
+  return car.gear === GEAR_P && car.gearAt !== null && now - car.gearAt <= GEAR_FRESH_MS;
 }
 
 function doorShut(car) { return car.doorDR === 'shut'; }
