@@ -207,6 +207,10 @@ function createEasyExit(opts) {
     }
     return parseSet(msg);
   };
+  // The status: the core's, except comfort and off (read here, also while the helper is stopped) and error: the car
+  // helper keeps failing (lib/helper.js: three failed runs in a row before the car confirmed its subscriptions, or a
+  // missing binary; detail its exit code and last stderr line), which the core can't see
+  // (docs/automations-protocol.md, easyExit.status).
   f.state = (sec) => {
     let s = status;
     if (comfort) s = { status: 'comfort', detail: '' };

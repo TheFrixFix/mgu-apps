@@ -22,7 +22,8 @@
 //   helper: [line]                            lines to the helper, in order
 //   persist: undefined | object | null        the state to save (null: delete it); undefined: no change
 //   status: { status, detail }                for the app: off, master-off, comfort, starting, ready, blocked,
-//                                             exiting, out, returning, fault (detail: the reason). comfort:
+//                                             exiting, out, returning, fault (detail: the reason; the shell adds
+//                                             error: the helper keeps failing). comfort:
 //                                             Comfort's easy exit is on, whether ours is switched on or not
 //                                             (detail 'rear passenger': blocked, or out after a stopped exit;
 //                                             'returns at the next standstill': out with the rearward rest held)

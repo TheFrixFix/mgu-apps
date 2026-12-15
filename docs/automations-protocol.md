@@ -58,7 +58,7 @@ On connect, and to every client after any change (coalesced, at most every 100 m
 | `master-off` | the master switch is off | checkbox greyed, "Automations are off" |
 | `comfort` | Comfort's easy exit (the Seats app's) is on, whether ours is switched on or not: ours does nothing, its car helper is stopped, and switching it on is refused. Reported while the master switch is on | ours on: "Disabled: Comfort's easy exit is on"; ours off: "Comfort's easy exit is on" (why switching it on is refused) |
 | `starting` | on; the car helper is starting or hasn't confirmed its subscriptions yet | "Starting…" |
-| `error` | on; the car helper keeps failing (`detail` says why; also while the helper binary is missing) | "Not working" |
+| `error` | on; the car helper keeps failing: three failed runs in a row before the car confirmed its subscriptions, or its binary missing (`detail`: the exit code and its last stderr line). Reported by the backend's shell around the core, over any state the core is in (not over `off` or `comfort`); the helper keeps being restarted with backoff, and the status goes back to the core's once the subscriptions are confirmed | "Not working" |
 | `ready` | on, waiting: switching the car off while it stands in P moves the seat back | "Ready" |
 | `blocked` | on; the last switch-off moved nothing because of `rearBlock` (`detail` `rear passenger`): the rear-left belt was heard buckled. Until the next switch-on or switch-off | "Blocked: rear passenger" |
 | `exiting` | the seat is moving back | "Moving out" |

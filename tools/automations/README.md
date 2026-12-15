@@ -43,7 +43,9 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
   (`AUTOMATIONS_EASY_EXIT_STATE`, default `/var/opt/automations/easy-exit.json`: whether the car is an automatic,
   and where the driver sat while out; written atomically, deleted when the core says null; read back at start and
   handed to the core, which restores Out without moving), the status,
-  log lines, the next tick. Switched off (or master off, or shutdown) during a move, it keeps the helper until the
+  log lines, the next tick. The status it reports is the core's, except `comfort` and `off` (its own reading of
+  Comfort's setting and the section), and `error` while the car helper keeps failing (`lib/helper.js`: three failed
+  runs in a row before the car confirmed its subscriptions, or a missing binary; `detail` its exit code and last stderr line). Switched off (or master off, or shutdown) during a move, it keeps the helper until the
   core's STOP is answered (3 s at most). Settings (settings version 3, a file from before reads as off):
   `easyExit.enabled` (default off), `exitMode` (`automatic` default, `fixed`), `moveBack` (`little`, `medium`
   default, `max`), `saveAllAxes` (default off), `exitPosition` (null until saved), `rearBlock` (default on), `returnIfMoved` (default on). Answers the command
