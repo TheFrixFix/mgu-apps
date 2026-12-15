@@ -11,6 +11,7 @@ const assert = require('assert');
 const path = require('path');
 const Harness = require('./harness').Harness;
 const loadRecording = require('./harness').loadRecording;
+const Proto = require('../../lib/easy-exit/protocol');   // the helper's line protocol: the seam's wire format
 
 const READY = 0x08;
 const DRIVING = 0x0a;
@@ -325,6 +326,50 @@ test('fold while Out (Comfort\'s bug 019) does not cancel the return, even with 
       kind + ': back where the driver sat: ' + JSON.stringify(back));
     assert.strictEqual(h.status, 'ready', kind);
   });
+});
+
+// The motor jobs the core sent (not STOPs): { t, axis, dir }.
+function jobsSent(h) {
+  return h.sent.map((x) => {
+    const w = x.line.split(/\s+/);
+    if (w[0] !== 'call') return null;
+    const b = Proto.bytes(w[6]);
+    return b[2] === 0x2e && b[13] !== 0 ? { t: x.t, axis: ['SLV', 'SHV', 'LNV', 'SNV'][b[12]], dir: b[13] } : null;
+  }).filter(Boolean);
+}
+
+test('return while driving: a forward return carries on while the car pulls away and finishes', () => {
+  const h = outReady();
+  h.at(25000, () => h.car.set({ cond: READY }, h.t));
+  h.at(25600, () => h.car.set({ gear: D }, h.t));
+  h.at(25900, () => h.car.set({ speedKmh: 8 }, h.t));
+  h.run(40000);
+  assert.ok(Math.abs(h.seat().SLV - 33000) <= TOLERANCE, 'returned to 33000 while driving: ' + h.seat().SLV);
+  assert.strictEqual(h.status, 'ready');
+});
+
+test('return while driving never moves rearward; what is left runs at the next standstill', () => {
+  const h = outReady();
+  h.at(15000, () => h.car.seatSwitch('SLV', 1, h.t, 9000));                 // while out: forward of where they sat
+  h.at(25000, () => h.car.set({ cond: READY }, h.t));                       // the return: rearward to 33000
+  h.at(25300, () => h.car.set({ gear: D }, h.t));
+  h.at(25600, () => h.car.set({ speedKmh: 8 }, h.t));
+  h.at(40000, () => h.car.set({ speedKmh: 0 }, h.t));                       // a stop in D: not standing
+  h.at(45000, () => h.car.set({ speedKmh: 30 }, h.t));
+  h.at(60000, () => h.car.set({ speedKmh: 0 }, h.t));
+  h.at(61000, () => h.car.set({ gear: P }, h.t));                           // parked: standing
+  h.run(24000);
+  assert.ok(h.seat().SLV > 33200, 'forward of the sitting position: ' + h.seat().SLV);
+  h.run(60999);
+  const rearward = jobsSent(h).filter((j) => j.axis === 'SLV' && j.dir === 2);
+  assert.ok(rearward.every((j) => j.t < 25300), 'no rearward job while not standing: ' + JSON.stringify(rearward));
+  assert.strictEqual(h.status, 'out: returns at the next standstill', 'the app is told');
+  assert.ok(h.seat().SLV > 33100, 'still forward: ' + h.seat().SLV);
+  h.run(75000);
+  assert.ok(jobsSent(h).some((j) => j.t >= 61000 && j.t < 62000), 'the rest runs at the standstill');
+  assert.ok(Math.abs(h.seat().SLV - 33000) <= TOLERANCE, 'returned to 33000: ' + h.seat().SLV);
+  assert.strictEqual(h.status, 'ready');
+  assertMotorsStopped(h);
 });
 
 // --- the return (ticket 03) -------------------------------------------------------------------------------------

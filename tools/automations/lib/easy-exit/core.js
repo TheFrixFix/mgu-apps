@@ -91,6 +91,7 @@ function init(opts) {
     clockGap: null,       // wall - mono at the last input: a jump in it is a sleep
     motion: null,
     moving: null,         // what the running move is: 'exit' | 'return'
+    resume: false,        // Out with the rearward rest of a return left for the next standstill (D17)
     learned: {},          // speed and coast per axis and direction (lib/easy-exit/motion.js); kept while running
     sitting: saved.sitting,  // where the driver sat, kept from the exit until the return
     out: saved.out,          // where the exit left the seat
@@ -107,7 +108,7 @@ function status(s) {
   if (!s.master) return { status: 'master-off', detail: '' };
   if (!linkReady(s) && s.phase === 'idle') return { status: 'starting', detail: s.subError };
   const map = { idle: 'ready', exiting: 'exiting', out: 'out', returning: 'returning', disabled: 'off' };
-  return { status: map[s.phase], detail: '' };
+  return { status: map[s.phase], detail: s.phase === 'out' && s.resume ? 'returns at the next standstill' : '' };
 }
 
 function step(prev, input) {
@@ -125,6 +126,7 @@ function step(prev, input) {
   else if (input.kind === 'tick') onTick(s, ctx);
   else if (input.kind === 'save-position') onSavePosition(s, ctx, input.id);
   guard(s, ctx);
+  resume(s, ctx);
 
   if (s.automatic && !s.automaticSaved && !s.motion && out.persist === undefined) out.persist = toSave(s);
   if (out.persist !== undefined) s.automaticSaved = !!(out.persist && out.persist.automatic);
@@ -135,6 +137,15 @@ function step(prev, input) {
   if (s.motion && stale > input.mono) w = Math.min(w, stale);
   out.wakeAt = w === Infinity ? null : w;
   return { state: s, out: out };
+}
+
+// Out with the rearward rest of a return left (D17): it runs at the next standstill, the driver's door shut.
+function resume(s, ctx) {
+  if (s.phase !== 'out') s.resume = false;
+  if (!s.resume || s.motion || !linkReady(s) || !isStanding(s, ctx) || !signals.doorShut(s.car)) return;
+  s.resume = false;
+  ctx.log('standing again: the rest of the return');
+  startReturn(s, ctx);
 }
 
 function isStanding(s, ctx) { return signals.standing(s.car, ctx.now, s.automatic); }
@@ -244,6 +255,10 @@ function onEdge(s, ctx, e) {
     motion.abort(s.motion, s.link, ctx, 'switched on');
     return;
   }
+  if (e.type === 'door-opened' && s.resume) {
+    ctx.log('the driver\'s door opened: the rest of the return waits for the next return event');
+    s.resume = false;
+  }
   if (e.type === 'door-opened' && s.phase === 'returning' && s.motion) {
     // Returning -> Out (D21): stop until the next return event
     ctx.log('the driver\'s door opened during the return: stop');
@@ -351,6 +366,11 @@ function moveDone(s, ctx, r) {
       // left; the sitting position is kept, the out position is where the seat stopped
       s.phase = 'out';
       movedOut(s, ctx, r.pos);
+      if (r.held.length && !r.aborted) {
+        // D17: the rest at the next standstill (with the door shut), without a new return event
+        ctx.log('not standing: the rearward rest of the return waits for the next standstill');
+        s.resume = true;
+      }
     }
     return;
   }
