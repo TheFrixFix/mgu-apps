@@ -87,7 +87,7 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
     on an automatic (gear P ever seen) gear P heard within 2 s; a car never seen in P (a manual, or one that
     reports gears but never P) stands on the speed alone (spec D29; the parking brake is not used); unheard means
     not standing, engine speed is never used; `doorShut()`;
-    `rearLeftBuckled()` (the rear-left belt heard, and not unbuckled);
+    `rearLeftBuckled()` (the rear-left belt heard buckled, 1; 2 is no seat fitted);
   - `motion.js`: the seat motion controller: axes to their targets, at most two motors at once (the second axis
     started so the two end ~0.6 s apart), steered by position, each job re-sent within 500 ms, each axis' STOP
     (urgent) early by its coast, one round trip and the wait behind another STOP in the gateway (sent at a tick

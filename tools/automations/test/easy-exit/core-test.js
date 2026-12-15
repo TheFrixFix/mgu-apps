@@ -962,6 +962,17 @@ test('rear passenger block (D30): a rear-left belt not heard (no belts message y
   });
 });
 
+test('rear passenger block (D30): only a rear-left belt heard buckled (1) is a rear passenger; 2 (no seat fitted) ' +
+  'or 3 is not: the exit runs (review finding 5)', () => {
+  [2, 3].forEach((v) => {
+    const h = standingInP({ car: { car: { cond: DRIVING, gear: P, speedKmh: 0, beltRL: v } } });
+    switchOffAt(h, 2000);
+    h.run(10000);
+    assert.ok(h.car.jobs.some((j) => j.axis === 'SLV' && j.dir === 2), 'beltRL ' + v + ': the exit ran');
+    assert.strictEqual(h.status, 'out', 'beltRL ' + v);
+  });
+});
+
 // --- exit positions (ticket 05) ----------------------------------------------------------------------------------
 
 const LEVELS = { little: 100, medium: 200, max: 250 };

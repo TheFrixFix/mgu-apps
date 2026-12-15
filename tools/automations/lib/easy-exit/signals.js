@@ -4,7 +4,7 @@
 //
 // The car part of the core's state: { cond, gear, gearAt, speedKmh, speedAt, brake, beltDR, beltRL, doorDR,
 // remoteStart } (null while unheard; times are the monotonic ms they were heard at). beltRL: the rear-left belt,
-// behind the driver (0 unbuckled, 1 buckled; car-tested on all four seats).
+// behind the driver (0 unbuckled, 1 buckled, car-tested on all four seats; 2 no seat fitted).
 //
 // Edges (what the state machine reacts to): switched-off, switched-on (into ready to drive or driving from any
 // other heard condition: a condition first heard as on is no edge; remote: true while the remote start is active
@@ -100,9 +100,9 @@ function doorShut(car) { return car.doorDR === 'shut'; }
 // Ready to drive or driving, as last heard.
 function switchedOn(car) { return isOn(car.cond); }
 
-// A rear passenger behind the driver (spec D18, D26, D30): the rear-left belt heard, and not unbuckled. Not heard
-// (since the start or a wake, or a bad CRC) is no rear passenger. One who isn't belted can't be seen (this car has
-// no rear occupancy sensor).
-function rearLeftBuckled(car) { return car.beltRL !== null && car.beltRL !== BELT_UNBUCKLED; }
+// A rear passenger behind the driver (spec D18, D26, D30): the rear-left belt heard buckled (1). Not heard (since
+// the start or a wake, or a bad CRC), unbuckled (0), no seat fitted (2; workspace car-docs/vehicle-signals.md) or the
+// undefined 3 is no rear passenger. One who isn't belted can't be seen (this car has no rear occupancy sensor).
+function rearLeftBuckled(car) { return car.beltRL === BELT_BUCKLED; }
 
 module.exports = { init: init, onEvent: onEvent, standing: standing, staleAt: staleAt, doorShut: doorShut, switchedOn: switchedOn, rearLeftBuckled: rearLeftBuckled, COND: COND, GEAR_P: GEAR_P };

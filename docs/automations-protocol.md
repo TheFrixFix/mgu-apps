@@ -157,9 +157,9 @@ below hold for every feature alike, and a new feature adds its own key and its o
   round trip is measured without the time a request queued behind STOPs. At 1.5 s a move ends short. Auto start/stop keeps the condition at driving and
   never triggers it.
 - **Rear passenger block** (`rearBlock`, on by default): while the rear-left belt (behind the driver; the belts
-  message `0x3530`, byte 4 bits 0-1) is buckled at the switch-off, nothing moves, height neither (`blocked`). A
-  rear-left belt not heard since the start or a wake, or a belts message with a bad CRC, is no rear passenger (spec
-  D30). The rear-left belt buckling during the exit stops the seat at once (STOP); the sitting position is kept, so
+  message `0x3530`, byte 4 bits 0-1) is buckled (1) at the switch-off, nothing moves, height neither (`blocked`).
+  Only 1 counts: a rear-left belt not heard since the start or a wake, a belts message with a bad CRC, or any other
+  value (0 unbuckled, 2 no seat fitted) is no rear passenger (spec D30). The rear-left belt buckling during the exit stops the seat at once (STOP); the sitting position is kept, so
   the return works as after any exit (`out`, detail `rear passenger`). The return never drives fore-aft rearward
   while the rear-left belt is heard buckled (D31): a buckle during a rearward return drive STOPs it at once (urgent),
   the forward and other axes go on, and the rearward rest is held like a return while driving (below): it runs
