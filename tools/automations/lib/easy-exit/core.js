@@ -111,20 +111,41 @@ function step(prev, input) {
   const s = JSON.parse(JSON.stringify(prev));
   const out = { helper: [], persist: undefined, status: null, log: [], wakeAt: null, saved: [] };
   const ctx = { now: input.mono, wall: input.wall, out: out, log: (t) => out.log.push(t) };
+  // asked before every rearward motor job (motion.js): the car as heard at that moment
+  ctx.mayRearward = () => isStanding(s, ctx);
   wakeCheck(s, ctx);
+  guard(s, ctx);
 
   if (input.kind === 'settings') onSettings(s, ctx, input);
   else if (input.kind === 'helper') onHelper(s, ctx, input.up);
   else if (input.kind === 'line') onLine(s, ctx, input.line);
   else if (input.kind === 'tick') onTick(s, ctx);
   else if (input.kind === 'save-position') onSavePosition(s, ctx, input.id);
+  guard(s, ctx);
 
   if (s.automatic && !s.automaticSaved && !s.motion && out.persist === undefined) out.persist = toSave(s);
   if (out.persist !== undefined) s.automaticSaved = !!(out.persist && out.persist.automatic);
   out.status = status(s);
-  const w = Math.min(linkLib.wakeAt(s.link), s.motion ? motion.wakeAt(s.motion) : Infinity);
+  let w = Math.min(linkLib.wakeAt(s.link), s.motion ? motion.wakeAt(s.motion) : Infinity);
+  // while a move runs, a tick when the gear heard last goes stale: standing is lost then without an event
+  const stale = signals.staleAt(s.car, s.automatic);
+  if (s.motion && stale > input.mono) w = Math.min(w, stale);
   out.wakeAt = w === Infinity ? null : w;
   return { state: s, out: out };
+}
+
+function isStanding(s, ctx) { return signals.standing(s.car, ctx.now, s.automatic); }
+
+// The standing check while a move runs (D13, D17): the exit stops when the car no longer stands; the return goes
+// on, but never rearward (motion.js holds the rearward fore-aft drive and STOPs it if it runs).
+function guard(s, ctx) {
+  if (!s.motion || isStanding(s, ctx)) return;
+  if (s.phase === 'exiting') {
+    if (!s.motion.failed) ctx.log('not standing during the exit: stop');
+    motion.abort(s.motion, s.link, ctx, 'not standing');
+  } else if (s.phase === 'returning') {
+    motion.holdRearward(s.motion, s.link, ctx);
+  }
 }
 
 // D7: after a sleep every reading is stale until it is heard again; the monotonic clock paused across it, so a gear
@@ -171,6 +192,7 @@ function onLine(s, ctx, line) {
   if (msg.type === 'ev') {
     const edges = signals.onEvent(s.car, msg, ctx.now);
     if (s.car.gear === signals.GEAR_P && !s.automatic) { s.automatic = true; ctx.log('gear P seen: an automatic'); }
+    guard(s, ctx);
     edges.forEach((e) => onEdge(s, ctx, e));
   }
   answers(s, ctx, linkLib.onLine(s.link, ctx, msg));
@@ -213,6 +235,12 @@ function answers(s, ctx, list) {
 }
 
 function onEdge(s, ctx, e) {
+  if (e.type === 'switched-on' && s.phase === 'exiting' && s.motion) {
+    // Exiting -> Out (D13): stop; the sitting position is kept
+    ctx.log('switched on during the exit: stop');
+    motion.abort(s.motion, s.link, ctx, 'switched on');
+    return;
+  }
   if (e.type === 'buckled' || e.type === 'switched-on') { onReturnEvent(s, ctx, e); return; }
   if (e.type !== 'switched-off') return;
   if (s.phase !== 'idle' || !linkReady(s) || s.motion) return;

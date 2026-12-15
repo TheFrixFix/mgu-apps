@@ -86,6 +86,11 @@ function standing(car, now, automatic) {
   return car.gear === GEAR_P && car.gearAt !== null && now - car.gearAt <= GEAR_FRESH_MS;
 }
 
+// When standing() turns false by itself (the gear P heard last goes stale), or Infinity.
+function staleAt(car, automatic) {
+  return automatic && car.gearAt !== null ? car.gearAt + GEAR_FRESH_MS + 1 : Infinity;
+}
+
 function doorShut(car) { return car.doorDR === 'shut'; }
 
-module.exports = { init: init, onEvent: onEvent, standing: standing, doorShut: doorShut, COND: COND, GEAR_P: GEAR_P };
+module.exports = { init: init, onEvent: onEvent, standing: standing, staleAt: staleAt, doorShut: doorShut, COND: COND, GEAR_P: GEAR_P };

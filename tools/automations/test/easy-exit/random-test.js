@@ -43,18 +43,18 @@ function rng(seed) {
 
 const INVARIANTS = [
   {
-    // D7, D15: a move that goes rearward starts only while the car stands (as it really is, not as the core heard
-    // it). Checked when the core decides; ticket 06 (losing standing during the exit stops it) extends it to every
-    // rearward motor job: today a gear change between the decision and the first job (~0.4 s: session, read)
-    // doesn't stop the exit
-    name: 'no rearward move unless standing',
+    // D7, D15, D29: every rearward fore-aft motor job goes out only while the car stands (as it really is, not as
+    // the core heard it): checked at every job the core sends, not only when it decides to move (spec: "the
+    // standing check repeated during every rearward move")
+    name: 'no rearward motor job unless standing',
     step(run, input, before, r) {
-      if (MOVING.indexOf(before.phase) >= 0 || MOVING.indexOf(r.state.phase) < 0) return;
-      // a return whose fore-aft is within the motion's tolerance (3 counts: an interrupted return may stop a count
-      // past the sitting position) doesn't drive fore-aft at all
-      const rearward = r.state.phase === 'exiting' || r.state.sitting.SLV < run.h.seat().SLV - MOTION.tolerance;
-      if (rearward) assert.ok(run.truth().standing, 'a rearward move (' + r.state.phase + ') started while not standing: ' +
-        JSON.stringify(run.truth()));
+      r.out.helper.forEach((line) => {
+        const job = motorJobOf(line);
+        if (job && job.axis === 'SLV' && job.dir === P.MINUS) {
+          assert.ok(run.truth().standing, 'a rearward motor job (' + r.state.phase + ') while not standing: ' +
+            JSON.stringify(run.truth()));
+        }
+      });
     },
   },
   {
@@ -90,6 +90,15 @@ const INVARIANTS = [
     },
   },
 ];
+
+// A helper line carrying a motor job to the seat module -> { axis, dir } (dir 0: STOP), or null.
+function motorJobOf(line) {
+  const w = String(line).split(/\s+/);
+  if (w[0] !== 'call' || w.slice(2, 6).join(' ') !== P.GATEWAY_CALL) return null;
+  const b = P.bytes(w[6]);
+  if (b[2] !== 0x2e || b[10] !== 0xd7 || b[11] !== 0x08) return null;
+  return { axis: P.AXES[b[12]], dir: b[13] };
+}
 
 // One run's car and script.
 

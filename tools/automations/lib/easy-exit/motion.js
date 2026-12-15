@@ -81,11 +81,13 @@ function send(m, link, ctx, req) {
 }
 
 function result(m) {
-  const r = { ok: !m.failed, why: m.failed || '', from: {}, pos: {}, learned: m.learned };
+  const r = { ok: !m.failed, why: m.failed || '', aborted: !!m.aborted, from: {}, pos: {}, held: [],
+    learned: m.learned };
   m.order.forEach((a) => {
     const x = m.axes[a];
     if (x.from !== null) r.from[a] = x.from;
     if (x.pos !== null) r.pos[a] = x.pos;
+    if (x.held) r.held.push(a);
   });
   return r;
 }
@@ -123,8 +125,16 @@ function remaining(x) { return x.dir === P.PLUS ? x.to - x.pos : x.pos - x.to; }
 function running(m) { return m.order.filter((a) => m.axes[a].st === 'run'); }
 function motorsOn(m) { return m.order.filter((a) => m.axes[a].st === 'run' || m.axes[a].st === 'stopping'); }
 
+// A rearward fore-aft job, the one drive that may push the driver from the pedals.
+function rearward(axis, dir) { return axis === 'SLV' && dir === P.MINUS; }
+
 function sendJob(m, link, ctx, axis) {
   const x = m.axes[axis];
+  if (rearward(axis, x.dir) && ctx.mayRearward && !ctx.mayRearward()) {
+    // asked before every rearward job (spec: "the standing check repeated during every rearward move")
+    hold(m, link, ctx, axis);
+    return;
+  }
   if (x.st === 'wait') {
     x.st = 'run';
     x.firstJobAt = ctx.now;
@@ -142,6 +152,27 @@ function sendStop(m, link, ctx, axis) {
   x.stopAt = null;
   x.stopSentAt = ctx.now;
   linkLib.uds(link, ctx, P.motorStop(axis), 'motion', true);
+}
+
+// The axis is left where it is, unfinished, as the car doesn't stand: STOP it if it runs. The result names it.
+function hold(m, link, ctx, axis) {
+  const x = m.axes[axis];
+  if (x.held) return;
+  x.held = true;
+  ctx.log('move ' + axis + ': not standing: no rearward drive');
+  if (x.st === 'run') sendStop(m, link, ctx, axis);
+  else if (x.st === 'wait') x.st = 'done';
+}
+
+// Holds every rearward fore-aft drive (running or still to come), now and for the rest of the move.
+function holdRearward(m, link, ctx) {
+  if (m.phase === 'close' || m.phase === 'settle' || m.phase === 'final') return;
+  m.noRearward = true;
+  m.order.forEach((a) => {
+    const x = m.axes[a];
+    if (rearward(a, x.dir) && (x.st === 'run' || x.st === 'wait')) hold(m, link, ctx, a);
+  });
+  if (m.phase === 'run') pump(m, link, ctx);
 }
 
 function stopAll(m, link, ctx) {
@@ -256,7 +287,7 @@ function close(m, link, ctx) { m.phase = 'close'; send(m, link, ctx, P.SESSION_D
 function learn(m, ctx) {
   m.order.forEach((a) => {
     const x = m.axes[a];
-    if (!x.dir || x.firstJobAt === null || x.endStop || x.pos === null) return;
+    if (!x.dir || x.firstJobAt === null || x.endStop || x.held || x.pos === null) return;
     const k = key(a, x.dir);
     const l = Object.assign({}, m.learned[k]);
     const v = liveRate(m, x, ctx.now);
@@ -399,6 +430,7 @@ function tick(m, link, ctx) {
 function abort(m, link, ctx, why) {
   if (m.failed || m.phase === 'settle' || m.phase === 'final' || m.phase === 'close') return;
   m.failed = why;
+  m.aborted = true;
   if (m.phase === 'session' || m.phase === 'read0') { m.phase = 'close-on-answer'; return; }
   stopAll(m, link, ctx);
   pump(m, link, ctx);
@@ -421,4 +453,4 @@ function wakeAt(m) {
   return w;
 }
 
-module.exports = { start: start, onAnswer: onAnswer, tick: tick, abort: abort, wakeAt: wakeAt, DEFAULTS: DEFAULTS };
+module.exports = { start: start, onAnswer: onAnswer, tick: tick, abort: abort, holdRearward: holdRearward, wakeAt: wakeAt, DEFAULTS: DEFAULTS };

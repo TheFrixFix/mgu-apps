@@ -163,6 +163,51 @@ test('a STOP goes out at once beside a request in flight (urgent); no motor runs
   assertMotorsStopped(h);
 });
 
+// --- interruptions and faults (ticket 06) ------------------------------------------------------------------------
+
+// The first STOP the module got at or after t.
+function stopAfter(h, t) { return h.car.jobs.filter((j) => j.dir === 0 && j.t >= t)[0]; }
+
+test('exit: a switch-on during the exit stops the seat at once and keeps the sitting position (Out); the next ' +
+  'return event returns it there', () => {
+  const h = standingInP({ car: { car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 1, doorDR: 0 } } });
+  switchOffAt(h, 1000);
+  h.at(2500, () => h.car.set({ cond: READY }, h.t));
+  h.run(8000);
+  const stop = stopAfter(h, 2500);
+  assert.ok(stop && stop.t - 2500 <= 300, 'STOP within a round trip (' + (stop && stop.t - 2500) + ' ms)');
+  assertMotorsStopped(h);
+  assert.ok(33000 - h.seat().SLV > 20 && 33000 - h.seat().SLV < 150, 'stopped part way: ' + h.seat().SLV);
+  assert.strictEqual(h.status, 'out');
+  assert.strictEqual(h.persists.length, 1);
+  assert.strictEqual(h.persists[0].value.sitting.SLV, 33000, 'the sitting position kept');
+  assert.ok(h.car.jobs.every((j) => j.t < 4000), 'the switch-on during the exit is no return event');
+  h.at(9000, () => h.car.set({ beltDR: 0 }, h.t));
+  h.at(10000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(20000);
+  assert.ok(Math.abs(h.seat().SLV - 33000) <= TOLERANCE, 'returned to 33000: ' + h.seat().SLV);
+});
+
+test('exit: losing standing during the exit (out of P, rolling, or the gear gone silent for over 2 s) stops the ' +
+  'seat and keeps the sitting position (Out)', () => {
+  [{ what: 'gear D', at: 2500, fn: (h) => h.car.set({ gear: D }, h.t), within: 300 },
+    { what: 'rolling', at: 2500, fn: (h) => h.car.set({ speedKmh: 0.8 }, h.t), within: 300 },
+    // the gear repeats every 500 ms: silent from 2400, the last P heard by 2400 is stale after 4400
+    { what: 'gear silent', at: 2400, fn: (h) => h.car.quiet(['gear'], true), within: 2000 + 300 }].forEach((c) => {
+    const h = standingInP({ core: { saved: { automatic: true }, motion: { stallCounts: 0 } },
+      car: { car: { cond: DRIVING, gear: P, speedKmh: 0 }, rates: { SLV: [20, 20] } } });
+    switchOffAt(h, 1000);
+    h.at(c.at, c.fn);
+    h.run(15000);
+    const stop = stopAfter(h, c.at);
+    assert.ok(stop && stop.t - c.at <= c.within, c.what + ': STOP in time (' + (stop && stop.t - c.at) + ' ms)');
+    assertMotorsStopped(h);
+    assert.strictEqual(h.status, 'out', c.what);
+    assert.strictEqual(h.persists[0].value.sitting.SLV, 33000, c.what + ': the sitting position kept');
+    assert.ok(33000 - h.seat().SLV < 150, c.what + ': stopped part way: ' + h.seat().SLV);
+  });
+});
+
 // --- the return (ticket 03) -------------------------------------------------------------------------------------
 
 // The driver switches off in P (the seat goes out), gets out (door open, belt off), back in (door shut).
@@ -504,7 +549,8 @@ test('a gear P heard more than 2 s ago does not count (the gear signal went sile
 
 test('a gear P heard within 2 s counts (the gear signal silent for less than that)', () => {
   const h = standingInP();
-  h.at(1000, () => h.car.quiet(['gear'], true));
+  h.at(1000, () => h.car.quiet(['gear'], true));      // the last P was heard at ~502 ms
+  h.at(2450, () => h.car.quiet(['gear'], false));     // back in time: the move goes on (P again at ~2502)
   switchOffAt(h, 2300);
   h.run(9000);
   assert.ok(h.car.jobs.length > 0, 'the seat moved');
