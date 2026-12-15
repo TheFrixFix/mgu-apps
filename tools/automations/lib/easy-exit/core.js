@@ -14,14 +14,16 @@
 //   { kind: 'helper', up: true | false }      the helper process started / is gone
 //   { kind: 'line', line }                    a line the helper wrote (lib/easy-exit/protocol.js)
 //   { kind: 'settings', settings, master }    the feature's settings section and the master switch
+//   { kind: 'comfort', on }                   Comfort's easy exit setting (D9): on, ours is Disabled
 //   { kind: 'tick' }                          time passed (the shell ticks at out.wakeAt)
 //   { kind: 'save-position', id }             read where the seat is now, for "save current position as exit
 //                                             position"; the answer comes as out.saved
 // out: {
 //   helper: [line]                            lines to the helper, in order
 //   persist: undefined | object | null        the state to save (null: delete it); undefined: no change
-//   status: { status, detail }                for the app: off, master-off, starting, ready, blocked, exiting, out,
-//                                             returning, fault (detail: the reason)
+//   status: { status, detail }                for the app: off, master-off, comfort, starting, ready, blocked,
+//                                             exiting, out, returning, fault (detail: the reason). comfort:
+//                                             Comfort's easy exit is on, whether ours is switched on or not
 //                                             (detail 'rear passenger': blocked, or out after a stopped exit;
 //                                             'returns at the next standstill': out with the rearward rest held)
 //   log: [text]
@@ -34,7 +36,8 @@
 //   rearBlock: "Disabled with rear passengers", on unless false, returnIfMoved: "Return even if the seat was
 //   moved", on unless false, ... }
 //
-// States (spec): disabled, idle, exiting, out, returning, fault. Interruptions (D13, D17, D21): a switch-on, losing
+// States (spec): disabled (ours off, the master switch off, or Comfort's easy exit on), idle, exiting, out,
+// returning, fault. Interruptions (D13, D17, D21): a switch-on, losing
 // standing, a rear buckle or the seat switch stop the exit (Out, the sitting position kept); the door opening or the
 // seat switch stop the return; a rearward drive needs the car standing and no rear passenger, at every motor job,
 // and a return holds it otherwise and finishes it at the next standstill. A failed move is tried again at once;
@@ -96,6 +99,7 @@ function init(opts) {
     phase: 'disabled',
     settings: { enabled: false },
     master: true,
+    comfort: false,       // Comfort's easy exit is on (D9)
     link: linkLib.init(),
     subsLeft: null,       // subscriptions not yet answered; null before the helper is up
     subError: '',
@@ -117,10 +121,11 @@ function init(opts) {
   };
 }
 
-function enabled(s) { return s.settings.enabled === true && s.master; }
+function enabled(s) { return s.settings.enabled === true && s.master && !s.comfort; }
 function linkReady(s) { return s.link.up && s.subsLeft === 0; }
 
 function status(s) {
+  if (s.comfort && s.master) return { status: 'comfort', detail: '' };
   if (!s.settings.enabled) return { status: 'off', detail: '' };
   if (!s.master) return { status: 'master-off', detail: '' };
   if (!linkReady(s) && s.phase === 'idle') return { status: 'starting', detail: s.subError };
@@ -141,6 +146,7 @@ function step(prev, input) {
   guard(s, ctx);
 
   if (input.kind === 'settings') onSettings(s, ctx, input);
+  else if (input.kind === 'comfort') onComfort(s, ctx, input.on === true);
   else if (input.kind === 'helper') onHelper(s, ctx, input.up);
   else if (input.kind === 'line') onLine(s, ctx, input.line);
   else if (input.kind === 'tick') onTick(s, ctx);
@@ -205,6 +211,19 @@ function wakeCheck(s, ctx) {
 function onSettings(s, ctx, input) {
   s.settings = Object.assign({}, input.settings);
   s.master = input.master !== false;
+  enable(s, ctx);
+}
+
+// D9: while Comfort's easy exit is on, ours is Disabled (a move stops; the sitting position is kept).
+function onComfort(s, ctx, on) {
+  if (on === s.comfort) return;
+  s.comfort = on;
+  ctx.log('Comfort\'s easy exit ' + (on ? 'on: ours is disabled' : 'off'));
+  enable(s, ctx);
+}
+
+// The Disabled rows of the state machine table.
+function enable(s, ctx) {
   if (enabled(s) && s.phase === 'disabled') {
     s.phase = s.sitting ? 'out' : 'idle';
     s.failures = 0;

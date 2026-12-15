@@ -14,6 +14,7 @@
 //   h.run(t)           runs until time t
 //   h.settings(s)      a settings change now
 //   h.master(on)       the master switch now (the settings as they were)
+//   h.comfort(on)      Comfort's easy exit setting now (D9)
 //   h.statuses         the distinct statuses the core reported, in order: 'ready', 'exiting', ...
 //   h.persists         every state the core asked to persist: { t, value }
 //   h.sent             every line the core sent: { t, line }
@@ -77,6 +78,9 @@ class Harness {
 
   // The master switch alone: the feature's settings as they were.
   master(on) { this.input({ kind: 'settings', settings: this.section, master: on }); }
+
+  // Comfort's easy exit switched on or off (the backend reads it from Comfort's data file).
+  comfort(on) { this.input({ kind: 'comfort', on: on }); }
 
   at(t, fn) { this.script.push({ t: t, fn: fn }); this.script.sort((a, b) => a.t - b.t); }
 
