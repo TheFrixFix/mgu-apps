@@ -20,8 +20,10 @@
 // out: {
 //   helper: [line]                            lines to the helper, in order
 //   persist: undefined | object | null        the state to save (null: delete it); undefined: no change
-//   status: { status, detail }                for the app: off, master-off, starting, ready, blocked, exiting, out
-//                                             (detail 'rear passenger': blocked, or out after a stopped exit)
+//   status: { status, detail }                for the app: off, master-off, starting, ready, blocked, exiting, out,
+//                                             returning, fault (detail: the reason)
+//                                             (detail 'rear passenger': blocked, or out after a stopped exit;
+//                                             'returns at the next standstill': out with the rearward rest held)
 //   log: [text]
 //   wakeAt: mono ms | null                    when the core wants a tick
 //   saved: [{ id, ok, position: { SLV, SHV, LNV, SNV } | why }]   answers to save-position
@@ -29,11 +31,17 @@
 //
 // settings (the feature's section, lib/easy-exit.js): { enabled, exitMode: 'automatic' | 'fixed',
 //   moveBack: 'little' | 'medium' | 'max', exitPosition: { SLV, SHV[, LNV, SNV] } | null,
-//   rearBlock: "Disabled with rear passengers", on unless false, ... }
+//   rearBlock: "Disabled with rear passengers", on unless false, returnIfMoved: "Return even if the seat was
+//   moved", on unless false, ... }
 //
-// States (spec): disabled, idle, exiting, out, returning; fault follows (ticket 06).
-// Persisted (D27, D15): { automatic, sitting, out } when the exit finishes; { automatic } (or null on a manual) when
-// the return finishes; { automatic: true } once, when gear P is first seen (after the move, if one runs). Never
+// States (spec): disabled, idle, exiting, out, returning, fault. Interruptions (D13, D17, D21): a switch-on, losing
+// standing, a rear buckle or the seat switch stop the exit (Out, the sitting position kept); the door opening or the
+// seat switch stop the return; a rearward drive needs the car standing and no rear passenger, at every motor job,
+// and a return holds it otherwise and finishes it at the next standstill. A failed move is tried again at once;
+// three in a row put it into Fault until the next switch-on (D25).
+// Persisted (D27, D15): { automatic, sitting, out } when the exit finishes (or stops, or ends in Fault), and when a
+// stopped return leaves the seat elsewhere (the new out position); { automatic } (or null on a manual) when the
+// return finishes or the sitting position is dropped; { automatic: true } once, when gear P is first seen (after the move, if one runs). Never
 // during a move.
 'use strict';
 

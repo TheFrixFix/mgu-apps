@@ -14,7 +14,7 @@ The contract between the **Automations app** (`apps/automations/`, the iDrive UI
 On connect, and to every client after any change (coalesced, at most every 100 ms), the **whole state**:
 
 ```json
-{"state":{"version":1,"master":{"enabled":true,"hookLoaded":true,"restartNeeded":false},"rollerRemap":{"enabled":true,"status":"active","detail":"","acceleration":"medium","accelerationApplied":"medium"},"easyExit":{"enabled":true,"status":"ready","detail":"","exitMode":"fixed","moveBack":"medium","saveAllAxes":false,"exitPosition":{"SLV":32800,"SHV":32500},"rearBlock":true}}}
+{"state":{"version":1,"master":{"enabled":true,"hookLoaded":true,"restartNeeded":false},"rollerRemap":{"enabled":true,"status":"active","detail":"","acceleration":"medium","accelerationApplied":"medium"},"easyExit":{"enabled":true,"status":"ready","detail":"","exitMode":"fixed","moveBack":"medium","saveAllAxes":false,"exitPosition":{"SLV":32800,"SHV":32500},"rearBlock":true,"returnIfMoved":true}}}
 ```
 
 | Field | Meaning |
@@ -37,6 +37,7 @@ On connect, and to every client after any change (coalesced, at most every 100 m
 | `easyExit.saveAllAxes` | persisted, default off: "save current position" stores fore-aft and height, or with this on all four axes (backrest and seat tilt too) |
 | `easyExit.exitPosition` | the Fixed exit position, `{"SLV":…, "SHV":…}` (hall counts; with `LNV`, `SNV` when saved with `saveAllAxes`), or `null` while none is saved. Only `saveExitPosition` sets it |
 | `easyExit.rearBlock` | "Disabled with rear passengers", persisted, default on: while the rear-left belt (behind the driver) is buckled, the switch-off moves nothing (`blocked`), and a buckle during the exit stops the seat |
+| `easyExit.returnIfMoved` | "Return even if the seat was moved", persisted, default on. Off: a seat moved while out (its position, read as the return is about to start, is neither where the exit left it nor where the driver sat), or moved with the seat switch during the return, stays where it was put, and the sitting position is dropped. A fold for rear access never counts as moved |
 
 `rollerRemap.status` values:
 
@@ -49,8 +50,7 @@ On connect, and to every client after any change (coalesced, at most every 100 m
 | `no-hook` | enabled, but the HMI hook isn't loaded (not installed, or turned off by the boot guard): the roller is unchanged | checkbox on, status "Needs a head-unit restart" |
 | `error` | enabled, helper keeps failing (`detail` says why) | checkbox on, status "Not working" |
 
-`easyExit.status` values (the spec's states; more come with the later easy exit tickets: fault, the Disabled
-reasons):
+`easyExit.status` values (the spec's states; Comfort's easy exit as a Disabled reason comes with a later ticket):
 
 | Value | Meaning | App shows (Easy exit page, status line) |
 |---|---|---|
@@ -61,8 +61,9 @@ reasons):
 | `ready` | on, waiting: switching the car off while it stands in P moves the seat back | "Ready" |
 | `blocked` | on; the last switch-off moved nothing because of `rearBlock` (`detail` `rear passenger`): the rear-left belt was buckled, or not heard. Until the next switch-on or switch-off | "Blocked: rear passenger" |
 | `exiting` | the seat is moving back | "Moving out" |
-| `out` | the seat is in its exit position (the sitting position is kept); also after a backend restart or head-unit reboot while out, without moving the seat. `detail` `rear passenger`: the rear-left belt buckled during the exit and stopped it part way (until the return, a switch-on or a switch-off) | "Out", or "Out, stopped: rear passenger" |
+| `out` | the seat is in its exit position (the sitting position is kept); also after a backend restart or head-unit reboot while out, without moving the seat. `detail` `rear passenger`: the rear-left belt buckled during the exit and stopped it part way (until the return, a switch-on or a switch-off); `returns at the next standstill`: the return went on while driving but a rearward part was left (it runs, without a new return event, when the car stands again with the driver's door shut) | "Out", or "Out, stopped: rear passenger" |
 | `returning` | the seat is moving back to where the driver sat | "Returning" |
+| `fault` | three moves in a row failed (`detail`: the last reason, e.g. `session: no answer`); no automatic move until the next switch-on, which clears it (to `out` if a sitting position is kept) | "Fault: " and the reason |
 
 Replies to commands:
 
@@ -91,10 +92,10 @@ Replies to commands:
 - `set` of a feature while the master switch is off is refused: `ok:false`, `error:"master off"`.
 - `master` takes only `enabled`; any other field is refused (`error:"master takes only enabled (not …)"`).
 - `acceleration` (only with `rollerRemap`) sets the level; `enabled` may then be left out, or sent in the same line. A level other than the three: `ok:false`, `error:"acceleration must be one of off, low, medium"`. Allowed while the feature is off (kept for its next start).
-- `exitMode`, `moveBack`, `saveAllAxes`, `rearBlock` (only with `easyExit`) set those settings, alone or together,
+- `exitMode`, `moveBack`, `saveAllAxes`, `rearBlock`, `returnIfMoved` (only with `easyExit`) set those settings, alone or together,
   with or without `enabled`; a value other than the listed ones: `ok:false`, `error:"exitMode must be one of fixed,
   automatic"` (`moveBack must be one of little, medium, max`, `saveAllAxes must be true or false`, `rearBlock must
-  be true or false`). `exitPosition`
+  be true or false`, `returnIfMoved must be true or false`). `exitPosition`
   is refused (`exitPosition is saved from the seat (saveExitPosition), not set`). Allowed while easy exit is off.
 - `saveExitPosition` ("Save current position as exit position"): the backend reads the driver's seat and saves
   fore-aft and height (all four axes with `saveAllAxes`) as `exitPosition`; the reply comes once that is done
@@ -165,17 +166,35 @@ below hold for every feature alike, and a new feature adds its own key and its o
   count: staying buckled from before the switch-off returns nothing. A remote start (the car's "remote start active" signal; the condition stays standby) never
   returns the seat, and a switch-on heard while it is still active doesn't either (on the car the driver's
   brake+start arrived ~0.6 s before the signal cleared: buckling returns the seat then). A belt or door message
-  not heard yet, or a belts message with a bad CRC, counts as not buckled / not shut. A return that fails leaves
-  the feature out; the next return event tries again.
+  not heard yet, or a belts message with a bad CRC, counts as not buckled / not shut.
+- **Interruptions:** the exit stops at once (STOP) and leaves the feature `out` with the sitting position kept when
+  the car is switched on, stops standing (out of P, a speed, a gear P gone stale) or the seat switch is used. The
+  return stops (`out`) when the driver's door opens, until the next return event. The seat switch sends no signal
+  on this car: it shows as seat motion the backend didn't command (in its position reads during a move: an axis it
+  doesn't drive leaving its place, or a driven axis going back); it stops any move, and during the return leaves
+  the feature `out` (`returnIfMoved` on) or drops the sitting position (off). The return goes on while the car
+  pulls away, but a rearward fore-aft drive needs the car standing and, with `rearBlock` on, the rear-left belt
+  heard unbuckled, checked before every motor job: otherwise that drive is held (STOP if it runs) and runs, without
+  a new return event, the next time both hold with the driver's door shut (`out`, detail `returns at the next
+  standstill`). With `returnIfMoved` off, the position is read as the return is about to start: an axis that is
+  neither where the exit left it nor where the driver sat (10 counts) means the seat was moved, and it stays; a fold
+  for rear access returns the seat exactly, or (seen after an exit) to the fore-aft position from before it, so it
+  never cancels the return.
+- **Faults:** a move that fails (no answer, a refusal, a stalled motor other than fore-aft, its deadline) is tried
+  again at once, the exit to the same place; three failures in a row put easy exit into `fault` (`detail` the last
+  reason): no automatic move until the next switch-on, which only clears it (to `out` if a sitting position is
+  kept; the return waits for the next return event). A move that finishes starts the count over. Switching easy
+  exit off and on clears it too.
 - **Saved state:** where the driver sat and where the seat ended are saved in `/var/opt/automations/easy-exit.json`
-  (atomically: temp file, fsync, rename) when the exit finishes, and dropped from it when the return finishes:
+  (atomically: temp file, fsync, rename) when the exit finishes (or stops part way), saved again when a stopped
+  return leaves the seat elsewhere, and dropped from it when the return finishes or the sitting position is dropped:
   about two writes per drive, never periodic, never during a move. The file also keeps `"automatic": true`, written
   once, when gear P is first seen (after the move if one runs); on a manual car it is deleted when the return
   finishes. At start the backend reads it: easy exit comes
   back as `out` and waits for a new return event; restoring never moves the seat. A file that makes no sense is
   ignored.
 - **Off:** stops a running move (STOP), then the helper.
-- Settings: `easyExit: { "enabled": bool, "exitMode", "moveBack", "saveAllAxes", "exitPosition", "rearBlock" }` in
+- Settings: `easyExit: { "enabled": bool, "exitMode", "moveBack", "saveAllAxes", "exitPosition", "rearBlock", "returnIfMoved" }` in
   `settings.json`, settings version 3 (a missing or unknown value reads as its default).
 
 ## Easy exit: the helper's line protocol

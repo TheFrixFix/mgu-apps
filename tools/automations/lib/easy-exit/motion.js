@@ -14,16 +14,22 @@
 // is stopped early by that wait.
 //
 // API (ctx: the core's step context, { now, out, log(text) }; link: lib/easy-exit/link.js state):
-//   start(link, ctx, targets, overrides, learned) -> motion state
+//   start(link, ctx, targets, overrides, learned, only) -> motion state
 //       targets: { SLV: { by: -200 } | { to: 33000, noForward: true }, SHV: { to: 32500 }, ... }; noForward: the
 //       axis is left alone where reaching the target would move it forward (plus). learned: what an earlier result
 //       gave (its `learned`), or null
 //   onAnswer(m, link, ctx, answer) -> null | result     an answer tagged 'motion' (lib/easy-exit/link.js)
 //   tick(m, link, ctx) -> null | result
-//   abort(m, link, ctx, why)        stop now; the result follows as for any move
+//   abort(m, link, ctx, why)        stop now; the result follows as for any move (aborted)
+//   holdRearward(m, link, ctx)      no rearward fore-aft drive for the rest of the move (STOP if it runs)
 //   wakeAt(m) -> ms | Infinity
-// result: { ok, why, from: { axis: counts }, pos: { axis: counts }, learned }
-//   from: every target axis as read before the move (none if never read); pos: as read after it.
+//   ctx.mayRearward() is asked before every rearward fore-aft job: false holds the axis
+//   only: { at: { axis: [counts...] }, counts } | null: after the first read, an axis further than counts from all
+//       its values ends the move before any motor runs (result notAt)
+// result: { ok, why, aborted, switched, notAt, held, from: { axis: counts }, pos: { axis: counts }, learned }
+//   from: every target axis as read before the move (none if never read); pos: as read after it. aborted: stopped
+//   on purpose (abort); switched: stopped because the seat moved by itself (the seat switch); held: axes left short
+//   because a rearward drive wasn't allowed; notAt: the axis that wasn't where `only` said.
 'use strict';
 
 const P = require('./protocol');

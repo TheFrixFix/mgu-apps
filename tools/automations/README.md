@@ -11,7 +11,9 @@ the driver's seat back (to the exit position: Automatic, fore-aft back by A litt
 position saved from the seat), unless someone is belted in behind the driver ("Disabled with rear passengers", on
 by default; a rear-left buckle during the exit stops the seat); the
 driver's new buckle or switch-on, with the door shut, returns it (never a remote start), and the out state survives
-a restart.
+a restart. The seat switch, a switch-on or losing standing stop the exit, the door opening stops the return, a
+rearward drive waits for the car to stand, and three failed moves in a row put it into Fault until the next
+switch-on.
 
 **Since 0.1.2** (2026-12-14) the levels are off / low / medium: medium is the curve picked on the car at visit 5
 (then called low), low is a new, gentler one, and high is gone. `rollerRemap` is off on a fresh install again (0.1.1
@@ -42,19 +44,22 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
   log lines, the next tick. Switched off (or master off, or shutdown) during a move, it keeps the helper until the
   core's STOP is answered (3 s at most). Settings (settings version 3, a file from before reads as off):
   `easyExit.enabled` (default off), `exitMode` (`automatic` default, `fixed`), `moveBack` (`little`, `medium`
-  default, `max`), `saveAllAxes` (default off), `exitPosition` (null until saved), `rearBlock` (default on). Answers the command
+  default, `max`), `saveAllAxes` (default off), `exitPosition` (null until saved), `rearBlock` (default on), `returnIfMoved` (default on). Answers the command
   `saveExitPosition`: the core reads the seat, and fore-aft and height (all four axes with `saveAllAxes`) are saved
   as `exitPosition`.
 - `lib/easy-exit/`: easy exit's **pure core**, no clock, timers or I/O; `core.js` is its one interface,
   `init(opts)` and `step(state, input) → { state, out }` (inputs and outputs in its header):
-  - `core.js`: the state machine (spec states disabled, idle, exiting, out, returning so far), the saved state
+  - `core.js`: the state machine (spec states disabled, idle, exiting, out, returning, fault), the saved state
     restored at `init` (`{ automatic, sitting, out }`), "an automatic" learned the first time gear P is heard and
     saved at once, the wake check (the wall clock jumping against the monotonic one, which pauses while the head
     unit sleeps, makes every reading stale), the rear passenger block (`blocked` at a switch-off, a stop during
-    the exit), and the glue;
+    the exit), the interruptions (a switch-on or losing standing stop the exit; the door opening stops the return;
+    a rearward drive only while standing and no rear passenger, else held for the next standstill; "return even if
+    the seat was moved" checked as the return starts), Fault (three failed moves in a row, a try again after each,
+    cleared by a switch-on), and the glue;
   - `signals.js`: the car's events decoded (VehicleCondition byte 5, gear, speed, parking brake, the driver's and
     the rear-left belts with their CRC, the driver's door, remote start active) and the edges: switched off, switched on (remote while
-    the remote start is active or not heard yet), buckled; `standing()`: the last speed heard under 0.5 km/h and,
+    the remote start is active or not heard yet), buckled, the driver's door opened; `standing()`: the last speed heard under 0.5 km/h and,
     on an automatic (gear P ever seen) gear P heard within 2 s; a car never seen in P (a manual, or one that
     reports gears but never P) stands on the speed alone (spec D29; the parking brake is not used); unheard means
     not standing, engine speed is never used; `doorShut()`;
@@ -64,7 +69,9 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
     (urgent) early by its coast, one round trip and the wait behind another STOP in the gateway (sent at a tick
     between reads when due), speed measured live from the reads and learned with the coast per axis and direction,
     a fore-aft axis without progress (< 10 counts in 600 ms) at its end stop = done, another axis = failed, a
-    deadline on every move, the session closed;
+    deadline on every move, the session closed; it asks before every rearward fore-aft job whether it may (held
+    otherwise), and stops the move when the seat moves by itself (the seat switch: an axis it doesn't drive leaving
+    its place, or a driven one going back, more than 8 counts);
   - `link.js`: helper requests with ids and the seat module's UDS requests through the gateway, one at a time, with
     answer matching, NRC 0x78 and timeouts; an urgent request goes out beside the one in flight;
   - `protocol.js`: the helper's line protocol and the diagnostic frames (`docs/automations-protocol.md`).
@@ -103,7 +110,7 @@ test/node8.sh           # the car's Node 8.16.2 in Docker (node:8.16.2-slim), 30
 
 The real `automations.js` against `test/fake-helper.js` (stands in for the binary) and a fake `/proc` tree, plus
 `lib/backend.js` in-process with two fake feature modules (the master switch and `set` over every feature), plus
-easy exit's process seam (wiring only) against `test/fake-car-helper.js`: 31 tests.
+easy exit's process seam (wiring only) against `test/fake-car-helper.js`: 32 tests.
 
 ```
 node test/easy-exit/core-test.js    # easy exit's core seam (also run by test/node8.sh)
@@ -117,7 +124,8 @@ times against a simulated car (`test/easy-exit/`):
   answers position reads, sessions, motor jobs and STOPs after ~200 ms, one request at a time through the gateway
   (`serialGateway`), moves each axis at its measured speeds per direction (`rates`), has end stops (`ends`), starts
   ~100 ms late, coasts ~6 counts and stops by itself 3 s after the last job (`car.jobs`, `seatAt(t)`, `motorsAt(t)`,
-  `maxMotors`); the
+  `maxMotors`); the seat switch and the module's own moves (a fold): `seatSwitch(axis, dir, t, ms)`,
+  `driveTo(axis, to, t)`, which a job or STOP doesn't override; the
   belts (every 200 ms, CRC and alive counter as the car's), the doors (every 5 s and on change) and remote start
   (`set({ beltDR, beltRL, doorDR, remoteStart })`); `quiet` keeps signals it should leave to a replayed recording,
   `quiet(keys, on)` silences them mid-run; `sleep(t)` / `wake(t)`: a head-unit sleep (silent, undelivered signal
@@ -131,12 +139,14 @@ times against a simulated car (`test/easy-exit/`):
   subscribes to (its header has the timeline);
 - `fixtures/visit2-drive.tsv`: the visit-2 drive: condition, gear, speed (thinned above 2 km/h),
   parking brake and doors (its header has the timeline);
-- `core-test.js`: the tests (49);
-- `random-test.js`: the safety invariants over seeded random event sequences (2000 runs by default, ~8 s; a failure
+- `core-test.js`: the tests (65), among them the spec's state machine table as a state x event matrix;
+- `random-test.js`: the safety invariants over seeded random event sequences (2000 runs by default, ~25 s; a failure
   prints its seed, the script and the core's log; `node test/easy-exit/random-test.js 1 <seed>` replays it): no
-  rearward move starts unless the car really stands, a remote start never starts a move (D28), every move ends with
+  rearward fore-aft motor job goes out unless the car really stands (checked at every job), the sitting position
+  is never overwritten while Out or Returning, no motor job while Fault (cleared only by a switch-on), a remote start never starts a move (D28), every move ends with
   a STOP or done, no exit starts while the rear-left belt is buckled and no rearward fore-aft job runs more than
-  0.5 s after its buckle was heard (with the rear passenger block on, as in most runs). Each run picks an exit position too (Automatic at a level, or Fixed to fore-aft and height or all four axes). Later tickets add theirs to its `INVARIANTS` (`{ name, step(run, input, before, r), end(run) }`,
+  0.5 s after its buckle was heard (with the rear passenger block on, as in most runs). Each run picks an exit position too (Automatic at a level, or Fixed to fore-aft and height or all four axes), and
+  its script has the seat switch, folds and a seat module that stops answering for a while. Later tickets add theirs to its `INVARIANTS` (`{ name, step(run, input, before, r), end(run) }`,
   the header says what `run` holds);
 - `../fake-car-helper.js`: the same `SimCar` in real time behind stdin/stdout, as the process tests' helper; the
   test changes the car through `FAKE_CAR_CTL` and reads it back from `FAKE_CAR_STATE`.
