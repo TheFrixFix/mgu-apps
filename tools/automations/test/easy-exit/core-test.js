@@ -449,6 +449,28 @@ test('a return that must go rearward waits while the rear-left belt is buckled (
   assert.strictEqual(h.status, 'ready');
 });
 
+test('D31: the rear-left belt buckling during a rearward return stops the seat at once (an urgent STOP); the ' +
+  'sitting position is kept and the rest runs once it is unbuckled', () => {
+  const h = outReady();
+  h.at(13000, () => h.car.seatSwitch('SLV', 1, h.t, 8000));                 // while out: forward of where they sat
+  h.at(25000, () => h.car.set({ beltDR: 1 }, h.t));                          // the return: rearward
+  h.at(27000, () => h.car.set({ beltRL: 1 }, h.t));
+  h.at(40000, () => h.car.set({ beltRL: 0 }, h.t));
+  h.run(26900);
+  assert.ok(h.car.motorsAt(h.t).indexOf('SLV') >= 0, 'returning rearward when the rear belt buckles');
+  h.run(39000);
+  const stop = h.sent.filter((x) => x.t >= 27000 && / urgent$/.test(x.line))[0];
+  assert.ok(stop && stop.t === 27000, 'an urgent STOP at once (' + (stop && stop.t) + ')');
+  assert.ok(jobsSent(h).every((j) => j.t <= 27000 || !(j.axis === 'SLV' && j.dir === 2)), 'no rearward job after it');
+  assert.deepStrictEqual(h.car.motorsAt(h.t), []);
+  assert.ok(h.seat().SLV > 33000 + 20, 'stopped short of the sitting position: ' + h.seat().SLV);
+  assert.strictEqual(h.status.split(':')[0], 'out');
+  assert.strictEqual(h.state.sitting.SLV, 33000, 'the sitting position is kept');
+  h.run(55000);
+  assert.ok(Math.abs(h.seat().SLV - 33000) <= TOLERANCE, 'returned to 33000: ' + h.seat().SLV);
+  assert.strictEqual(h.status, 'ready');
+});
+
 test('no fixed wait after the start (seat-comfort issue 03): the return\'s first motor job goes within 0.8 s of the ' +
   'switch-on or the buckle', () => {
   [(h) => h.car.set({ cond: READY }, h.t), (h) => h.car.set({ beltDR: 1 }, h.t)].forEach((fn, i) => {
@@ -825,13 +847,16 @@ test('rear passenger block: blocked until the next switch-on; unbuckled, the nex
   assert.ok(h.car.jobs.length > 0);
 });
 
-test('rear passenger block: the rear-left belt not heard (a bad CRC) counts as buckled: nothing moves', () => {
-  const h = standingInP({ car: { quiet: ['belt'], car: { cond: DRIVING, gear: P, speedKmh: 0 } } });
-  h.at(500, () => h.input({ kind: 'line', line: 'ev 0x3530 0x8001 00faf0e0f0f0aa' }));   // all unbuckled, CRC wrong
-  switchOffAt(h, 2000);
-  h.run(10000);
-  assert.deepStrictEqual(h.car.jobs, []);
-  assert.strictEqual(h.status, 'blocked: rear passenger');
+test('rear passenger block (D30): a rear-left belt not heard (no belts message yet, or one with a bad CRC) is no ' +
+  'rear passenger: the exit runs', () => {
+  [null, 'ev 0x3530 0x8001 00faf1e0f1f0aa'].forEach((line) => {   // the second: driver and rear-left buckled, CRC wrong
+    const h = standingInP({ car: { quiet: ['belt'], car: { cond: DRIVING, gear: P, speedKmh: 0 } } });
+    if (line) h.at(500, () => h.input({ kind: 'line', line: line }));
+    switchOffAt(h, 2000);
+    h.run(10000);
+    assert.ok(h.car.jobs.some((j) => j.axis === 'SLV' && j.dir === 2), String(line));
+    assert.strictEqual(h.status, 'out', String(line));
+  });
 });
 
 // --- exit positions (ticket 05) ----------------------------------------------------------------------------------

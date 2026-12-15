@@ -9,7 +9,8 @@ the workspace's `.scratch/easy-exit/`): switching the car off while it stands (g
 speed under 0.5 km/h; on a car never seen in P, the speed alone; stale readings after a head-unit sleep never count) moves
 the driver's seat back (to the exit position: Automatic, fore-aft back by A little / Medium / Max, or Fixed, a
 position saved from the seat), unless someone is belted in behind the driver ("Disabled with rear passengers", on
-by default; a rear-left buckle during the exit stops the seat); the
+by default; a rear-left buckle during the exit stops the seat, and the return never drives rearward past a rear
+passenger; a rear-left belt not heard is no rear passenger); the
 driver's new buckle or switch-on, with the door shut, returns it (never a remote start), and the out state survives
 a restart. The seat switch, a switch-on or losing standing stop the exit, the door opening stops the return, a
 rearward drive waits for the car to stand, and three failed moves in a row put it into Fault until the next
@@ -63,7 +64,7 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
     on an automatic (gear P ever seen) gear P heard within 2 s; a car never seen in P (a manual, or one that
     reports gears but never P) stands on the speed alone (spec D29; the parking brake is not used); unheard means
     not standing, engine speed is never used; `doorShut()`;
-    `rearLeftFree()` (the rear-left belt heard unbuckled);
+    `rearLeftBuckled()` (the rear-left belt heard, and not unbuckled);
   - `motion.js`: the seat motion controller: axes to their targets, at most two motors at once (the second axis
     started so the two end ~0.6 s apart), steered by position, each job re-sent within 500 ms, each axis' STOP
     (urgent) early by its coast, one round trip and the wait behind another STOP in the gateway (sent at a tick
@@ -139,13 +140,14 @@ times against a simulated car (`test/easy-exit/`):
   subscribes to (its header has the timeline);
 - `fixtures/visit2-drive.tsv`: the visit-2 drive: condition, gear, speed (thinned above 2 km/h),
   parking brake and doors (its header has the timeline);
-- `core-test.js`: the tests (65), among them the spec's state machine table as a state x event matrix;
+- `core-test.js`: the tests (66), among them the spec's state machine table as a state x event matrix;
 - `random-test.js`: the safety invariants over seeded random event sequences (2000 runs by default, ~25 s; a failure
   prints its seed, the script and the core's log; `node test/easy-exit/random-test.js 1 <seed>` replays it): no
   rearward fore-aft motor job goes out unless the car really stands (checked at every job), the sitting position
   is never overwritten while Out or Returning, no motor job while Fault (cleared only by a switch-on), a remote start never starts a move (D28), every move ends with
-  a STOP or done, no exit starts while the rear-left belt is buckled and no rearward fore-aft job runs more than
-  0.5 s after its buckle was heard (with the rear passenger block on, as in most runs). Each run picks an exit position too (Automatic at a level, or Fixed to fore-aft and height or all four axes), and
+  a STOP or done, no exit starts while the rear-left belt is heard buckled and no rearward fore-aft job of an exit
+  or a return runs more than 0.5 s after its buckle was heard (with the rear passenger block on, as in most runs;
+  the script has rearward returns met by a rear buckle, before or during them). Each run picks an exit position too (Automatic at a level, or Fixed to fore-aft and height or all four axes), and
   its script has the seat switch, folds and a seat module that stops answering for a while. Later tickets add theirs to its `INVARIANTS` (`{ name, step(run, input, before, r), end(run) }`,
   the header says what `run` holds);
 - `../fake-car-helper.js`: the same `SimCar` in real time behind stdin/stdout, as the process tests' helper; the

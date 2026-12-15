@@ -98,15 +98,16 @@ const INVARIANTS = [
     },
   },
   {
-    // D18, D26 (ticket 07), with "Disabled with rear passengers" on: no exit starts while the rear-left belt is
-    // buckled in the car (unless it buckled at that very ms: then the next check stops it), and no rearward fore-aft
-    // motor job is carried out more than REAR_GRACE_MS after the core heard that belt buckled (the STOP goes out at
-    // once; a job already in the gateway may still be carried out)
-    name: 'no rearward move while the rear-left belt is buckled',
+    // D18, D26, D30, D31, with "Disabled with rear passengers" on: no exit starts, and no rearward fore-aft motor
+    // job of an exit or a return is carried out more than REAR_GRACE_MS (the STOP goes out at once; a job already
+    // in the gateway may still be carried out), while the core has heard the rear-left belt buckled. Heard: a belts
+    // message saying so, since the last one saying unbuckled and since the last head-unit sleep (D30: a belt not
+    // heard is no rear passenger)
+    name: 'no rearward move while the rear-left belt is heard buckled',
     step(run, input, before, r) {
       if (!run.rearBlock) return;
       const now = run.h.t;
-      if (run.h.car.c.beltRL === 1) { if (run.rlSince === null) run.rlSince = now; } else run.rlSince = null;
+      if (run.h.wallShift !== run.rlShift) { run.rlShift = run.h.wallShift; run.rlHeard = null; }
       const key = input.kind === 'line' ? (P.parseLine(input.line) || {}).key : null;
       if (key === P.EV.belt) {
         const rl = P.bytes(input.line.split(/\s+/)[3])[4] & 3;
@@ -114,15 +115,18 @@ const INVARIANTS = [
         if (rl !== 1) run.rlHeard = null;
       }
       if (before.phase !== 'exiting' && r.state.phase === 'exiting') {
-        assert.ok(run.rlSince === null || run.rlSince === now, 'an exit started with the rear-left belt buckled since ' +
-          run.rlSince);
+        assert.ok(run.rlHeard === null || run.rlHeard === now, 'an exit started with the rear-left belt heard buckled at ' +
+          run.rlHeard);
       }
+      // coverage: a return with a rearward fore-aft part left meets a rear passenger (at its start, or during it)
+      if (r.state.phase === 'returning' && run.rlHeard !== null && (before.phase !== 'returning' || run.rlHeard === now) &&
+        r.state.sitting.SLV < run.h.seat().SLV - MOTION.tolerance) run.rearReturns++;
       const jobs = run.h.car.jobs;
       for (; run.jobsSeen < jobs.length; run.jobsSeen++) {
         const j = jobs[run.jobsSeen];
         if (j.axis !== 'SLV' || j.dir !== P.MINUS || run.rlHeard === null) continue;
-        assert.ok(j.t - run.rlHeard <= REAR_GRACE_MS, 'a rearward fore-aft job at ' + j.t + ', the rear-left belt heard ' +
-          'buckled at ' + run.rlHeard);
+        assert.ok(j.t - run.rlHeard <= REAR_GRACE_MS, 'a rearward fore-aft job (' + r.state.phase + ') at ' + j.t +
+          ', the rear-left belt heard buckled at ' + run.rlHeard);
       }
     },
   },
@@ -208,7 +212,7 @@ function makeRun(seed) {
     const at = t;
     const kind = pick(['switchOff', 'switchOff', 'switchOn', 'switchOn', 'park', 'park', 'gear', 'speed', 'speed',
       'brake', 'belt', 'belt', 'door', 'door', 'remote', 'standby', 'quiet', 'sleep', 'wakeOff', 'settings', 'rear', 'offRear',
-      'seatSwitch', 'fold', 'failing']);
+      'seatSwitch', 'fold', 'failing', 'rearReturn']);
     let ev = null;
     if (kind === 'switchOff') ev = [[0, { cond: ENDING }], [240, { cond: RESIDING }]];
     else if (kind === 'switchOn') ev = [[0, { cond: READY }], [Math.round(between(100, 800)), { cond: DRIVING }]];
@@ -222,6 +226,16 @@ function makeRun(seed) {
       // someone gets in behind the driver as the seat goes out
       ev = [[0, { cond: ENDING }], [240, { cond: RESIDING }], [Math.round(between(300, 4000)), { beltRL: 1 }],
         [Math.round(between(5000, 8000)), { beltRL: 0 }]];
+    } else if (kind === 'rearReturn') {
+      // D31: the seat moved forward while out, the driver buckles in, and someone behind them buckles in before or
+      // during the (rearward) return, and out again later
+      const ms = Math.round(between(1000, 4000));
+      script.push({ t: at, what: 'seat switch SLV + ' + ms + ' ms' });
+      h.at(at, (hh) => hh.car.seatSwitch('SLV', P.PLUS, hh.t, ms));
+      const buckle = ms + 1500;
+      ev = [[ms + 200, { beltDR: 0 }], [buckle, { beltDR: 1 }], [buckle + Math.round(between(-1000, 3000)), { beltRL: 1 }],
+        [buckle + Math.round(between(5000, 12000)), { beltRL: 0 }]];
+      t += buckle;
     } else if (kind === 'rear') ev = [[0, { beltRL: pick([0, 0, 1]) }]];
     else if (kind === 'door') ev = [[0, { doorDR: pick([0, 1]) }]];
     else if (kind === 'remote') ev = [[0, { remoteStart: rand() < 0.5 }]];
@@ -294,7 +308,7 @@ function makeRun(seed) {
   const end = Math.max(t, silent.length ? silent[silent.length - 1][1] : 0) + (silent.length ? 60000 : 20000);
 
   const run = { h: h, seed: seed, auto: auto, saved: saved, start: car, script: script, end: end, moveFrom: 0,
-    moves: [], rearBlock: exit.rearBlock !== false, rlSince: null, rlHeard: null, jobsSeen: 0, faults: 0, silent: silent,
+    moves: [], rearBlock: exit.rearBlock !== false, rlHeard: null, rlShift: 0, rearReturns: 0, jobsSeen: 0, faults: 0, silent: silent,
     notStandingSince: null };
   run.truth = () => {
     const c = h.car.c;
@@ -339,6 +353,7 @@ function main() {
   let rearStops = 0;
   let blocked = 0;
   let faults = 0;
+  let rearReturns = 0;
   for (let seed = first; seed < first + runs; seed++) {
     let run = null;
     try {
@@ -359,6 +374,7 @@ function main() {
     run.moves.forEach((m) => { if (m.phase === 'exiting') exits++; else returns++; });
     rearStops += run.h.logs.filter((l) => /rear-left belt buckled during the exit/.test(l)).length;
     faults += run.faults;
+    rearReturns += run.rearReturns;
     blocked += run.h.logs.filter((l) => /rear-left belt .*: blocked/.test(l)).length;
   }
   // the runs must reach the cases that matter, or they prove little
@@ -366,8 +382,9 @@ function main() {
   assert.ok(rearStops > runs / 200 && blocked > runs / 50, 'too few rear passenger blocks: ' + blocked + ' switch-offs, ' +
     rearStops + ' exits stopped');
   assert.ok(faults > runs / 200, 'too few faults: ' + faults);
+  assert.ok(rearReturns > runs / 100, 'too few rearward returns meeting a rear passenger: ' + rearReturns);
   console.log('PASSED: ' + runs + ' random runs (seeds ' + first + '-' + (first + runs - 1) + '), ' + INVARIANTS.length +
-    ' invariants, ' + exits + ' exits, ' + returns + ' returns, ' + blocked + ' blocked, ' + rearStops + ' stopped by a rear buckle, ' + faults + ' faults, ' + ((Date.now() - started) / 1000).toFixed(1) +
+    ' invariants, ' + exits + ' exits, ' + returns + ' returns, ' + blocked + ' blocked, ' + rearStops + ' stopped by a rear buckle, ' + rearReturns + ' rearward returns met by one, ' + faults + ' faults, ' + ((Date.now() - started) / 1000).toFixed(1) +
     ' s (random, node ' + process.version + ')');
 }
 

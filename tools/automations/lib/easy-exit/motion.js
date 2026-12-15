@@ -163,12 +163,13 @@ function sendStop(m, link, ctx, axis) {
   linkLib.uds(link, ctx, P.motorStop(axis), 'motion', true);
 }
 
-// The axis is left where it is, unfinished, as the car doesn't stand: STOP it if it runs. The result names it.
+// The axis is left where it is, unfinished (the car doesn't stand, or a rear passenger): STOP it if it runs. The
+// result names it.
 function hold(m, link, ctx, axis) {
   const x = m.axes[axis];
   if (x.held) return;
   x.held = true;
-  ctx.log('move ' + axis + ': not standing: no rearward drive');
+  ctx.log('move ' + axis + ': no rearward drive now (not standing, or a rear passenger)');
   if (x.st === 'run') sendStop(m, link, ctx, axis);
   else if (x.st === 'wait') x.st = 'done';
 }

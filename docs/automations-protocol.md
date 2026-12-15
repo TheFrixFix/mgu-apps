@@ -36,7 +36,7 @@ On connect, and to every client after any change (coalesced, at most every 100 m
 | `easyExit.moveBack` | Automatic's amount, persisted: `little`, `medium` (default) or `max`: 100, 200 or 250 counts back (about 2, 4 and 5.5 s) |
 | `easyExit.saveAllAxes` | persisted, default off: "save current position" stores fore-aft and height, or with this on all four axes (backrest and seat tilt too) |
 | `easyExit.exitPosition` | the Fixed exit position, `{"SLV":…, "SHV":…}` (hall counts; with `LNV`, `SNV` when saved with `saveAllAxes`), or `null` while none is saved. Only `saveExitPosition` sets it |
-| `easyExit.rearBlock` | "Disabled with rear passengers", persisted, default on: while the rear-left belt (behind the driver) is buckled, the switch-off moves nothing (`blocked`), and a buckle during the exit stops the seat |
+| `easyExit.rearBlock` | "Disabled with rear passengers", persisted, default on: while the rear-left belt (behind the driver) is heard buckled, the switch-off moves nothing (`blocked`), a buckle during the exit stops the seat, and the return never moves the seat rearward |
 | `easyExit.returnIfMoved` | "Return even if the seat was moved", persisted, default on. Off: a seat moved while out (its position, read as the return is about to start, is neither where the exit left it nor where the driver sat), or moved with the seat switch during the return, stays where it was put, and the sitting position is dropped. A fold for rear access never counts as moved |
 
 `rollerRemap.status` values:
@@ -59,7 +59,7 @@ On connect, and to every client after any change (coalesced, at most every 100 m
 | `starting` | on; the car helper is starting or hasn't confirmed its subscriptions yet | "Starting…" |
 | `error` | on; the car helper keeps failing (`detail` says why; also while the helper binary is missing) | "Not working" |
 | `ready` | on, waiting: switching the car off while it stands in P moves the seat back | "Ready" |
-| `blocked` | on; the last switch-off moved nothing because of `rearBlock` (`detail` `rear passenger`): the rear-left belt was buckled, or not heard. Until the next switch-on or switch-off | "Blocked: rear passenger" |
+| `blocked` | on; the last switch-off moved nothing because of `rearBlock` (`detail` `rear passenger`): the rear-left belt was heard buckled. Until the next switch-on or switch-off | "Blocked: rear passenger" |
 | `exiting` | the seat is moving back | "Moving out" |
 | `out` | the seat is in its exit position (the sitting position is kept); also after a backend restart or head-unit reboot while out, without moving the seat. `detail` `rear passenger`: the rear-left belt buckled during the exit and stopped it part way (until the return, a switch-on or a switch-off); `returns at the next standstill`: the return went on while driving but a rearward part was left (it runs, without a new return event, when the car stands again with the driver's door shut) | "Out", or "Out, stopped: rear passenger" |
 | `returning` | the seat is moving back to where the driver sat | "Returning" |
@@ -149,9 +149,12 @@ below hold for every feature alike, and a new feature adds its own key and its o
   never triggers it.
 - **Rear passenger block** (`rearBlock`, on by default): while the rear-left belt (behind the driver; the belts
   message `0x3530`, byte 4 bits 0-1) is buckled at the switch-off, nothing moves, height neither (`blocked`). A
-  rear-left belt not heard since the start or a wake, or a belts message with a bad CRC, counts as buckled here.
-  The rear-left belt buckling during the exit stops the seat at once (STOP); the sitting position is kept, so the
-  return works as after any exit (`out`, detail `rear passenger`). A rear passenger who isn't belted can't be seen:
+  rear-left belt not heard since the start or a wake, or a belts message with a bad CRC, is no rear passenger (spec
+  D30). The rear-left belt buckling during the exit stops the seat at once (STOP); the sitting position is kept, so
+  the return works as after any exit (`out`, detail `rear passenger`). The return never drives fore-aft rearward
+  while the rear-left belt is heard buckled (D31): a buckle during a rearward return drive STOPs it at once (urgent),
+  the forward and other axes go on, and the rearward rest is held like a return while driving (below): it runs
+  without a new return event once the belt is heard unbuckled, the car stands and the driver's door is shut. A rear passenger who isn't belted can't be seen:
   the car has no rear occupancy sensor. Off: the rear belt is ignored.
 - **Standing:** the last speed heard under 0.5 km/h and, on an automatic, gear P heard within the last 2 s (the car
   repeats the gear every ~0.5 s; creeping in D never counts). The backend takes the car for an automatic once it
@@ -174,7 +177,7 @@ below hold for every feature alike, and a new feature adds its own key and its o
   doesn't drive leaving its place, or a driven axis going back); it stops any move, and during the return leaves
   the feature `out` (`returnIfMoved` on) or drops the sitting position (off). The return goes on while the car
   pulls away, but a rearward fore-aft drive needs the car standing and, with `rearBlock` on, the rear-left belt
-  heard unbuckled, checked before every motor job: otherwise that drive is held (STOP if it runs) and runs, without
+  not heard buckled, checked before every motor job: otherwise that drive is held (STOP if it runs) and runs, without
   a new return event, the next time both hold with the driver's door shut (`out`, detail `returns at the next
   standstill`). With `returnIfMoved` off, the position is read as the return is about to start: an axis that is
   neither where the exit left it nor where the driver sat (10 counts) means the seat was moved, and it stays; a fold

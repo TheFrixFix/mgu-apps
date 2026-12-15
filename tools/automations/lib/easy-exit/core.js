@@ -170,10 +170,10 @@ function resume(s, ctx) {
 }
 
 // A rearward fore-aft drive is allowed only while the car stands and, with "Disabled with rear passengers" on, the
-// rear-left belt is heard unbuckled (spec: "no rearward move unless standing and not rear-blocked"). The return
+// rear-left belt isn't heard buckled (spec D30, D31: "no rearward move unless standing and not rear-blocked"). The return
 // holds a rearward drive otherwise, and finishes it when both hold again.
 function mayRearward(s, ctx) {
-  return isStanding(s, ctx) && !(rearBlock(s.settings) && !signals.rearLeftFree(s.car));
+  return isStanding(s, ctx) && !rearBlocked(s);
 }
 
 function isStanding(s, ctx) { return signals.standing(s.car, ctx.now, s.automatic); }
@@ -247,7 +247,7 @@ function onLine(s, ctx, line) {
 // D26: a rear-left belt buckled during the exit stops it at once; the sitting position is kept (moveDone).
 function rearCheck(s, ctx) {
   if (s.moving !== 'exit' || s.phase !== 'exiting' || !rearBlock(s.settings)) return;
-  if (s.blocked || s.car.beltRL === null || signals.rearLeftFree(s.car)) return;
+  if (s.blocked || !signals.rearLeftBuckled(s.car)) return;
   ctx.log('the rear-left belt buckled during the exit: stop');
   s.blocked = REAR_PASSENGER;
   motion.abort(s.motion, s.link, ctx, 'rear passenger');
@@ -319,10 +319,9 @@ function onEdge(s, ctx, e) {
   if (e.type !== 'switched-off') return;
   if (s.phase !== 'idle' || !linkReady(s) || s.motion) return;
   if (!signals.standing(s.car, ctx.now, s.automatic)) { ctx.log('switched off, not standing: no exit'); return; }
-  if (rearBlock(s.settings) && !signals.rearLeftFree(s.car)) {
+  if (rearBlocked(s)) {
     s.blocked = REAR_PASSENGER;
-    ctx.log('switched off while standing, the rear-left belt ' + (s.car.beltRL === null ? 'not heard' : 'buckled') +
-      ': blocked, no exit');
+    ctx.log('switched off while standing, the rear-left belt buckled: blocked, no exit');
     return;
   }
   const targets = exitTargets(s.settings);
@@ -340,6 +339,8 @@ function startExit(s, ctx) {
 
 // "Disabled with rear passengers" (D18, D26): on unless the setting says off.
 function rearBlock(settings) { return settings.rearBlock !== false; }
+// ... and a rear passenger heard (D30)
+function rearBlocked(s) { return rearBlock(s.settings) && signals.rearLeftBuckled(s.car); }
 
 // Where the exit goes: { axis: { by } | { to, noForward } }, or null (Fixed, nothing saved).
 function exitTargets(settings) {
