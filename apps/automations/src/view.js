@@ -77,7 +77,13 @@ const EASY_EXIT_TEXT = {
     exiting: 'Moving out',
     out: 'Out',
     returning: 'Returning',
+    blocked: 'Blocked',
     'master-off': 'Automations are off'
+};
+/* A status's detail shown after its text (the rear passenger block). */
+const EASY_EXIT_DETAIL = {
+    blocked: { 'rear passenger': 'Blocked: rear passenger' },
+    out: { 'rear passenger': 'Out, stopped: rear passenger' }
 };
 const NEEDS_NEWER_SERVICE = 'Needs a newer Automations service';
 
@@ -94,8 +100,21 @@ function easyExitView(state) {
     if (!masterOf(state).enabled || e.status === 'master-off') {
         return { available: false, checked: e.enabled, status: EASY_EXIT_TEXT['master-off'] };
     }
-    const text = Object.prototype.hasOwnProperty.call(EASY_EXIT_TEXT, e.status) ? EASY_EXIT_TEXT[e.status] : '';
+    const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+    let text = has(EASY_EXIT_TEXT, e.status) ? EASY_EXIT_TEXT[e.status] : '';
+    if (has(EASY_EXIT_DETAIL, e.status) && has(EASY_EXIT_DETAIL[e.status], e.detail)) {
+        text = EASY_EXIT_DETAIL[e.status][e.detail];
+    }
     return { available: true, checked: e.enabled, status: e.enabled ? text : '' };
+}
+
+/* "Disabled with rear passengers" (easyExit.rearBlock): usable with the
+ * "Driver seat" row; greyed for a backend without it (older).
+ * -> { available, checked } */
+function rearBlockView(state) {
+    const e = state && state.easyExit;
+    const known = !!e && typeof e.rearBlock === 'boolean';
+    return { available: known && easyExitView(state).available, checked: known ? e.rearBlock : true };
 }
 
 /* The exit position rows (docs/automations-protocol.md, easyExit.exitMode ...),
@@ -134,4 +153,4 @@ function exitPositionView(state, saveError) {
     };
 }
 
-module.exports = { exitPositionView, EXIT_MODES, MOVE_BACKS, NO_EXIT_POSITION, easyExitView, EASY_EXIT_TEXT, NEEDS_NEWER_SERVICE, rollerView, masterView, accelView, ACCEL_LEVELS, STATUS_TEXT, NO_SERVICE, MASTER_OFF_STILL_LOADED, MASTER_ON_NOT_LOADED };
+module.exports = { rearBlockView, exitPositionView, EXIT_MODES, MOVE_BACKS, NO_EXIT_POSITION, easyExitView, EASY_EXIT_TEXT, NEEDS_NEWER_SERVICE, rollerView, masterView, accelView, ACCEL_LEVELS, STATUS_TEXT, NO_SERVICE, MASTER_OFF_STILL_LOADED, MASTER_ON_NOT_LOADED };

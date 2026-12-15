@@ -5,7 +5,8 @@
 // gears, speeds, the parking brake, belts, the driver's door, remote starts, signals going silent, head-unit
 // sleeps, easy exit switched off and on. It runs against the pure core in virtual time (harness.js, sim-car.js),
 // and every invariant is checked after every core step and at the end of the run. A failure prints its seed, the
-// script and the core's last log lines; the same seed replays it.
+// script and the core's last log lines; the same seed replays it. Also the rear-left belt and the rear passenger
+// block setting (ticket 07).
 //
 //   node test/easy-exit/random-test.js [runs] [first seed]       defaults: 2000 runs, seed 1
 //
@@ -89,7 +90,37 @@ const INVARIANTS = [
       assert.deepStrictEqual(run.h.car.motorsAt(run.h.t + 3500), [], 'a motor runs on');
     },
   },
+  {
+    // D18, D26 (ticket 07), with "Disabled with rear passengers" on: no exit starts while the rear-left belt is
+    // buckled in the car (unless it buckled at that very ms: then the next check stops it), and no rearward fore-aft
+    // motor job is carried out more than REAR_GRACE_MS after the core heard that belt buckled (the STOP goes out at
+    // once; a job already in the gateway may still be carried out)
+    name: 'no rearward move while the rear-left belt is buckled',
+    step(run, input, before, r) {
+      if (!run.rearBlock) return;
+      const now = run.h.t;
+      if (run.h.car.c.beltRL === 1) { if (run.rlSince === null) run.rlSince = now; } else run.rlSince = null;
+      const key = input.kind === 'line' ? (P.parseLine(input.line) || {}).key : null;
+      if (key === P.EV.belt) {
+        const rl = P.bytes(input.line.split(/\s+/)[3])[4] & 3;
+        if (rl === 1 && run.rlHeard === null) run.rlHeard = now;
+        if (rl !== 1) run.rlHeard = null;
+      }
+      if (before.phase !== 'exiting' && r.state.phase === 'exiting') {
+        assert.ok(run.rlSince === null || run.rlSince === now, 'an exit started with the rear-left belt buckled since ' +
+          run.rlSince);
+      }
+      const jobs = run.h.car.jobs;
+      for (; run.jobsSeen < jobs.length; run.jobsSeen++) {
+        const j = jobs[run.jobsSeen];
+        if (j.axis !== 'SLV' || j.dir !== P.MINUS || run.rlHeard === null) continue;
+        assert.ok(j.t - run.rlHeard <= REAR_GRACE_MS, 'a rearward fore-aft job at ' + j.t + ', the rear-left belt heard ' +
+          'buckled at ' + run.rlHeard);
+      }
+    },
+  },
 ];
+const REAR_GRACE_MS = 500;
 
 // A helper line carrying a motor job to the seat module -> { axis, dir } (dir 0: STOP), or null.
 function motorJobOf(line) {
@@ -125,6 +156,9 @@ function makeRun(seed) {
   // axes) around the seat's start, so its moves run one or two motors and fore-aft may be left alone (never forward)
   const exit = rand() < 0.5 ? { exitMode: 'automatic', moveBack: pick(['little', 'medium', 'max']) }
     : { exitMode: 'fixed', exitPosition: fixedPosition(rand() < 0.5, between) };
+  // the rear passenger block (ticket 07): on (the default, unset) in most runs, off in some
+  if (rand() < 0.2) exit.rearBlock = false;
+  car.beltRL = rand() < 0.15 ? 1 : 0;
   const h = new Harness({ core: saved ? { saved: { automatic: true } } : undefined, settings: exit,
     car: { car: car, quiet: auto ? [] : ['gear'] } });
 
@@ -136,7 +170,7 @@ function makeRun(seed) {
     t += Math.round(between(50, 3000));
     const at = t;
     const kind = pick(['switchOff', 'switchOff', 'switchOn', 'switchOn', 'park', 'park', 'gear', 'speed', 'speed',
-      'brake', 'belt', 'belt', 'door', 'door', 'remote', 'standby', 'quiet', 'sleep', 'wakeOff', 'settings']);
+      'brake', 'belt', 'belt', 'door', 'door', 'remote', 'standby', 'quiet', 'sleep', 'wakeOff', 'settings', 'rear', 'offRear']);
     let ev = null;
     if (kind === 'switchOff') ev = [[0, { cond: ENDING }], [240, { cond: RESIDING }]];
     else if (kind === 'switchOn') ev = [[0, { cond: READY }], [Math.round(between(100, 800)), { cond: DRIVING }]];
@@ -146,6 +180,11 @@ function makeRun(seed) {
     else if (kind === 'speed' && !quiet.speed) ev = [[0, { speedKmh: pick([0, 0.02, between(0.02, 0.49), between(0.36, 1.8), between(5, 60)]) }]];
     else if (kind === 'brake') ev = [[0, { brake: pick([0, 1, 2, 4]) }]];
     else if (kind === 'belt') ev = [[0, { beltDR: pick([0, 1]) }]];
+    else if (kind === 'offRear') {
+      // someone gets in behind the driver as the seat goes out
+      ev = [[0, { cond: ENDING }], [240, { cond: RESIDING }], [Math.round(between(300, 4000)), { beltRL: 1 }],
+        [Math.round(between(5000, 8000)), { beltRL: 0 }]];
+    } else if (kind === 'rear') ev = [[0, { beltRL: pick([0, 0, 1]) }]];
     else if (kind === 'door') ev = [[0, { doorDR: pick([0, 1]) }]];
     else if (kind === 'remote') ev = [[0, { remoteStart: rand() < 0.5 }]];
     else if (kind === 'quiet') {
@@ -188,7 +227,7 @@ function makeRun(seed) {
   const end = t + 20000;
 
   const run = { h: h, seed: seed, auto: auto, saved: saved, start: car, script: script, end: end, moveFrom: 0,
-    moves: [] };
+    moves: [], rearBlock: exit.rearBlock !== false, rlSince: null, rlHeard: null, jobsSeen: 0 };
   run.truth = () => {
     const c = h.car.c;
     // D29: a car the backend has never seen in P stands on the speed alone
@@ -229,6 +268,8 @@ function main() {
   const started = Date.now();
   let exits = 0;
   let returns = 0;
+  let rearStops = 0;
+  let blocked = 0;
   for (let seed = first; seed < first + runs; seed++) {
     let run = null;
     try {
@@ -247,11 +288,15 @@ function main() {
       return;
     }
     run.moves.forEach((m) => { if (m.phase === 'exiting') exits++; else returns++; });
+    rearStops += run.h.logs.filter((l) => /rear-left belt buckled during the exit/.test(l)).length;
+    blocked += run.h.logs.filter((l) => /rear-left belt .*: blocked/.test(l)).length;
   }
   // the runs must reach the cases that matter, or they prove little
   assert.ok(exits > runs / 5 && returns > runs / 20, 'too few moves: ' + exits + ' exits, ' + returns + ' returns');
+  assert.ok(rearStops > runs / 200 && blocked > runs / 50, 'too few rear passenger blocks: ' + blocked + ' switch-offs, ' +
+    rearStops + ' exits stopped');
   console.log('PASSED: ' + runs + ' random runs (seeds ' + first + '-' + (first + runs - 1) + '), ' + INVARIANTS.length +
-    ' invariants, ' + exits + ' exits, ' + returns + ' returns, ' + ((Date.now() - started) / 1000).toFixed(1) +
+    ' invariants, ' + exits + ' exits, ' + returns + ' returns, ' + blocked + ' blocked, ' + rearStops + ' stopped by a rear buckle, ' + ((Date.now() - started) / 1000).toFixed(1) +
     ' s (random, node ' + process.version + ')');
 }
 

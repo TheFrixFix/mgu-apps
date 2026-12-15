@@ -615,6 +615,80 @@ test('restart: a saved state that makes no sense is ignored (Idle, nothing moves
   });
 });
 
+// --- the rear passenger block (ticket 07) ------------------------------------------------------------------------
+
+test('rear passenger block (on by default): the rear-left belt buckled at the switch-off, nothing moves, height ' +
+  'neither; the app sees blocked: rear passenger; nothing is persisted', () => {
+  const h = standingInP({ settings: { exitMode: 'fixed', exitPosition: { SLV: 32800, SHV: 32400 } },
+    car: { car: { cond: DRIVING, gear: P, speedKmh: 0, beltRL: 1 } } });
+  switchOffAt(h, 2000);
+  h.run(10000);
+  assert.deepStrictEqual(h.car.jobs, [], 'no motor job');
+  assert.deepStrictEqual(h.statuses, ['starting', 'ready', 'blocked']);
+  assert.strictEqual(h.status, 'blocked: rear passenger');
+  assert.deepStrictEqual(h.persists, []);
+});
+
+test('rear passenger block off in the settings: the rear-left belt buckled at the switch-off, the exit runs', () => {
+  const h = standingInP({ settings: { rearBlock: false }, car: { car: { cond: DRIVING, gear: P, speedKmh: 0, beltRL: 1 } } });
+  h.run(1000);
+  const before = h.seat();
+  switchOffAt(h, 2000);
+  h.run(10000);
+  assert.ok(Math.abs(h.seat().SLV - (before.SLV - 200)) <= TOLERANCE, 'fore-aft ' + before.SLV + ' -> ' + h.seat().SLV);
+  assert.deepStrictEqual(h.statuses, ['starting', 'ready', 'exiting', 'out']);
+});
+
+test('rear passenger block: the rear-left belt buckling during the exit stops the seat at once (STOP); the sitting ' +
+  'position is kept and the next buckle of the driver returns the seat there; the app sees out: rear passenger', () => {
+  const h = standingInPBuckled();
+  h.run(500);
+  const sat = h.seat();
+  switchOffAt(h, 1000);
+  h.at(2500, () => h.car.set({ beltRL: 1 }, h.t));
+  h.run(2490);
+  const moving = h.seat();
+  h.run(9000);
+  const stop = h.car.jobs.filter((j) => j.dir === 0)[0];
+  assert.ok(stop && stop.t - 2500 <= 300, 'STOP within a round trip (' + (stop && stop.t - 2500) + ' ms)');
+  assertMotorsStopped(h);
+  assert.ok(h.seat().SLV < sat.SLV && h.seat().SLV > sat.SLV - 200 + 50, 'stopped part way: ' + sat.SLV + ' -> ' +
+    moving.SLV + ' -> ' + h.seat().SLV);
+  assert.deepStrictEqual(h.statuses, ['starting', 'ready', 'exiting', 'out']);
+  assert.strictEqual(h.status, 'out: rear passenger');
+  assert.strictEqual(h.persists.length, 1);
+  assert.strictEqual(h.persists[0].value.sitting.SLV, sat.SLV, 'the sitting position is kept');
+  h.at(9500, () => h.car.set({ beltDR: 0 }, h.t));
+  h.at(12000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(25000);
+  assert.ok(Math.abs(h.seat().SLV - sat.SLV) <= TOLERANCE, 'returned: ' + h.seat().SLV);
+  assert.strictEqual(h.status, 'ready');
+});
+
+test('rear passenger block: blocked until the next switch-on; unbuckled, the next switch-off exits', () => {
+  const h = standingInP({ car: { car: { cond: DRIVING, gear: P, speedKmh: 0, beltRL: 1 } } });
+  switchOffAt(h, 1000);
+  h.at(4000, () => h.car.set({ cond: READY }, h.t));
+  h.at(4500, () => h.car.set({ cond: DRIVING, beltRL: 0 }, h.t));
+  switchOffAt(h, 6000);
+  h.run(3000);
+  assert.strictEqual(h.status, 'blocked: rear passenger');
+  h.run(4200);
+  assert.strictEqual(h.status, 'ready', 'the switch-on clears it');
+  h.run(14000);
+  assert.deepStrictEqual(h.statuses, ['starting', 'ready', 'blocked', 'ready', 'exiting', 'out']);
+  assert.ok(h.car.jobs.length > 0);
+});
+
+test('rear passenger block: the rear-left belt not heard (a bad CRC) counts as buckled: nothing moves', () => {
+  const h = standingInP({ car: { quiet: ['belt'], car: { cond: DRIVING, gear: P, speedKmh: 0 } } });
+  h.at(500, () => h.input({ kind: 'line', line: 'ev 0x3530 0x8001 00faf0e0f0f0aa' }));   // all unbuckled, CRC wrong
+  switchOffAt(h, 2000);
+  h.run(10000);
+  assert.deepStrictEqual(h.car.jobs, []);
+  assert.strictEqual(h.status, 'blocked: rear passenger');
+});
+
 // --- exit positions (ticket 05) ----------------------------------------------------------------------------------
 
 const LEVELS = { little: 100, medium: 200, max: 250 };

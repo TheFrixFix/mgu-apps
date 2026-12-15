@@ -25,6 +25,8 @@ const STOP_WAIT_MS = 3000;   // the longest wait for a STOP to be answered befor
 //   moveBack      'little' | 'medium' (default) | 'max': 100, 200, 250 counts (lib/easy-exit/core.js MOVE_BACK)
 //   saveAllAxes   bool, default off: "save current position" stores fore-aft and height, or all four axes
 //   exitPosition  { SLV, SHV[, LNV, SNV] } (hall counts) | null: set only by saveExitPosition, from the seat
+//   rearBlock     bool, default on: "Disabled with rear passengers" (D18, D26): the rear-left belt buckled skips the
+//                 exit, and a buckle during it stops it
 const EXIT_MODES = ['fixed', 'automatic'];
 const MOVE_BACKS = Object.keys(core.MOVE_BACK);
 const AXES = ['SLV', 'SHV', 'LNV', 'SNV'];
@@ -41,6 +43,7 @@ function loadSettings(raw, fileVersion) {
   if (EXIT_MODES.indexOf(r.exitMode) < 0) r.exitMode = 'automatic';
   if (MOVE_BACKS.indexOf(r.moveBack) < 0) r.moveBack = core.DEFAULT_MOVE_BACK;
   r.saveAllAxes = r.saveAllAxes === true;
+  r.rearBlock = r.rearBlock !== false;
   if (!validPosition(r.exitPosition)) r.exitPosition = null;
   return r;
 }
@@ -55,10 +58,12 @@ function parseSet(msg) {
     if (MOVE_BACKS.indexOf(msg.moveBack) < 0) return { error: 'moveBack must be one of ' + MOVE_BACKS.join(', ') };
     patch.moveBack = msg.moveBack;
   }
-  if (msg.saveAllAxes !== undefined) {
-    if (typeof msg.saveAllAxes !== 'boolean') return { error: 'saveAllAxes must be true or false' };
-    patch.saveAllAxes = msg.saveAllAxes;
-  }
+  ['saveAllAxes', 'rearBlock'].forEach((k) => {
+    if (msg[k] === undefined || patch.error) return;
+    if (typeof msg[k] !== 'boolean') patch.error = k + ' must be true or false';
+    else patch[k] = msg[k];
+  });
+  if (patch.error) return { error: patch.error };
   if (msg.exitPosition !== undefined) return { error: 'exitPosition is saved from the seat (saveExitPosition), not set' };
   return { patch: patch };
 }
@@ -155,7 +160,7 @@ function createEasyExit(opts) {
     if (!sec.enabled) s = { status: 'off', detail: '' };
     else if (helper.failing) s = { status: 'error', detail: helper.lastError };
     return { enabled: sec.enabled, status: s.status, detail: s.detail, exitMode: sec.exitMode, moveBack: sec.moveBack,
-      saveAllAxes: sec.saveAllAxes, exitPosition: sec.exitPosition };
+      saveAllAxes: sec.saveAllAxes, exitPosition: sec.exitPosition, rearBlock: sec.rearBlock };
   };
   // "Save current position as exit position" (lib/backend.js commands): reads the seat, then cb(null, patch) with
   // fore-aft and height, or all four axes with saveAllAxes; cb(why) when it can't.

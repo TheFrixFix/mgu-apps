@@ -57,27 +57,31 @@
                 <property id="2" value="1"/>
                 <property id="3" value="0"/>
             </component>
-            <component id="33" type="label" widget="LT_Label_Header_1Row">
+            <component id="33" type="checkBox" widget="LT_CheckBox_1Row">
+                <property id="2" value="1"/>
+                <property id="3" value="3"/>
+            </component>
+            <component id="34" type="label" widget="LT_Label_Header_1Row">
                 <property id="2" value="1"/>
                 <property id="3" value="0"/>
             </component>
-            <component id="34" type="dropDownMenu" widget="LT_DropDownMenu_1Row_2Col3070">
+            <component id="35" type="dropDownMenu" widget="LT_DropDownMenu_1Row_2Col3070">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
             </component>
-            <component id="35" type="button" widget="LT_Button_1Row">
+            <component id="36" type="button" widget="LT_Button_1Row">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
             </component>
-            <component id="36" type="label" widget="LT_Label_1Row">
+            <component id="37" type="label" widget="LT_Label_1Row">
                 <property id="2" value="0"/>
                 <property id="3" value="0"/>
             </component>
-            <component id="37" type="checkBox" widget="LT_CheckBox_1Row">
+            <component id="38" type="checkBox" widget="LT_CheckBox_1Row">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
             </component>
-            <component id="38" type="dropDownMenu" widget="LT_DropDownMenu_1Row_2Col3070">
+            <component id="39" type="dropDownMenu" widget="LT_DropDownMenu_1Row_2Col3070">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
             </component>

@@ -2,8 +2,9 @@
 // Easy exit: the car's signals, decoded from the helper's event lines into what the state machine needs. Pure.
 // Layouts from the workspace car-docs/vehicle-signals.md (car-tested). Node 8 compatible.
 //
-// The car part of the core's state: { cond, gear, gearAt, speedKmh, speedAt, brake, beltDR, doorDR, remoteStart }
-// (null while unheard; times are the monotonic ms they were heard at).
+// The car part of the core's state: { cond, gear, gearAt, speedKmh, speedAt, brake, beltDR, beltRL, doorDR,
+// remoteStart } (null while unheard; times are the monotonic ms they were heard at). beltRL: the rear-left belt,
+// behind the driver (0 unbuckled, 1 buckled; car-tested on all four seats).
 //
 // Edges (what the state machine reacts to): switched-off, switched-on (into ready to drive or driving from any
 // other heard condition: a condition first heard as on is no edge; remote: true while the remote start is active
@@ -26,8 +27,8 @@ const ALIVE_UNAVAILABLE = 15;
 const REMOTE_START_ACTIVE = 2;
 
 function init() {
-  return { cond: null, gear: null, gearAt: null, speedKmh: null, speedAt: null, brake: null, beltDR: null, doorDR: null,
-    remoteStart: null };
+  return { cond: null, gear: null, gearAt: null, speedKmh: null, speedAt: null, brake: null, beltDR: null, beltRL: null,
+    doorDR: null, remoteStart: null };
 }
 
 function isOn(cond) { return cond === COND.READY || cond === COND.DRIVING; }
@@ -66,6 +67,7 @@ function onEvent(car, ev, now) {
     const ok = crc3530(b) === b[0] && (b[1] & 15) !== ALIVE_UNAVAILABLE;
     const prev = car.beltDR;
     car.beltDR = ok ? b[2] & 3 : null;
+    car.beltRL = ok ? b[4] & 3 : null;
     if (prev === BELT_UNBUCKLED && car.beltDR === BELT_BUCKLED) edges.push({ type: 'buckled' });
   } else if (ev.key === P.EV.door && b.length >= 3) {
     const prev = car.doorDR;
@@ -95,4 +97,9 @@ function staleAt(car, automatic) {
 
 function doorShut(car) { return car.doorDR === 'shut'; }
 
-module.exports = { init: init, onEvent: onEvent, standing: standing, staleAt: staleAt, doorShut: doorShut, COND: COND, GEAR_P: GEAR_P };
+// The rear-left seat is known free (spec D18, D26): its belt heard unbuckled. Unheard (since the start or a wake),
+// a bad CRC, or any other value is not free: the block's safe side. A rear passenger who isn't belted can't be
+// seen (this car has no rear occupancy sensor).
+function rearLeftFree(car) { return car.beltRL === BELT_UNBUCKLED; }
+
+module.exports = { init: init, onEvent: onEvent, standing: standing, staleAt: staleAt, doorShut: doorShut, rearLeftFree: rearLeftFree, COND: COND, GEAR_P: GEAR_P };

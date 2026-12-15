@@ -54,7 +54,8 @@ the layout of the combined Automations UI prototype; more rows come with the lat
 | `starting` | ticked | "Starting…" |
 | `ready` | ticked | "Ready" |
 | `exiting` | ticked | "Moving out" |
-| `out` | ticked | "Out" |
+| `blocked` (`detail` `rear passenger`) | ticked | "Blocked: rear passenger" |
+| `out` | ticked | "Out"; "Out, stopped: rear passenger" with `detail` `rear passenger` |
 | `returning` | ticked | "Returning" |
 | `error` | ticked | "Not working" |
 | master off (`master-off`) | greyed, showing the kept setting | "Automations are off" |
@@ -70,6 +71,10 @@ Roller (under "Steering wheel"):
 | `no-hook` | ticked | "Needs a head-unit restart" |
 | `error` | ticked | "Not working" (`detail` goes to the log only) |
 | master off (`master-off`) | greyed, showing the kept setting | "Automations are off" |
+
+Under the status line, "Disabled with rear passengers" (a checkbox) shows `easyExit.rearBlock` (on by default) and a
+press sends `{"cmd":"set","id":n,"feature":"easyExit","rearBlock":<the opposite>}`; it is greyed with "Driver seat"
+(master off) and for a backend without `rearBlock` (older).
 
 Under the "Exit position" header (the prototype's rows, without the passenger seat, the column and "Move back to"):
 "Exit position" (a drop-down: Fixed, Automatic) picks `easyExit.exitMode`; "Save current position as exit

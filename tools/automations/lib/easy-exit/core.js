@@ -20,14 +20,16 @@
 // out: {
 //   helper: [line]                            lines to the helper, in order
 //   persist: undefined | object | null        the state to save (null: delete it); undefined: no change
-//   status: { status, detail }                for the app: off, master-off, starting, ready, exiting, out
+//   status: { status, detail }                for the app: off, master-off, starting, ready, blocked, exiting, out
+//                                             (detail 'rear passenger': blocked, or out after a stopped exit)
 //   log: [text]
 //   wakeAt: mono ms | null                    when the core wants a tick
 //   saved: [{ id, ok, position: { SLV, SHV, LNV, SNV } | why }]   answers to save-position
 // }
 //
 // settings (the feature's section, lib/easy-exit.js): { enabled, exitMode: 'automatic' | 'fixed',
-//   moveBack: 'little' | 'medium' | 'max', exitPosition: { SLV, SHV[, LNV, SNV] } | null, ... }
+//   moveBack: 'little' | 'medium' | 'max', exitPosition: { SLV, SHV[, LNV, SNV] } | null,
+//   rearBlock: "Disabled with rear passengers", on unless false, ... }
 //
 // States (spec): disabled, idle, exiting, out, returning; fault follows (ticket 06).
 // Persisted (D27, D15): { automatic, sitting, out } when the exit finishes; { automatic } (or null on a manual) when
@@ -52,6 +54,7 @@ const WAKE_JUMP_MS = 1000;
 // (D14, D22): the seat switch, a memory recall or someone else. The fold returns exactly (car-docs/vehicle-signals.md)
 const MOVED_COUNTS = 10;
 const MAX_FAILURES = 3;   // failed moves in a row before Fault (D25)
+const REAR_PASSENGER = 'rear passenger';
 
 function validPosition(p) {
   return !!p && typeof p === 'object' && P.AXES.every((a) => p[a] === undefined ||
@@ -99,6 +102,8 @@ function init(opts) {
     learned: {},          // speed and coast per axis and direction (lib/easy-exit/motion.js); kept while running
     sitting: saved.sitting,  // where the driver sat, kept from the exit until the return
     out: saved.out,          // where the exit left the seat
+    blocked: '',             // why the last switch-off moved nothing or its exit stopped (the rear passenger
+                             // block), until the next switch-off, a switch-on or the return
     automatic: saved.automatic,       // gear P has ever been seen: an automatic (D15)
     automaticSaved: saved.automatic,  // ... and that is on disk
   };
@@ -112,6 +117,8 @@ function status(s) {
   if (!s.master) return { status: 'master-off', detail: '' };
   if (!linkReady(s) && s.phase === 'idle') return { status: 'starting', detail: s.subError };
   if (s.phase === 'fault') return { status: 'fault', detail: s.faultWhy };
+  if (s.blocked && s.phase === 'idle') return { status: 'blocked', detail: s.blocked };
+  if (s.blocked && s.phase === 'out') return { status: 'out', detail: s.blocked };
   const map = { idle: 'ready', exiting: 'exiting', out: 'out', returning: 'returning', disabled: 'off' };
   return { status: map[s.phase], detail: s.phase === 'out' && s.resume ? 'returns at the next standstill' : '' };
 }
@@ -215,8 +222,18 @@ function onLine(s, ctx, line) {
     if (s.car.gear === signals.GEAR_P && !s.automatic) { s.automatic = true; ctx.log('gear P seen: an automatic'); }
     guard(s, ctx);
     edges.forEach((e) => onEdge(s, ctx, e));
+    rearCheck(s, ctx);
   }
   answers(s, ctx, linkLib.onLine(s.link, ctx, msg));
+}
+
+// D26: a rear-left belt buckled during the exit stops it at once; the sitting position is kept (moveDone).
+function rearCheck(s, ctx) {
+  if (s.moving !== 'exit' || s.phase !== 'exiting' || !rearBlock(s.settings)) return;
+  if (s.blocked || s.car.beltRL === null || signals.rearLeftFree(s.car)) return;
+  ctx.log('the rear-left belt buckled during the exit: stop');
+  s.blocked = REAR_PASSENGER;
+  motion.abort(s.motion, s.link, ctx, 'rear passenger');
 }
 
 // "Save current position as exit position": one position read, not while the seat moves.
@@ -256,6 +273,7 @@ function answers(s, ctx, list) {
 }
 
 function onEdge(s, ctx, e) {
+  if (e.type === 'switched-on' || e.type === 'switched-off') s.blocked = '';
   if (e.type === 'switched-on' && s.phase === 'fault') {
     // Fault -> Idle, or Out (D25): this switch-on only clears it; the return waits for the next event
     ctx.log('switched on: the fault is cleared');
@@ -284,6 +302,12 @@ function onEdge(s, ctx, e) {
   if (e.type !== 'switched-off') return;
   if (s.phase !== 'idle' || !linkReady(s) || s.motion) return;
   if (!signals.standing(s.car, ctx.now, s.automatic)) { ctx.log('switched off, not standing: no exit'); return; }
+  if (rearBlock(s.settings) && !signals.rearLeftFree(s.car)) {
+    s.blocked = REAR_PASSENGER;
+    ctx.log('switched off while standing, the rear-left belt ' + (s.car.beltRL === null ? 'not heard' : 'buckled') +
+      ': blocked, no exit');
+    return;
+  }
   const targets = exitTargets(s.settings);
   if (!targets) { ctx.log('switched off while standing: Fixed, but no exit position saved: no exit'); return; }
   ctx.log('switched off while standing: exit');
@@ -296,6 +320,9 @@ function startExit(s, ctx) {
   s.motion = motion.start(s.link, ctx, s.exitTargets, s.opts.motion, s.learned);
   s.moving = 'exit';
 }
+
+// "Disabled with rear passengers" (D18, D26): on unless the setting says off.
+function rearBlock(settings) { return settings.rearBlock !== false; }
 
 // Where the exit goes: { axis: { by } | { to, noForward } }, or null (Fixed, nothing saved).
 function exitTargets(settings) {
@@ -326,6 +353,7 @@ function onReturnEvent(s, ctx, e) {
 // out, and nothing moves. A fold returns to one of the two (car-docs/vehicle-signals.md: exactly back, or after
 // an exit to the fore-aft position from before it; Comfort's bug 019), so it never cancels the return.
 function startReturn(s, ctx, again) {
+  s.blocked = '';
   s.phase = 'returning';
   const targets = {};
   let only = null;
