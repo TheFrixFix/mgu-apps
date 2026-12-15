@@ -3,7 +3,7 @@
 
 The root service behind the Automations app (`apps/automations/`). It serves the control socket of
 [`docs/automations-protocol.md`](../../docs/automations-protocol.md) and carries out the **master switch** and its features:
-`rollerRemap`: while on, it runs `roller-remap-helper` (`native/roller-remap/`) as a child process, with the user's
+`rollerRemap`: while on, it runs `roller-remap-helper` (`native/automations/`) as a child process, with the user's
 volume acceleration level (`rollerRemap.acceleration`: off, low, medium (default)); and `easyExit` (in the making,
 the workspace's `.scratch/easy-exit/`): switching the car off while it stands (gear P heard within 2 s and the last
 speed under 0.5 km/h; on a car never seen in P, the speed alone; stale readings after a head-unit sleep never count) moves
@@ -37,7 +37,7 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
   helper (`lib/helper.js`) and its status.
 - `lib/easy-exit.js`: the `easyExit` feature module, the **shell** around easy exit's pure core: it runs the car
   helper (`lib/helper.js` with its stdout piped; `AUTOMATIONS_EASY_EXIT_HELPER`, default `easy-exit-helper` beside
-  `automations.js`: our own SOME/IP transport, `../../native/roller-remap/src/easy_exit_helper.cpp`), feeds the core every
+  `automations.js`: our own SOME/IP transport, `../../native/automations/src/easy_exit_helper.cpp`), feeds the core every
   helper line, the helper's start and end, the settings and ticks (each with `Date.now()` and a monotonic time from
   `process.hrtime`), and carries out what the core says: lines to the helper, the state to save
   (`AUTOMATIONS_EASY_EXIT_STATE`, default `/var/opt/automations/easy-exit.json`: whether the car is an automatic,
@@ -205,9 +205,9 @@ The Store installs this from the repo tree (`../../mgu-repo.json`, tool `automat
   `prebuilt/`; `crashNames` names both helpers. The Store downloads the whole folder but packs only these, so nothing of `visit/`, `preload/` or
   `test/` reaches the unit (`visit/bundle.js` refuses to drift from these modes, and `bench/store-sim.js` in the
   workspace checks each kit's file list).
-- `prebuilt/roller-remap-helper`, `prebuilt/easy-exit-helper`: the helpers, built by `../../native/roller-remap/build.sh prebuilt` and committed
+- `prebuilt/roller-remap-helper`, `prebuilt/easy-exit-helper`: the helpers, built by `../../native/automations/build.sh prebuilt` and committed
   (the Store does not build native code, and a component's `from` can't leave its folder); `build.sh test` checks it
-  against a fresh build and `../../native/roller-remap/prebuilt/SHA256SUMS`.
+  against a fresh build and `../../native/automations/prebuilt/SHA256SUMS`.
 - `systemd/automations.service`: `node /var/opt/automations/current/automations.js`, `RuntimeDirectory=automations
   roller-remap`, `Restart=always`, `LimitCORE=1`, `StandardOutput=journal`.
 - `systemd/automations-roller-hook-guard.service.d-automations-before-inputgate.conf`: a drop-in for the Store's
@@ -226,7 +226,7 @@ Issue 09 in the workspace; the plan is the workspace's `.scratch/visits/visit04.
 copied to the unit first.
 
 - `bundle.js` (Mac): builds `out/automations-visit.js` (git-ignored), `install.js` with every file inside (base64,
-  sha256). Run after `native/roller-remap/build.sh`.
+  sha256). Run after `native/automations/build.sh`.
 - `install.js` (runs on the unit, `hu 'node - <cmd>' < out/automations-visit.js`): `check` (read-only), `install`
   and `uninstall` (dry runs; `--go` writes), `status`. Writes 27 paths: the Store's layout under
   `/var/opt/automations/` (`versions/0.1.0/`, `current`, `visit-manifest.json`) and the three preload units under

@@ -3,7 +3,7 @@
 // Runs on the Mac. Builds out/automations-visit.js: install.js with every file it installs inside (base64, sha256),
 // so one `hu 'node - …' < out/automations-visit.js` carries them to the head unit and nothing is copied there first.
 //
-//   node tools/automations/visit/bundle.js        (after native/roller-remap/build.sh)
+//   node tools/automations/visit/bundle.js        (after native/automations/build.sh)
 //
 // The version is component.json's (the Store version of the tool), and so are the modes of the files it lists. The
 // hook and guard.sh are this hand install's own: the Store installs the hook as its own preload tool
@@ -13,7 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const HERE = __dirname, TOOL = path.join(HERE, '..'), NATIVE = path.join(TOOL, '../../native/roller-remap/build');
+const HERE = __dirname, TOOL = path.join(HERE, '..'), NATIVE = path.join(TOOL, '../../native/automations/build');
 const comp = JSON.parse(fs.readFileSync(path.join(TOOL, 'component.json'), 'utf8'));
 const FILES = [   // installed path under versions/<v>/, source, mode
   ['libroller-remap-hook.so', path.join(NATIVE, 'libroller-remap-hook.so'), '0755'],
@@ -50,7 +50,7 @@ FILES.forEach(([rel, , mode]) => {
 });
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const entry = (src, mode) => {
-  if (!fs.existsSync(src)) { console.error('bundle: missing ' + src + (src.indexOf(NATIVE) === 0 ? ' (run native/roller-remap/build.sh)' : '')); process.exit(1); }
+  if (!fs.existsSync(src)) { console.error('bundle: missing ' + src + (src.indexOf(NATIVE) === 0 ? ' (run native/automations/build.sh)' : '')); process.exit(1); }
   const b = fs.readFileSync(src);
   return { mode, sha256: sha(b), size: b.length, data: b.toString('base64') };
 };

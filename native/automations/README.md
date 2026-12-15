@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-# roller-remap (and easy exit's car helper)
+# Native code for Automations (the roller remap, and easy exit's car helper)
 
 Our native code for the Automations service, built with one toolchain and tested on the car's own vsomeip. The
 steering-wheel roller steps the volume exactly like the center-console knob (stage 1: volume only; the roller press is

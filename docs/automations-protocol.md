@@ -26,7 +26,7 @@ On connect, and to every client after any change (coalesced, at most every 100 m
 | `rollerRemap.enabled` | the user's setting, persisted by the backend (survives restarts). Default off (service 0.1.2; 0.1.1 defaulted to on while the app couldn't open its page, and a settings file from it without this field still reads as on) |
 | `rollerRemap.status` | what is actually happening, below |
 | `rollerRemap.detail` | short English text for logs or a status line; may be empty |
-| `rollerRemap.acceleration` | the user's acceleration level for the roller's volume steps, persisted: `off`, `low` or `medium` (default; also for a settings file without it or with an unknown level). Since service 0.1.2: `medium` is the curve picked on the car at visit 5, which 0.1.1 called `low`; `low` is gentler; there is no `high` (0.1.1's `low`, `medium` and `high` in a saved file read as `medium`). What each level does: `native/roller-remap/src/accel.h` and the workspace's `car-docs/steering-wheel-remap.md` |
+| `rollerRemap.acceleration` | the user's acceleration level for the roller's volume steps, persisted: `off`, `low` or `medium` (default; also for a settings file without it or with an unknown level). Since service 0.1.2: `medium` is the curve picked on the car at visit 5, which 0.1.1 called `low`; `low` is gentler; there is no `high` (0.1.1's `low`, `medium` and `high` in a saved file read as `medium`). What each level does: `native/automations/src/accel.h` and the workspace's `car-docs/steering-wheel-remap.md` |
 | `rollerRemap.accelerationApplied` | the level the running helper last confirmed (its `acceleration LEVEL` log line), or `null` while no helper runs. Differs from `acceleration` only for the moment a change takes to reach the helper |
 
 | `easyExit.enabled` | the user's setting for easy exit, persisted. Default off; a settings file from before settings version 3 (service before easy exit) reads as off |
@@ -132,7 +132,7 @@ below hold for every feature alike, and a new feature adds its own key and its o
 
 ## How the backend carries out `rollerRemap`
 
-- **On:** runs `roller-remap-helper --accel <acceleration> --control-stdin` (`native/roller-remap/`) as a child process, restarts it with backoff if it exits. The helper listens on `/run/roller-remap/roller.sock`; the HMI hook sends roller turns there and steps the volume through it.
+- **On:** runs `roller-remap-helper --accel <acceleration> --control-stdin` (`native/automations/`) as a child process, restarts it with backoff if it exits. The helper listens on `/run/roller-remap/roller.sock`; the HMI hook sends roller turns there and steps the volume through it.
 - **Acceleration changed while the helper runs:** the backend writes `accel <level>` to the helper's stdin; the helper switches at once (no restart) and logs `acceleration <level>`, which becomes `accelerationApplied`.
 - **Off:** stops the helper (SIGTERM). Its socket disappears, and the HMI hook passes roller turns to the HMI again: **no HMI restart is needed either way.**
 - **`no-hook`:** the hook is loaded when `/proc/<HmiMain3D pid>/maps` lists `libroller-remap-hook.so`.
@@ -140,7 +140,7 @@ below hold for every feature alike, and a new feature adds its own key and its o
 ## How the backend carries out `easyExit`
 
 - **On:** runs the car helper (`easy-exit-helper` beside `automations.js`, our own SOME/IP transport from
-  `native/roller-remap/`; `AUTOMATIONS_EASY_EXIT_HELPER` overrides the path) and feeds easy exit's pure core (`tools/automations/lib/easy-exit/core.js`) with what it
+  `native/automations/`; `AUTOMATIONS_EASY_EXIT_HELPER` overrides the path) and feeds easy exit's pure core (`tools/automations/lib/easy-exit/core.js`) with what it
   says. When the car is switched off (VehicleCondition from ready or driving to ending or residing) while it stands
   (gear P and the last speed heard under 0.5 km/h), the driver's seat moves to the exit position: **Automatic**
   moves fore-aft only, back by `moveBack` (100 / 200 / 250 counts); **Fixed** moves each saved axis to its saved

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Automations backend: the rollerRemap feature module (the interface: lib/backend.js). The steering-wheel roller
-// steps the volume like the center-console knob, through roller-remap-helper (native/roller-remap/), with the
+// steps the volume like the center-console knob, through roller-remap-helper (native/automations/), with the
 // acceleration level the user picked (passed as --accel at start, changed live over the helper's stdin).
 // Node 8 compatible.
 'use strict';
@@ -10,7 +10,7 @@ const HelperRunner = require('./helper').HelperRunner;
 const settingsLib = require('./settings');
 
 const NAME = 'rollerRemap';
-// acceleration: the roller's volume acceleration (native/roller-remap/src/accel.h), one of LEVELS.
+// acceleration: the roller's volume acceleration (native/automations/src/accel.h), one of LEVELS.
 // Settings version 2 (service 0.1.2, 2026-12-14): the levels were renamed. Version 1's 'low' (the level the user
 // picked on the car at visit 5) is now 'medium', 'high' and version 1's 'medium' are gone, and a new, gentler
 // 'low' was added.

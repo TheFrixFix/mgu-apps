@@ -7,9 +7,9 @@ My own apps and tools for the car (BMW M440i, MGU head unit, iDrive 7, firmware 
 | `apps/automations/` | **Automations**, the iDrive app: native BMW menus (like Maps on cluster). A master switch, and the steering-wheel roller as the volume knob with its volume acceleration (Off / Low / Medium) |
 | `tools/automations/` | the Automations backend: a root service that keeps the settings and runs the features |
 | `tools/automations/visit/` | the hand install and uninstall used for the first car test of the roller remap (visit 4), and the two scripts run by hand at that visit. Kept as files; the Store never installs them |
-| `tools/automations/prebuilt/roller-remap-helper`, `easy-exit-helper` | the volume helper and easy exit's car helper, built from `native/roller-remap/` and committed so the Store can install them |
-| `native/roller-remap/` | our native code: the roller remap's HMI preload (`libroller-remap-hook.so`) and volume helper (`roller-remap-helper`), and easy exit's car helper (`easy-exit-helper`, our own SOME/IP transport) |
-| `native/roller-remap/prebuilt/` | the committed hook (the Store's preload tool `automations-roller-hook`), `SHA256SUMS` for both binaries, and how they are built |
+| `tools/automations/prebuilt/roller-remap-helper`, `easy-exit-helper` | the volume helper and easy exit's car helper, built from `native/automations/` and committed so the Store can install them |
+| `native/automations/` | our native code: the roller remap's HMI preload (`libroller-remap-hook.so`) and volume helper (`roller-remap-helper`), and easy exit's car helper (`easy-exit-helper`, our own SOME/IP transport) |
+| `native/automations/prebuilt/` | the committed hook (the Store's preload tool `automations-roller-hook`), `SHA256SUMS` for both binaries, and how they are built |
 | `mgu-repo.json` | the mgu-store's index of this repo: what the Store offers when the repo is added as a source |
 | `docs/automations-protocol.md` | the contract between the app and the backend |
 
@@ -34,8 +34,8 @@ What the Store does with each, from `mgu-repo.json` and `tools/automations/compo
 
 Removing: uninstall the three in the Store (the hook first), then restart the head unit; the hook stays in the running HMI until then. The Store's removal leaves nothing behind (`../research/docs/store-tool-lifecycle.md`). The hand-install tooling (`tools/automations/visit/`, its `guard.sh` and units) is never part of a Store install.
 
-**Rebuilding the binaries.** After a change in `native/roller-remap/`, run `native/roller-remap/build.sh prebuilt` and commit both binaries with `SHA256SUMS`; `build.sh test` fails while the committed binaries differ from a fresh build (`native/roller-remap/prebuilt/README.md`).
+**Rebuilding the binaries.** After a change in `native/automations/`, run `native/automations/build.sh prebuilt` and commit both binaries with `SHA256SUMS`; `build.sh test` fails while the committed binaries differ from a fresh build (`native/automations/prebuilt/README.md`).
 
 ## License
 
-GPL-3.0-or-later ([`LICENSE`](LICENSE)), unless a file's SPDX header says otherwise. Code adapted from robertnisipeanu/idrive-apps (GPL-3.0-or-later) keeps its copyright line and says where it came from. Third-party files keep their own licenses: the vsomeip interface headers in `native/roller-remap/third_party/vsomeip/` are MPL-2.0.
+GPL-3.0-or-later ([`LICENSE`](LICENSE)), unless a file's SPDX header says otherwise. Code adapted from robertnisipeanu/idrive-apps (GPL-3.0-or-later) keeps its copyright line and says where it came from. Third-party files keep their own licenses: the vsomeip interface headers in `native/automations/third_party/vsomeip/` are MPL-2.0.

@@ -27,10 +27,10 @@ run() {
     "$IMAGE" timeout -s KILL "$TEST_TIMEOUT" "$@"
 }
 REPO=$(cd "$HERE/../.." && pwd)
-HOOK=native/roller-remap/prebuilt/libroller-remap-hook.so
+HOOK=native/automations/prebuilt/libroller-remap-hook.so
 HELPER=tools/automations/prebuilt/roller-remap-helper
 EE=tools/automations/prebuilt/easy-exit-helper
-SUMS=native/roller-remap/prebuilt/SHA256SUMS
+SUMS=native/automations/prebuilt/SHA256SUMS
 
 check_prebuilt() {
   # the build folder is a fresh one inside the container, so nothing in build/ can stand in for the sources

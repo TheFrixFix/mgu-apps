@@ -7,15 +7,15 @@ component takes it from:
 
 | File | Store component (`mgu-repo.json`) | Installed as |
 |---|---|---|
-| `native/roller-remap/prebuilt/libroller-remap-hook.so` (this folder) | `automations-roller-hook`, a preload tool (its folder is this one; the Store takes only the library from it) | `/var/opt/automations-roller-hook/current/libroller-remap-hook.so` |
+| `native/automations/prebuilt/libroller-remap-hook.so` (this folder) | `automations-roller-hook`, a preload tool (its folder is this one; the Store takes only the library from it) | `/var/opt/automations-roller-hook/current/libroller-remap-hook.so` |
 | `tools/automations/prebuilt/roller-remap-helper` | `automations` (`tools/automations/component.json`; a tool takes files from its own folder only) | `/var/opt/automations/current/roller-remap-helper` |
 | `tools/automations/prebuilt/easy-exit-helper` | `automations`, as above | `/var/opt/automations/current/easy-exit-helper` |
 
-Their sha256 are in `SHA256SUMS` (paths from the repo root: `shasum -a 256 -c native/roller-remap/prebuilt/SHA256SUMS`).
+Their sha256 are in `SHA256SUMS` (paths from the repo root: `shasum -a 256 -c native/automations/prebuilt/SHA256SUMS`).
 
 ## Rebuilding
 
-From `native/roller-remap/`, with Docker running and the car's libraries in `CAR_LIBS` (see `../README.md`):
+From `native/automations/`, with Docker running and the car's libraries in `CAR_LIBS` (see `../README.md`):
 
 ```
 ./build.sh prebuilt          # build, copy the hook here and both helpers to tools/automations/prebuilt/, write SHA256SUMS

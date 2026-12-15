@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # easy_exit_test: easy-exit-helper against fake car services (fake_car), all on the car's libvsomeip3, in the build
 # container. It speaks the line protocol of docs/automations-protocol.md ("Easy exit: the helper's line protocol").
-# Usage (from roller-remap/, via `make test`): test/easy_exit_test.sh BUILD_DIR
+# Usage (from native/automations/, via `make test`): test/easy_exit_test.sh BUILD_DIR
 set -u
 B=${1:-build}
 T=$(mktemp -d /tmp/ee-helper.XXXXXX)
