@@ -33,6 +33,8 @@ const FILES = [   // installed path under versions/<v>/, source, mode
   ['lib/easy-exit/signals.js', path.join(TOOL, 'lib/easy-exit/signals.js'), '0644'],
   ['lib/easy-exit/link.js', path.join(TOOL, 'lib/easy-exit/link.js'), '0644'],
   ['lib/easy-exit/motion.js', path.join(TOOL, 'lib/easy-exit/motion.js'), '0644'],
+  ['lib/easy-exit/shadow.js', path.join(TOOL, 'lib/easy-exit/shadow.js'), '0644'],
+  ['lib/easy-exit/shadow-log.js', path.join(TOOL, 'lib/easy-exit/shadow-log.js'), '0644'],
 ];
 const ETC = [
   ['automations-hook-guard.service', path.join(TOOL, 'preload/automations-hook-guard.service')],

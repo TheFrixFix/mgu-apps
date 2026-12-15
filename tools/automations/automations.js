@@ -15,6 +15,9 @@
 //   AUTOMATIONS_TIMING     JSON, overrides lib/helper.js DEFAULTS (tests)
 //   AUTOMATIONS_EASY_EXIT_HELPER  easy exit's car helper  <this folder>/easy-exit-helper (ticket 09 builds it)
 //   AUTOMATIONS_EASY_EXIT_STATE   easy exit's saved state /var/opt/automations/easy-exit.json
+//   AUTOMATIONS_EASY_EXIT_SHADOW_STATE  shadow mode's saved state (core + virtual offset)
+//                                       /var/opt/automations/easy-exit-shadow.json (beside easy-exit.json)
+//   AUTOMATIONS_EASY_EXIT_SHADOW_LOG    shadow mode's log /var/opt/automations/easy-exit-shadow.log
 //   AUTOMATIONS_COMFORT_DATA      Comfort's data file (its easy exit setting) /var/opt/iteriodev-comfort/data.json
 //   AUTOMATIONS_COMFORT_POLL_MS   how often it is read          2000
 'use strict';
@@ -37,6 +40,9 @@ const cfg = {
   timing: env.AUTOMATIONS_TIMING ? JSON.parse(env.AUTOMATIONS_TIMING) : {},
   easyExitHelper: env.AUTOMATIONS_EASY_EXIT_HELPER || path.join(__dirname, 'easy-exit-helper'),
   easyExitState: env.AUTOMATIONS_EASY_EXIT_STATE || '/var/opt/automations/easy-exit.json',
+  easyExitShadowState: env.AUTOMATIONS_EASY_EXIT_SHADOW_STATE ||
+    path.join(path.dirname(env.AUTOMATIONS_EASY_EXIT_STATE || '/var/opt/automations/easy-exit.json'), 'easy-exit-shadow.json'),
+  easyExitShadowLog: env.AUTOMATIONS_EASY_EXIT_SHADOW_LOG || '/var/opt/automations/easy-exit-shadow.log',
   comfortData: env.AUTOMATIONS_COMFORT_DATA || '/var/opt/iteriodev-comfort/data.json',
   comfortPollMs: parseInt(env.AUTOMATIONS_COMFORT_POLL_MS, 10) || 2000,
 };
@@ -52,6 +58,7 @@ if (env.AUTOMATIONS_HELPER_SOCKET) helperEnv.ROLLER_REMAP_SOCKET = env.AUTOMATIO
 const features = [
   createRollerRemap({ helper: cfg.helper, env: helperEnv, hook: hook, timing: cfg.timing, log: log }),
   createEasyExit({ helper: cfg.easyExitHelper, env: env, stateFile: cfg.easyExitState,
+    shadowStateFile: cfg.easyExitShadowState, shadowLogFile: cfg.easyExitShadowLog,
     comfortFile: cfg.comfortData, comfortPollMs: cfg.comfortPollMs, timing: cfg.timing, log: log }),
 ];
 const backend = new Backend({ settingsFile: cfg.settings, flagFile: cfg.flag, hook: hook, features: features, log: log });

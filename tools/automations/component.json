@@ -22,6 +22,8 @@
     { "path": "lib/easy-exit/signals.js", "from": "lib/easy-exit/signals.js", "mode": "0644" },
     { "path": "lib/easy-exit/link.js", "from": "lib/easy-exit/link.js", "mode": "0644" },
     { "path": "lib/easy-exit/motion.js", "from": "lib/easy-exit/motion.js", "mode": "0644" },
+    { "path": "lib/easy-exit/shadow.js", "from": "lib/easy-exit/shadow.js", "mode": "0644" },
+    { "path": "lib/easy-exit/shadow-log.js", "from": "lib/easy-exit/shadow-log.js", "mode": "0644" },
     { "path": "roller-remap-helper", "from": "prebuilt/roller-remap-helper", "mode": "0755" },
     { "path": "easy-exit-helper", "from": "prebuilt/easy-exit-helper", "mode": "0755" }
   ],
