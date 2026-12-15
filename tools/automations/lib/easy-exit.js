@@ -590,12 +590,15 @@ function createEasyExit(opts) {
       shadowEntry('service start', now);
       logStarted = true;
     }
+    let feedComfort = false;
     if (!poll && opts.comfortFile) {
       comfort = comfortEasyExitOn(opts.comfortFile);
       if (comfort) log('easy exit: Comfort\'s easy exit is on (' + opts.comfortFile + '): ours is disabled');
       poll = setInterval(checkComfort, opts.comfortPollMs || COMFORT_POLL_MS);
+      feedComfort = true;
     }
-    if ((first || changed) && opts.comfortFile) feed({ kind: 'comfort', on: comfort });
+    if ((first || changed) && opts.comfortFile) feedComfort = true;
+    if (feedComfort) feed({ kind: 'comfort', on: comfort });
     settings();
     sync();
   };

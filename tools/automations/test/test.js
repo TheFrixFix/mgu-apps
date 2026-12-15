@@ -837,6 +837,38 @@ test('easy exit: Comfort\'s easy exit on (or its data file missing while Comfort
   await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
 });
 
+test('easy exit: Comfort changed while the master switch is off is read afresh when it comes back on ' +
+  '(off: comfort -> ready; on: ready -> comfort)', async (t) => {
+  t.b.comfort(COMFORT_OFF);
+  await t.b.start();
+  const c = t.client();
+  await waitFor(() => c.states().length === 1, 'first state');
+  c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
+  await c.reply(1);
+  await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
+  t.b.comfort(COMFORT_ON);
+  await waitFor(() => c.last().easyExit.status === 'comfort', 'comfort');
+  // master off: the poll stops; Comfort switches off while it is off; master on reads it afresh -> ready
+  c.send({ cmd: 'set', id: 2, feature: 'master', enabled: false });
+  await c.reply(2);
+  await waitFor(() => c.last().easyExit.status === 'master-off', 'master off');
+  t.b.comfort(COMFORT_OFF);
+  await sleep(300);
+  assert.strictEqual(c.last().easyExit.status, 'master-off');
+  c.send({ cmd: 'set', id: 3, feature: 'master', enabled: true });
+  await c.reply(3);
+  await waitFor(() => c.last().easyExit.status === 'ready', 'ready after master on', 5000);
+  // the other way: Comfort switches on while the master is off; master on reads it afresh -> comfort
+  c.send({ cmd: 'set', id: 4, feature: 'master', enabled: false });
+  await c.reply(4);
+  await waitFor(() => c.last().easyExit.status === 'master-off', 'master off again');
+  t.b.comfort(COMFORT_ON);
+  await sleep(300);
+  c.send({ cmd: 'set', id: 5, feature: 'master', enabled: true });
+  await c.reply(5);
+  await waitFor(() => c.last().easyExit.status === 'comfort', 'comfort after master on', 5000);
+});
+
 test('easy exit: Comfort not installed (no folder) does not disable ours', async (t) => {
   await t.b.start();
   const c = t.client();
