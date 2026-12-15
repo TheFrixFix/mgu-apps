@@ -512,8 +512,6 @@ function tick(m, link, ctx) {
   return pump(m, link, ctx);
 }
 
-// A stop on purpose wins in every phase, also over a move that has already failed or is past its last STOP: the
-// result says aborted, so it is never tried again. Motors still to stop get their STOP (a failed move has sent them).
 // The whole move's deadline has passed (a request never finished): the move ends now, failed. Its requests are
 // forgotten (a late answer must not reach the next move); every motor not known stopped gets a STOP once more.
 function expire(m, link, ctx) {
@@ -530,6 +528,8 @@ function expire(m, link, ctx) {
   return result(m);
 }
 
+// A stop on purpose wins in every phase, also over a move that has already failed or is past its last STOP: the
+// result says aborted, so it is never tried again. Motors still to stop get their STOP (a failed move has sent them).
 function abort(m, link, ctx, why) {
   if (m.aborted) return;
   m.aborted = true;
