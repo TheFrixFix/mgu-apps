@@ -132,7 +132,8 @@ function status(s) {
   if (s.phase === 'fault') return { status: 'fault', detail: s.faultWhy };
   if (s.blocked && s.phase === 'idle') return { status: 'blocked', detail: s.blocked };
   if (s.blocked && s.phase === 'out') return { status: 'out', detail: s.blocked };
-  const map = { idle: 'ready', exiting: 'exiting', out: 'out', returning: 'returning', disabled: 'off' };
+  // disabled while switched on: a stopped move ending (enable), out where it stops
+  const map = { idle: 'ready', exiting: 'exiting', out: 'out', returning: 'returning', disabled: 'out' };
   return { status: map[s.phase], detail: s.phase === 'out' && s.resume ? 'returns at the next standstill' : '' };
 }
 
@@ -152,6 +153,7 @@ function step(prev, input) {
   else if (input.kind === 'tick') onTick(s, ctx);
   else if (input.kind === 'save-position') onSavePosition(s, ctx, input.id);
   guard(s, ctx);
+  enable(s, ctx);
   resume(s, ctx);
 
   if (s.automatic && !s.automaticSaved && !s.motion && out.persist === undefined) out.persist = toSave(s);
@@ -222,9 +224,12 @@ function onComfort(s, ctx, on) {
   enable(s, ctx);
 }
 
-// The Disabled rows of the state machine table.
+// The Disabled rows of the state machine table. Back on while the stopped move's STOP is still unanswered, it
+// stays Disabled until the move has ended (moveDone keeps the sitting position), then comes back (step runs this
+// after every input).
 function enable(s, ctx) {
   if (enabled(s) && s.phase === 'disabled') {
+    if (s.motion) return;
     s.phase = s.sitting ? 'out' : 'idle';
     s.failures = 0;
     s.faultWhy = '';

@@ -317,8 +317,8 @@ function makeRun(seed) {
       continue;
     } else if (kind === 'master' || kind === 'comfort') {
       // the master switch off (ticket 08), or Comfort's easy exit switched on in the Seats app, often while the seat
-      // moves; back after a while, or not
-      const back = rand() < 0.7 ? Math.round(between(500, 15000)) : null;
+      // moves; back after a while (sometimes before the STOP is answered), or not
+      const back = rand() < 0.7 ? Math.round(rand() < 0.3 ? between(10, 400) : between(500, 15000)) : null;
       script.push({ t: at, what: kind + (kind === 'master' ? ' off' : ' on') + (back === null ? '' : ', back ' + back + ' ms later') });
       const set = (hh, disabled) => { if (kind === 'master') hh.master(!disabled); else hh.comfort(disabled); };
       h.at(at, (hh) => set(hh, true));

@@ -589,6 +589,26 @@ const TABLE = {
   },
 };
 
+test('Disabled and back before the STOP is answered (master off and on, Comfort\'s on and off, 50 ms apart): the ' +
+  'exit stops, and easy exit is out with the sitting position kept; the next buckle returns the seat', () => {
+  [(h) => { h.master(false); h.at(h.t + 50, () => h.master(true)); },
+    (h) => { h.comfort(true); h.at(h.t + 50, () => h.comfort(false)); }].forEach((flip, i) => {
+    const h = standingInPBuckled();
+    switchOffAt(h, 1000);
+    h.at(2200, () => flip(h));
+    h.run(8000);
+    assert.strictEqual(h.status, 'out', 'case ' + i + ': ' + h.statuses.join(' '));
+    const between = h.seat().SLV;
+    assert.ok(between < SAT - 5 && between > SAT - 195, 'case ' + i + ': stopped part way (' + between + ')');
+    assert.strictEqual(h.state.sitting.SLV, SAT, 'case ' + i + ': the sitting position kept');
+    assertMotorsStopped(h);
+    h.at(9000, () => h.car.set({ beltDR: 0 }, h.t));
+    h.at(9500, () => h.car.set({ beltDR: 1 }, h.t));
+    h.run(20000);
+    assert.ok(Math.abs(h.seat().SLV - SAT) <= TOLERANCE, 'case ' + i + ': returned (' + h.seat().SLV + ')');
+  });
+});
+
 test('the state machine table: every state x event has its outcome', () => {
   const wrong = [];
   Object.keys(STATES).forEach((state) => {

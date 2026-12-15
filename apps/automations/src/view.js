@@ -79,8 +79,12 @@ const EASY_EXIT_TEXT = {
     returning: 'Returning',
     blocked: 'Blocked',
     fault: 'Fault',
+    comfort: 'Disabled: Comfort\'s easy exit is on',
     'master-off': 'Automations are off'
 };
+/* Comfort's easy exit on while ours is switched off: why switching it on is
+ * refused (docs/automations-protocol.md, easyExit.status comfort). */
+const COMFORT_ON_OFF = 'Comfort\'s easy exit is on';
 /* A status's detail shown after its text (the rear passenger block). */
 const EASY_EXIT_DETAIL = {
     blocked: { 'rear passenger': 'Blocked: rear passenger' },
@@ -108,7 +112,10 @@ function easyExitView(state) {
     } else if (e.status === 'fault' && e.detail) {
         text = `Fault: ${e.detail}`;   /* the backend's reason, as it gives it */
     }
-    return { available: true, checked: e.enabled, status: e.enabled ? text : '' };
+    if (!e.enabled) {
+        text = e.status === 'comfort' ? COMFORT_ON_OFF : '';
+    }
+    return { available: true, checked: e.enabled, status: text };
 }
 
 /* "Disabled with rear passengers" (easyExit.rearBlock): usable with the

@@ -50,12 +50,13 @@ On connect, and to every client after any change (coalesced, at most every 100 m
 | `no-hook` | enabled, but the HMI hook isn't loaded (not installed, or turned off by the boot guard): the roller is unchanged | checkbox on, status "Needs a head-unit restart" |
 | `error` | enabled, helper keeps failing (`detail` says why) | checkbox on, status "Not working" |
 
-`easyExit.status` values (the spec's states; Comfort's easy exit as a Disabled reason comes with a later ticket):
+`easyExit.status` values (the spec's states; the Disabled state has three reasons: `off`, `master-off`, `comfort`):
 
 | Value | Meaning | App shows (Easy exit page, status line) |
 |---|---|---|
 | `off` | disabled by the user; its car helper stopped | checkbox off, no status |
 | `master-off` | the master switch is off | checkbox greyed, "Automations are off" |
+| `comfort` | Comfort's easy exit (the Seats app's) is on, whether ours is switched on or not: ours does nothing, its car helper is stopped, and switching it on is refused. Reported while the master switch is on | ours on: "Disabled: Comfort's easy exit is on"; ours off: "Comfort's easy exit is on" (why switching it on is refused) |
 | `starting` | on; the car helper is starting or hasn't confirmed its subscriptions yet | "Starting…" |
 | `error` | on; the car helper keeps failing (`detail` says why; also while the helper binary is missing) | "Not working" |
 | `ready` | on, waiting: switching the car off while it stands in P moves the seat back | "Ready" |
@@ -90,6 +91,8 @@ Replies to commands:
 - `get` makes the backend send a fresh `state` line (and the reply).
 - `set` changes the setting; the new `state` follows. Setting the current value is fine (`ok:true`).
 - `set` of a feature while the master switch is off is refused: `ok:false`, `error:"master off"`.
+- `set` of `easyExit` with `enabled: true` while Comfort's easy exit is on is refused: `ok:false`,
+  `error:"Comfort's easy exit is on"` (the setting stays as it was; other fields in the same line aren't set).
 - `master` takes only `enabled`; any other field is refused (`error:"master takes only enabled (not …)"`).
 - `acceleration` (only with `rollerRemap`) sets the level; `enabled` may then be left out, or sent in the same line. A level other than the three: `ok:false`, `error:"acceleration must be one of off, low, medium"`. Allowed while the feature is off (kept for its next start).
 - `exitMode`, `moveBack`, `saveAllAxes`, `rearBlock`, `returnIfMoved` (only with `easyExit`) set those settings, alone or together,
@@ -120,7 +123,7 @@ below hold for every feature alike, and a new feature adds its own key and its o
 
 ## How the backend carries out the master switch
 
-- **Off:** stops every feature's process (the roller helper), waits until all have stopped, then creates the flag file **`/var/opt/automations/hook-disabled`** (atomically; synced). The loaded hook passes everything on, because the helper is stopped.
+- **Off:** stops every feature's process (the roller helper; easy exit's car helper once a running seat move has been STOPped), waits until all have stopped, then creates the flag file **`/var/opt/automations/hook-disabled`** (atomically; synced). The loaded hook passes everything on, because the helper is stopped.
 - **On:** removes the flag file, starts the features that are enabled. If the hook isn't loaded yet, `rollerRemap` reports `no-hook` until the next head-unit start.
 - **Whether the hook loads at boot** depends on how it was installed:
   - **From the Store** (the hook is the preload tool `automations-hook` of `mgu-repo.json`): the Store's own boot guard loads it whenever it is installed and its strikes allow; the flag file plays no part. Removing the hook in the Store takes it out at the next start.
@@ -197,6 +200,15 @@ below hold for every feature alike, and a new feature adds its own key and its o
   back as `out` and waits for a new return event; restoring never moves the seat. A file that makes no sense is
   ignored.
 - **Off:** stops a running move (STOP), then the helper.
+- **Disabled by the master switch or Comfort's easy exit:** a running move stops at once (STOP), the sitting position
+  is kept, and the helper stops once the STOP is answered (3 s at most). Back on (the master switch on, Comfort's
+  easy exit off), easy exit is `ready`, or `out` with the kept sitting position, and the next return event returns
+  the seat. A flip back before the STOP is answered waits for it, so the sitting position is never lost.
+- **Comfort's easy exit:** while the master switch is on, the backend reads `settings.easyExit` in Comfort's
+  `/var/opt/iteriodev-comfort/data.json` at start and every 2 s. Like Comfort, it counts it as on unless it is
+  exactly `false` (a missing or unreadable file, or one that isn't JSON, is on); with no `/var/opt/iteriodev-comfort`
+  folder Comfort isn't installed, and it is off. Comfort may stay installed; only its easy exit has to be off
+  (Seats app). Details: `tools/automations/README.md`, "Comfort's easy exit".
 - Settings: `easyExit: { "enabled": bool, "exitMode", "moveBack", "saveAllAxes", "exitPosition", "rearBlock", "returnIfMoved" }` in
   `settings.json`, settings version 3 (a missing or unknown value reads as its default).
 

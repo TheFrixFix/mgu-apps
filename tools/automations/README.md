@@ -14,7 +14,8 @@ passenger; a rear-left belt not heard is no rear passenger); the
 driver's new buckle or switch-on, with the door shut, returns it (never a remote start), and the out state survives
 a restart. The seat switch, a switch-on or losing standing stop the exit, the door opening stops the return, a
 rearward drive waits for the car to stand, and three failed moves in a row put it into Fault until the next
-switch-on.
+switch-on. Easy exit is Disabled, and says why, while it is switched off, the master switch is off or **Comfort's
+easy exit is on** (below); either of the last two stops a running move at once and keeps the sitting position.
 
 **Since 0.1.2** (2026-12-14) the levels are off / low / medium: medium is the curve picked on the car at visit 5
 (then called low), low is a new, gentler one, and high is gone. `rollerRemap` is off on a fresh install again (0.1.1
@@ -48,9 +49,30 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
   default, `max`), `saveAllAxes` (default off), `exitPosition` (null until saved), `rearBlock` (default on), `returnIfMoved` (default on). Answers the command
   `saveExitPosition`: the core reads the seat, and fore-aft and height (all four axes with `saveAllAxes`) are saved
   as `exitPosition`.
+- **Comfort's easy exit** (`lib/easy-exit.js`, spec D9): Comfort (`iteriodev-comfort`, the Seats app's tool) may
+  stay installed, but its easy exit and ours must not both run. While the master switch is on, the backend reads
+  Comfort's setting from its data file (`AUTOMATIONS_COMFORT_DATA`, default `/var/opt/iteriodev-comfort/data.json`)
+  at start and every 2 s (`AUTOMATIONS_COMFORT_POLL_MS`), and hands each change to the core. While it is on, easy
+  exit reports `comfort`, whether ours is switched on or not; a running move stops (STOP) and the sitting position
+  is kept; the car helper is stopped; `set` with `enabled: true` is refused (`Comfort's easy exit is on`, read
+  afresh). Ours keeps its own setting, so switching Comfort's off brings it back (ready, or out with the kept sitting
+  position). Where Comfort keeps it:
+  - `settings.easyExit`, a boolean, in that file: one line of JSON (`{"ambient":…,"exit":{"driver":{…},"passenger":null},…,"settings":{"easyExit":false}}`),
+    root-owned, mode 0644, one switch for both seats. Comfort writes it by temp file and rename, after every change
+    of any of its data, so the backend reads the file and compares the value rather than watching the mtime.
+  - Comfort counts it as **on unless it is exactly `false`**: a missing file, a file that isn't JSON (a 0-byte one
+    was seen at visit 3) or no `settings` read as on. The backend reads it the same way, and an unreadable file as
+    on too. **Choice:** with no Comfort folder (`/var/opt/iteriodev-comfort`), Comfort isn't installed and counts as
+    off. The backend checks only the switch; Comfort also needs a saved exit pose (`exit.driver`) before its
+    automatic exit runs, so this is the conservative reading.
+  - Confirmed for Comfort 0.6.7, the version on the car: the key and shape in every copy of the car's file from
+    the visits (on at visit 1, off at visits 2 and 3), and the rule and the write in Comfort 0.6.7's own source (the
+    workspace's `research/docs/comfort-tool.md`, "The easy exit setting in data.json"). Not known: the value on the
+    car now (on at visit 4, by Comfort's behaviour).
 - `lib/easy-exit/`: easy exit's **pure core**, no clock, timers or I/O; `core.js` is its one interface,
   `init(opts)` and `step(state, input) → { state, out }` (inputs and outputs in its header):
-  - `core.js`: the state machine (spec states disabled, idle, exiting, out, returning, fault), the saved state
+  - `core.js`: the state machine (spec states disabled, idle, exiting, out, returning, fault; disabled by our
+    switch, the master switch or Comfort's easy exit, and back once a stopped move's STOP is answered), the saved state
     restored at `init` (`{ automatic, sitting, out }`), "an automatic" learned the first time gear P is heard and
     saved at once, the wake check (the wall clock jumping against the monotonic one, which pauses while the head
     unit sleeps, makes every reading stale), the rear passenger block (`blocked` at a switch-off, a stop during
