@@ -20,6 +20,8 @@ easy exit is on** (below); either of the last two stops a running move at once a
 **Since 0.1.2** (2026-12-14) the levels are off / low / medium: medium is the curve picked on the car at visit 5
 (then called low), low is a new, gentler one, and high is gone. `rollerRemap` is off on a fresh install again (0.1.1
 had it on while the app couldn't open its page); settings version 2 carries an older file over (below).
+**0.2.0** adds easy exit (off until switched on; settings version 3) and its car helper, `easy-exit-helper`; app 0.2.0
+needs it.
 
 Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
 
@@ -229,7 +231,7 @@ copied to the unit first.
   sha256). Run after `native/automations/build.sh`.
 - `install.js` (runs on the unit, `hu 'node - <cmd>' < out/automations-visit.js`): `check` (read-only), `install`
   and `uninstall` (dry runs; `--go` writes), `status`. Writes 27 paths: the Store's layout under
-  `/var/opt/automations/` (`versions/0.1.0/`, `current`, `visit-manifest.json`) and the three preload units under
+  `/var/opt/automations/` (`versions/<component.json's version>/`, `current`, `visit-manifest.json`) and the three preload units under
   `/etc/systemd/system/` (`/` read-write only for those). Leaves out recmgr's and the crash handler's lists,
   mgu-deploy's state and drop-ins, enable links, and any `systemctl` reload/start/stop. Uninstall removes exactly the
   manifest's paths plus the tool's own files beside `versions/`, and restores the parent folders' times. Its header

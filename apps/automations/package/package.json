@@ -1,7 +1,7 @@
 {
   "name": "luca_automations",
-  "version": "0.1.6",
-  "description": "Automations: settings for small car automations. For now: the steering-wheel roller as the volume knob.",
+  "version": "0.2.0",
+  "description": "Automations: settings for small car automations: the steering-wheel roller as the volume knob, and easy exit for the driver's seat.",
   "private": true,
   "main": "javascript/runner.js",
   "oapAppSettings": {
