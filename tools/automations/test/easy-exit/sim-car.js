@@ -57,6 +57,9 @@ const DEFAULTS = {
   quiet: [],
   needsExtended: true,  // motor jobs refused (NRC 0x7F) outside the extended session (ASSUMED on the car)
   silentGateway: false, // the module never answers (a lost gateway)
+  pendingEveryMs: 0,    // > 0: the module answers every request only with NRC 0x78 (response pending), again every
+                        // this many ms, for pendingForMs: a module that never finishes
+  pendingForMs: 120000,
   serialGateway: true,  // one request in the gateway at a time (car-docs/seat-module.md "Gateway concurrency")
   car: { cond: 0x0a, gear: 3, speedKmh: 0, brake: 1, beltDR: 0, beltRL: 0, doorDR: 0, remoteStart: false },
 };
@@ -293,6 +296,13 @@ class SimCar {
     const n = parseInt(h.slice(8, 12), 16);
     const data = P.bytes(h.slice(20, 20 + 2 * n));
     if (unit !== P.DRIVER_SEAT) return;   // no other unit answers here
+    if (this.o.pendingEveryMs > 0) {
+      const b = [0xf0, 0xf2, 0x71, 1, 0x0f, 0x0b, unit, 0, 3, 0x7f, sid, 0x78];
+      for (let at = t + this.o.udsMs; at < t + this.o.pendingForMs; at += this.o.pendingEveryMs) {
+        this.ev(at, 'gateway', P.hexN(b.length, 8) + P.hexOf(b) + '000c00000000');
+      }
+      return;
+    }
     const start = this.o.serialGateway ? Math.max(t, this.gatewayFree) : t;
     this.gatewayFree = start + this.o.udsMs;
     const at = start + this.o.actMs;

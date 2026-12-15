@@ -492,6 +492,16 @@ test('D27: a failed return tried again writes the new out position only once no 
   assert.strictEqual(h.status, 'ready');
 });
 
+test('every move has an overall deadline across all its phases: a seat module that answers only "response pending" ' +
+  '(NRC 0x78, again and again) ends each try; three, then Fault (review finding 4)', () => {
+  const h = standingInP({ car: { car: { cond: DRIVING, gear: P, speedKmh: 0 }, pendingEveryMs: 4000 } });
+  switchOffAt(h, 1000);
+  h.run(80000);
+  assert.strictEqual(tries(h).length, 3, 'three tries: ' + tries(h));
+  assert.ok(/^fault/.test(h.status), h.status);
+  assert.strictEqual(h.state.motion, null, 'no move left running');
+});
+
 test('a return that must go rearward waits while the rear-left belt is buckled ("Disabled with rear passengers" ' +
   'on), and finishes once it is unbuckled', () => {
   const h = outReady();

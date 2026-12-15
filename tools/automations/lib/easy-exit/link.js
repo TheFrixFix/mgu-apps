@@ -86,6 +86,16 @@ function onLine(st, ctx, msg) {
   return results;
 }
 
+// Forgets every UDS request with this tag, sent or queued: no answer comes for them (a late one is ignored), and the
+// next queued request goes out.
+function drop(st, ctx, tag) {
+  const gone = st.active.filter((u) => u.tag === tag);
+  st.queue = st.queue.filter((u) => u.tag !== tag);
+  st.active = st.active.filter((u) => u.tag !== tag);
+  gone.forEach((u) => { delete st.calls[u.id]; });
+  if (gone.length && !st.active.some((a) => !a.urgent) && st.queue.length) issue(st, ctx, st.queue.shift());
+}
+
 // Answers that never came.
 function tick(st, ctx) {
   const results = [];
@@ -111,4 +121,4 @@ function wakeAt(st) {
   return st.active.reduce((m, u) => Math.min(m, u.deadline), Infinity);
 }
 
-module.exports = { init: init, sub: sub, uds: uds, onLine: onLine, tick: tick, down: down, wakeAt: wakeAt };
+module.exports = { init: init, sub: sub, uds: uds, drop: drop, onLine: onLine, tick: tick, down: down, wakeAt: wakeAt };

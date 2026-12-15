@@ -148,7 +148,9 @@ below hold for every feature alike, and a new feature adds its own key and its o
   the other axes still move). Fixed with nothing saved moves nothing (logged). A fore-aft drive that stops making
   progress has reached the end of its rails: the exit ends there, as done. Moves are steered by position, at most
   two motors at once (three stall the backrest), with speed and coast learned per axis and direction; every move
-  ends with a STOP on each axis it ran and has a deadline. The gateway carries one request at a time, so on a slow
+  ends with a STOP on each axis it ran and has a deadline for its motors and one for the whole move, every phase
+  included (10 s to the first position read; 15 s past the motor deadline to the session's close), so a seat module
+  that answers "response pending" (NRC 0x78) again and again still ends it, failed. The gateway carries one request at a time, so on a slow
   one (round trips of a second) an axis' STOP is planned from its first job, before any read of it returns, assuming
   it 10 % faster than its known speed (short rather than past); two axes are planned to end a round trip apart; a
   running job is resent before another axis starts when the module would otherwise stop it by itself (3.0 s); and a
@@ -191,8 +193,10 @@ below hold for every feature alike, and a new feature adds its own key and its o
   neither where the exit left it nor where the driver sat (10 counts) means the seat was moved, and it stays; a fold
   for rear access returns the seat exactly, or (seen after an exit) to the fore-aft position from before it, so it
   never cancels the return.
-- **Faults:** a move that fails (no answer, a refusal, a stalled motor other than fore-aft, its deadline) is tried
-  again at once, the exit to the same place; three failures in a row put easy exit into `fault` (`detail` the last
+- **Faults:** a move that fails (no answer, a refusal, a stalled motor other than fore-aft, a deadline) is tried
+  again at once, the exit to the same place, where it could start now: the exit while the car stands, isn't
+  switched on and no rear passenger is heard; the return with the driver's door shut. A stop heard while a failed
+  move is still ending (its STOPs and the session's close unanswered) wins: no try again; three failures in a row put easy exit into `fault` (`detail` the last
   reason): no automatic move until the next switch-on, which only clears it (to `out` if a sitting position is
   kept; the return waits for the next return event). A move that finishes starts the count over. Switching easy
   exit off and on clears it too.
@@ -200,7 +204,8 @@ below hold for every feature alike, and a new feature adds its own key and its o
   (atomically: temp file, fsync, rename) when the exit finishes (or stops part way), saved again when a stopped
   return leaves the seat elsewhere, and dropped from it when the return finishes or the sitting position is dropped:
   about two writes per drive, never periodic, never during a move. The file also keeps `"automatic": true`, written
-  once, when gear P is first seen (after the move if one runs); on a manual car it is deleted when the return
+  once, when gear P is first seen. A write asked for during a move (a stopped return's new out position as a failed
+  return is tried again, or gear P first seen) waits until no move runs; on a manual car it is deleted when the return
   finishes. At start the backend reads it: easy exit comes
   back as `out` and waits for a new return event; restoring never moves the seat. A file that makes no sense is
   ignored.

@@ -5,8 +5,9 @@
 // between, and sends each axis' STOP (urgent: it jumps every queue) early by the coast and the STOP's way through
 // the gateway. Speed and coast are learned per axis and direction: the speed live from the reads during the move
 // (a height motor runs 12-13 % slower with the engine off), the coast from where the last move of that axis and
-// direction ended. Every move ends with a STOP on each axis it ran (or with no motor started), has a deadline, and
-// closes the session. A fore-aft axis that stops making progress has reached the end of its rails: done (spec D23).
+// direction ended. Every move ends with a STOP on each axis it ran (or with no motor started), has a deadline for its
+// motors and one for the whole move (every phase: a request answered "response pending" again and again), and closes
+// the session. A fore-aft axis that stops making progress has reached the end of its rails: done (spec D23).
 // Node 8 compatible. Car numbers: the workspace's car-docs/seat-module.md.
 //
 // The gateway carries one request at a time, so STOPs for two axes queue (~0.2 s each). Two axes are started so
@@ -50,6 +51,9 @@ const DEFAULTS = {
   rates: { SLV: [45.5, 51.3], SHV: [73.7, 90.0], LNV: [62.9, 69.2], SNV: [60, 66] },
   minRate: 30,         // for the deadline
   deadlineSlackMs: 3000,
+  // the whole move's deadline, across every phase (each request may be held up by NRC 0x78 again and again):
+  openMs: 10000,       // from the start to the first read (the session and the read: 3 s each, unanswered)
+  endMs: 15000,        // from the motor deadline to the session's close (the STOPs, the final read, the close)
   maxStops: 3,         // STOP attempts per axis before giving up (the module's own 3 s stop is the last resort)
   maxMotors: 2,        // three at once stall the backrest
   staggerMs: 600,      // how far apart two axes running together are planned to end
@@ -75,7 +79,7 @@ function axisOf(req) { return P.AXES[req[3]]; }
 function start(link, ctx, targets, overrides, learned, only) {
   const m = { cfg: overrides || null, only: only || null, learned: JSON.parse(JSON.stringify(learned || {})), phase: 'session', axes: {},
     seen: {},
-    order: P.AXES.filter((a) => targets[a]), startedAt: ctx.now, deadline: null, failed: null, rtt: null,
+    order: P.AXES.filter((a) => targets[a]), startedAt: ctx.now, deadline: null, endBy: null, failed: null, rtt: null,
     busy: null, last: null, settleUntil: null };
   m.order.forEach((a) => {
     const t = targets[a];
@@ -83,6 +87,7 @@ function start(link, ctx, targets, overrides, learned, only) {
       startAt: null, firstJobAt: null, lastJobAt: null, stopAt: null, stopSentAt: null, stops: 0, endStop: false,
       hist: [] };
   });
+  m.endBy = ctx.now + cfg(m).openMs;
   send(m, link, ctx, P.SESSION_EXTENDED);
   return m;
 }
@@ -453,6 +458,7 @@ function begin(m, link, ctx) {
     ctx.log('move: ' + moved + ' at ' + m.axes[moved].pos + ', not at ' + m.only.at[moved].join(' or ') + ': not moved');
     m.order.forEach((a) => { m.axes[a].from = m.axes[a].pos; m.axes[a].st = 'done'; });
     m.notAt = moved;
+    m.endBy = ctx.now + c.endMs;
     close(m, link, ctx);
     return;
   }
@@ -470,8 +476,9 @@ function begin(m, link, ctx) {
     }
     worst += Math.abs(x.to - x.pos) / c.minRate * 1000;
   });
-  if (!m.order.some((a) => m.axes[a].st === 'wait')) { close(m, link, ctx); return; }
+  if (!m.order.some((a) => m.axes[a].st === 'wait')) { m.endBy = ctx.now + c.endMs; close(m, link, ctx); return; }
   m.deadline = ctx.now + c.deadlineSlackMs + worst;
+  m.endBy = m.deadline + c.endMs;
   m.phase = 'run';
   pump(m, link, ctx);
 }
@@ -490,6 +497,7 @@ function onStopAnswer(m, link, ctx, a) {
 }
 
 function tick(m, link, ctx) {
+  if (ctx.now >= m.endBy) return expire(m, link, ctx);
   if (m.phase === 'settle' && ctx.now >= m.settleUntil) {
     m.settleUntil = null;
     m.phase = 'final';
@@ -506,6 +514,22 @@ function tick(m, link, ctx) {
 
 // A stop on purpose wins in every phase, also over a move that has already failed or is past its last STOP: the
 // result says aborted, so it is never tried again. Motors still to stop get their STOP (a failed move has sent them).
+// The whole move's deadline has passed (a request never finished): the move ends now, failed. Its requests are
+// forgotten (a late answer must not reach the next move); every motor not known stopped gets a STOP once more.
+function expire(m, link, ctx) {
+  const phase = m.phase;
+  linkLib.drop(link, ctx, 'motion');
+  m.failed = (m.failed ? m.failed + '; ' : '') + 'the move\'s deadline (' + phase + ')';
+  m.order.forEach((a) => {
+    const x = m.axes[a];
+    if (x.st === 'run' || x.st === 'stopping') { linkLib.uds(link, ctx, P.motorStop(a), 'motion-end', true); x.st = 'done'; }
+    else if (x.st === 'wait') x.st = 'done';
+  });
+  m.phase = 'expired';
+  m.busy = null;
+  return result(m);
+}
+
 function abort(m, link, ctx, why) {
   if (m.aborted) return;
   m.aborted = true;
@@ -520,9 +544,9 @@ function abort(m, link, ctx, why) {
 }
 
 function wakeAt(m) {
-  if (m.phase === 'settle') return m.settleUntil;
-  if (m.phase !== 'run') return Infinity;
-  let w = m.deadline !== null && running(m).length ? m.deadline : Infinity;
+  if (m.phase === 'settle') return Math.min(m.settleUntil, m.endBy);
+  if (m.phase !== 'run') return m.endBy;
+  let w = Math.min(m.endBy, m.deadline !== null && running(m).length ? m.deadline : Infinity);
   let blocked = Infinity;   // a STOP planned soon: nothing else goes out before it
   running(m).forEach((a) => { if (m.axes[a].stopAt !== null) blocked = Math.min(blocked, m.axes[a].stopAt); });
   w = Math.min(w, blocked);
