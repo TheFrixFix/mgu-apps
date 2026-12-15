@@ -1026,6 +1026,31 @@ test('speeds learned per axis and direction: a slower height motor (engine off) 
   assertMotorsStopped(h);
 });
 
+test('a very slow gateway (round trips of 1 and 1.5 s, the bench\'s ticket-10 case): three axes land within ' +
+  'tolerance or short of it, never past it; at 1 s no running motor is left to the module\'s own 3 s stop', () => {
+  // the workspace bench found both: the height ran 36-115 counts past its target (its STOP planned only at the read
+  // after its first job, a round trip too late) and fore-aft stopped 102 short, its job not resent for 5 s
+  [1000, 1500].forEach((udsMs) => {
+    const to = { SLV: SEAT.SLV - 250, SHV: SEAT.SHV - 120, LNV: SEAT.LNV + 80 };
+    const h = fixedExit(to, { car: { rates: { SLV: [44.4, 49.3], SHV: [65.0, 78.1], LNV: [59.3, 71.8] },
+      udsMs: udsMs, actMs: udsMs / 2 } });
+    switchOffAt(h, 1000);
+    h.run(40000);
+    Object.keys(to).forEach((a) => {
+      const past = (h.seat()[a] - to[a]) * Math.sign(to[a] - SEAT[a]);
+      assert.ok(past <= TOLERANCE, udsMs + ' ms: ' + a + ' ' + past + ' counts past ' + to[a]);
+    });
+    if (udsMs > 1000) { assertMotorsStopped(h); return; }   // 1.5 s: a job and its read take the module's whole 3 s
+    const jobs = h.car.jobs;
+    jobs.forEach((j, i) => {
+      if (j.dir === 0) return;
+      const next = jobs.slice(i + 1).filter((k) => k.axis === j.axis)[0];
+      assert.ok(next && next.t - j.t < 3000, udsMs + ' ms: ' + j.axis + ' job at ' + j.t + ' left to the module\'s 3 s stop');
+    });
+    assertMotorsStopped(h);
+  });
+});
+
 // --- what counts as standing (ticket 04) -------------------------------------------------------------------------
 
 const NEUTRAL = 1;

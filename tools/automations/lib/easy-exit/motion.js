@@ -38,6 +38,10 @@ const linkLib = require('./link');
 const DEFAULTS = {
   tolerance: 3,        // counts: a target this close needs no move
   resendMs: 500,       // the job again (the module stops by itself 3.0 s after the last one)
+  moduleStopMs: 3000,  // the module's own stop after the last job: a resend never waits so long (a slow gateway)
+  unmeasuredMargin: 1.1, // a STOP planned before any read of the move assumes the axis this much faster: short
+                       // rather than past (unmeasured speeds differ by up to 7 %: engine off, the passenger's seat)
+  startMs: 100,        // a motor starts this long after its job (30-200 ms measured)
   settleMs: 300,       // after the last STOP's answer, before the final read (the coast is ~0.1 s)
   coastCounts: 6,      // after a STOP (4-14 measured), until learned
   rttMs: 220,          // a UDS round trip until measured (190-300 measured)
@@ -84,7 +88,8 @@ function start(link, ctx, targets, overrides, learned, only) {
 
 // A request that is not urgent: one at a time.
 function send(m, link, ctx, req) {
-  m.busy = { kind: kindOf(req), sentAt: ctx.now };
+  // q: how long it waits behind STOPs in the gateway, not part of the round trip measured from it
+  m.busy = { kind: kindOf(req), sentAt: ctx.now, q: queueWait(m, ctx.now) };
   m.last = m.busy.kind;
   linkLib.uds(link, ctx, req, 'motion', false);
 }
@@ -144,13 +149,28 @@ function sendJob(m, link, ctx, axis) {
     hold(m, link, ctx, axis);
     return;
   }
-  if (x.st === 'wait') {
+  const first = x.st === 'wait';
+  if (first) {
     x.st = 'run';
     x.firstJobAt = ctx.now;
     ctx.log('move ' + axis + ' ' + x.from + ' -> ' + x.to);
   }
   x.lastJobAt = ctx.now;
   send(m, link, ctx, P.motorJob(axis, x.dir));
+  if (first) planFromJob(m, ctx, axis);
+}
+
+// A first job: when its STOP must leave, from the job itself (the job and the STOP take the same way through the
+// gateway), where the reads that would plan it come back too late: with a slow gateway a short move would end
+// before the read after its job returns.
+function planFromJob(m, ctx, axis) {
+  const c = cfg(m);
+  const x = m.axes[axis];
+  const r = rtt(m);
+  // the job queues behind STOPs still in the gateway; the read after it comes back two round trips after that
+  const q = queueWait(m, ctx.now);
+  const at = ctx.now + q + c.startMs + (remaining(x) - coast(m, x, axis)) / (plannedRate(m, axis, x.dir) * c.unmeasuredMargin) * 1000;
+  if (at < ctx.now + q + 2 * r + 50) x.stopAt = Math.max(ctx.now, Math.round(at - queueWait(m, at)));
 }
 
 // The STOP, urgent: it goes out at once, beside any request in flight.
@@ -256,6 +276,14 @@ function pump(m, link, ctx) {
   const stopSoon = run.some((a) => m.axes[a].stopAt !== null && m.axes[a].stopAt < ctx.now + r);
   // after a job a read, so the position is never older than two requests
   const readFirst = m.last === 'job' && run.length;
+  // a running job the module would stop by itself (moduleStopMs after it) before another chance to resend it, a
+  // request and its read away: resent before a new axis starts (with a slow gateway the axes then run one by one)
+  // (also one whose planned STOP would land after that stop)
+  const runsOut = (x) => x.lastJobAt + c.moduleStopMs - r / 2 - 100;
+  const due = run.filter((a) => (m.axes[a].stopAt === null || m.axes[a].stopAt > runsOut(m.axes[a])) &&
+    ctx.now - m.axes[a].lastJobAt >= c.moduleStopMs - 2 * r - 300)
+    .sort((a, b) => m.axes[a].lastJobAt - m.axes[b].lastJobAt)[0];
+  if (due && !stopSoon && !readFirst) { sendJob(m, link, ctx, due); return null; }
   if (!m.failed && on.length < c.maxMotors && !stopSoon && !readFirst) {
     const next = m.order.filter((a) => m.axes[a].st === 'wait')[0];
     if (next) {
@@ -273,7 +301,7 @@ function pump(m, link, ctx) {
   return null;
 }
 
-// When an axis may start beside the one running: so that the two end staggerMs apart, where they would end closer.
+// When an axis may start beside the one running: so that the two end staggerMs (a slow gateway: a round trip) apart, where they would end closer.
 function staggered(m, axis, now) {
   const c = cfg(m);
   const x = m.axes[axis];
@@ -282,8 +310,11 @@ function staggered(m, axis, now) {
   const o = m.axes[other];
   const endOther = now + Math.max(0, remaining(o)) / rateOf(m, other, now) * 1000;
   const endThis = now + Math.abs(x.to - x.pos) / plannedRate(m, axis, x.dir) * 1000;
-  if (Math.abs(endThis - endOther) >= c.staggerMs) return now;
-  return now + Math.round(endOther + c.staggerMs - endThis);
+  // the gateway carries one request at a time: two STOPs less than a round trip apart queue, so a slow gateway
+  // staggers further
+  const gap = c.staggerMs && Math.max(c.staggerMs, rtt(m) + 300);   // 0: never staggered
+  if (Math.abs(endThis - endOther) >= gap) return now;
+  return now + Math.round(endOther + gap - endThis);
 }
 
 function finish(m, link, ctx) {
@@ -355,7 +386,10 @@ function onAnswer(m, link, ctx, a) {
     const x = m.axes[axisOf(a.req)];
     if (x && x.st === 'done' && x.dir && x.stops < c.maxStops) sendStop(m, link, ctx, axisOf(a.req));
   }
-  if (a.ok) m.rtt = m.rtt === null ? ctx.now - m.busy.sentAt : Math.round(m.rtt * 0.7 + (ctx.now - m.busy.sentAt) * 0.3);
+  if (a.ok) {
+    const took = Math.max(1, ctx.now - m.busy.sentAt - (m.busy.q || 0));
+    m.rtt = m.rtt === null ? took : Math.round(m.rtt * 0.7 + took * 0.3);
+  }
   m.busy = null;
   let positions = a.ok && a.uds[0] === 0x62 ? P.parsePositions(a.uds) : null;
   if (positions) {

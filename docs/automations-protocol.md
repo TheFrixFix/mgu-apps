@@ -148,7 +148,11 @@ below hold for every feature alike, and a new feature adds its own key and its o
   the other axes still move). Fixed with nothing saved moves nothing (logged). A fore-aft drive that stops making
   progress has reached the end of its rails: the exit ends there, as done. Moves are steered by position, at most
   two motors at once (three stall the backrest), with speed and coast learned per axis and direction; every move
-  ends with a STOP on each axis it ran and has a deadline. Auto start/stop keeps the condition at driving and
+  ends with a STOP on each axis it ran and has a deadline. The gateway carries one request at a time, so on a slow
+  one (round trips of a second) an axis' STOP is planned from its first job, before any read of it returns, assuming
+  it 10 % faster than its known speed (short rather than past); two axes are planned to end a round trip apart; a
+  running job is resent before another axis starts when the module would otherwise stop it by itself (3.0 s); and a
+  round trip is measured without the time a request queued behind STOPs. At 1.5 s a move ends short. Auto start/stop keeps the condition at driving and
   never triggers it.
 - **Rear passenger block** (`rearBlock`, on by default): while the rear-left belt (behind the driver; the belts
   message `0x3530`, byte 4 bits 0-1) is buckled at the switch-off, nothing moves, height neither (`blocked`). A
@@ -168,7 +172,8 @@ below hold for every feature alike, and a new feature adds its own key and its o
   against its monotonic clock, which pauses while the unit sleeps.
 - **The return:** once the seat is out, it returns (every axis the exit moved) to where the driver sat when, with the driver's door shut, the
   driver's belt goes from unbuckled to buckled, or the car is switched on (into ready to drive or driving) while no
-  remote start is active (or before the remote-start status has been heard). Only events after the exit finished
+  remote start is heard active. A switch-on before the remote-start status has been heard (at the start, or
+  again after a wake) counts as during a remote start: no return (D28). Only events after the exit finished
   count: staying buckled from before the switch-off returns nothing. A remote start (the car's "remote start active" signal; the condition stays standby) never
   returns the seat, and a switch-on heard while it is still active doesn't either (on the car the driver's
   brake+start arrived ~0.6 s before the signal cleared: buckling returns the seat then). A belt or door message
