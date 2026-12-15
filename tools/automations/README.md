@@ -36,7 +36,7 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
   helper (`lib/helper.js`) and its status.
 - `lib/easy-exit.js`: the `easyExit` feature module, the **shell** around easy exit's pure core: it runs the car
   helper (`lib/helper.js` with its stdout piped; `AUTOMATIONS_EASY_EXIT_HELPER`, default `easy-exit-helper` beside
-  `automations.js`, which ticket 09 builds: until then, easy exit on the car reports `error`), feeds the core every
+  `automations.js`: our own SOME/IP transport, `../../native/roller-remap/src/easy_exit_helper.cpp`), feeds the core every
   helper line, the helper's start and end, the settings and ticks (each with `Date.now()` and a monotonic time from
   `process.hrtime`), and carries out what the core says: lines to the helper, the state to save
   (`AUTOMATIONS_EASY_EXIT_STATE`, default `/var/opt/automations/easy-exit.json`: whether the car is an automatic,
@@ -176,11 +176,11 @@ The Store installs this from the repo tree (`../../mgu-repo.json`, tool `automat
 
 - `component.json`: an mgu-store tool, files under `/var/opt/automations/current/`, settings beside `versions/`. It
   lists exactly what the Store packs: `automations.js`, every `lib/*.js` and `lib/easy-exit/*.js` (by name: a new one must be added there and
-  to `visit/bundle.js`), and `roller-remap-helper` (0755) from
-  `prebuilt/`. The Store downloads the whole folder but packs only these, so nothing of `visit/`, `preload/` or
+  to `visit/bundle.js`), and `roller-remap-helper` and `easy-exit-helper` (0755) from
+  `prebuilt/`; `crashNames` names both helpers. The Store downloads the whole folder but packs only these, so nothing of `visit/`, `preload/` or
   `test/` reaches the unit (`visit/bundle.js` refuses to drift from these modes, and `bench/store-sim.js` in the
   workspace checks each kit's file list).
-- `prebuilt/roller-remap-helper`: the helper, built by `../../native/roller-remap/build.sh prebuilt` and committed
+- `prebuilt/roller-remap-helper`, `prebuilt/easy-exit-helper`: the helpers, built by `../../native/roller-remap/build.sh prebuilt` and committed
   (the Store does not build native code, and a component's `from` can't leave its folder); `build.sh test` checks it
   against a fresh build and `../../native/roller-remap/prebuilt/SHA256SUMS`.
 - `systemd/automations.service`: `node /var/opt/automations/current/automations.js`, `RuntimeDirectory=automations

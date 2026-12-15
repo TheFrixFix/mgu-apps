@@ -136,8 +136,8 @@ below hold for every feature alike, and a new feature adds its own key and its o
 
 ## How the backend carries out `easyExit`
 
-- **On:** runs the car helper (`AUTOMATIONS_EASY_EXIT_HELPER`; the native one is ticket 09 of the workspace's
-  `.scratch/easy-exit/`) and feeds easy exit's pure core (`tools/automations/lib/easy-exit/core.js`) with what it
+- **On:** runs the car helper (`easy-exit-helper` beside `automations.js`, our own SOME/IP transport from
+  `native/roller-remap/`; `AUTOMATIONS_EASY_EXIT_HELPER` overrides the path) and feeds easy exit's pure core (`tools/automations/lib/easy-exit/core.js`) with what it
   says. When the car is switched off (VehicleCondition from ready or driving to ending or residing) while it stands
   (gear P and the last speed heard under 0.5 km/h), the driver's seat moves to the exit position: **Automatic**
   moves fore-aft only, back by `moveBack` (100 / 200 / 250 counts); **Fixed** moves each saved axis to its saved
@@ -213,10 +213,22 @@ Every request has a decimal id, repeated in its answer; answers may come in any 
 
 | Helper → backend (unasked) | |
 |---|---|
-| `ev <svc> <event> <hex>` | an event, e.g. `ev 0x1531 0x8002 0a001112020a02` |
+| `ev <svc> <event> <hex>` | an event, e.g. `ev 0x1531 0x8002 0a001112020a02` (`-` for an empty payload) |
+| `up <svc> <inst>` / `down <svc> <inst>` | a service the helper uses (subscribed or called) came / went, e.g. `down 0xf8a6 128`. Only a service that was there is reported gone. The core ignores both today |
 
 - **`urgent`:** the helper sends this call before every request it still holds (a STOP must never wait behind other
   traffic); the backend may send it while another call is in flight.
+- **What the helper holds:** one call per method (service, instance, method) is out at a time; the next waits for
+  its answer, in arrival order (the gateway carries one request at a time). A call to a service not seen yet waits
+  for it up to 2 s. An urgent call waits for neither: it goes out at once, beside the one out.
+- **Errors from the native helper** (`easy-exit-helper`): `no reply` (no answer within 3 s; the next held call then
+  goes), `service 0xf8a6.128 not there` (not seen within 2 s, or gone: at once), `service 0xf8a6.128 lost` (it went
+  while the call was out), `return code 0x01` (the service answered with an error), `bad call: …`, `bad sub: …`,
+  `unknown request: …`, `subscription refused (0x07)`. A line without a decimal id is logged and dropped.
+- **Subscriptions** are answered `ok` once the subscription is acknowledged or its first value comes, whichever is
+  first; a service not there yet keeps the `sub` waiting (no timeout). When a service goes and comes back, the helper
+  subscribes again by itself and the fields' current values come as events; no new `sub` is needed.
+- **The helper stops** on EOF on stdin (the backend gone), SIGTERM or SIGINT, exit code 0.
 - **The seat module** is reached through the diagnostic gateway: `call <id> 0xf8a6 128 1 1 <request>` (the `ok`
   only says the request went out), the module's answer comes as `ev 0xf8a6 0x8001 <answer>`. The core keeps one
   diagnostic request in flight (urgent STOPs aside) and matches answers by unit, service and echoed bytes. Frames:

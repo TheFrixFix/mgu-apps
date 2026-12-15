@@ -18,6 +18,7 @@ const comp = JSON.parse(fs.readFileSync(path.join(TOOL, 'component.json'), 'utf8
 const FILES = [   // installed path under versions/<v>/, source, mode
   ['libroller-remap-hook.so', path.join(NATIVE, 'libroller-remap-hook.so'), '0755'],
   ['roller-remap-helper', path.join(NATIVE, 'roller-remap-helper'), '0755'],
+  ['easy-exit-helper', path.join(NATIVE, 'easy-exit-helper'), '0755'],
   ['guard.sh', path.join(TOOL, 'preload/guard.sh'), '0755'],
   ['automations.js', path.join(TOOL, 'automations.js'), '0644'],
   ['lib/settings.js', path.join(TOOL, 'lib/settings.js'), '0644'],

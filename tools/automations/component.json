@@ -22,7 +22,8 @@
     { "path": "lib/easy-exit/signals.js", "from": "lib/easy-exit/signals.js", "mode": "0644" },
     { "path": "lib/easy-exit/link.js", "from": "lib/easy-exit/link.js", "mode": "0644" },
     { "path": "lib/easy-exit/motion.js", "from": "lib/easy-exit/motion.js", "mode": "0644" },
-    { "path": "roller-remap-helper", "from": "prebuilt/roller-remap-helper", "mode": "0755" }
+    { "path": "roller-remap-helper", "from": "prebuilt/roller-remap-helper", "mode": "0755" },
+    { "path": "easy-exit-helper", "from": "prebuilt/easy-exit-helper", "mode": "0755" }
   ],
   "units": [
     { "name": "automations.service", "from": "systemd/automations.service" }
@@ -35,6 +36,6 @@
     { "unit": "automations.service", "target": "multi-user.target" }
   ],
   "recmgr": ["automations"],
-  "crashNames": ["roller-remap-helper"],
+  "crashNames": ["roller-remap-helper", "easy-exit-helper"],
   "restart": ["automations.service"]
 }

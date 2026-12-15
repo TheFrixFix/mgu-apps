@@ -12,8 +12,8 @@
 //   hu 'node - uninstall --go'   < …   removes exactly what install wrote, and what the tool wrote beside it
 //
 // What install writes (the manifest; nothing else):
-//   /var/opt/automations/versions/0.1.0/{libroller-remap-hook.so, roller-remap-helper, guard.sh, automations.js,
-//       lib/settings.js, lib/helper.js, lib/hook.js, lib/server.js, lib/backend.js, lib/roller-remap.js,
+//   /var/opt/automations/versions/0.1.0/{libroller-remap-hook.so, roller-remap-helper, easy-exit-helper, guard.sh,
+//       automations.js, lib/settings.js, lib/helper.js, lib/hook.js, lib/server.js, lib/backend.js, lib/roller-remap.js,
 //       lib/easy-exit.js, lib/easy-exit/{core,protocol,signals,link,motion}.js}   and the link
 //       /var/opt/automations/current
 //   /var/opt/automations/visit-manifest.json   (what it wrote, the folders it made, the parents' times before)

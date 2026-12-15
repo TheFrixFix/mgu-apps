@@ -7,8 +7,8 @@ My own apps and tools for the car (BMW M440i, MGU head unit, iDrive 7, firmware 
 | `apps/automations/` | **Automations**, the iDrive app: native BMW menus (like Maps on cluster). A master switch, and the steering-wheel roller as the volume knob with its volume acceleration (Off / Low / Medium) |
 | `tools/automations/` | the Automations backend: a root service that keeps the settings and runs the features |
 | `tools/automations/visit/` | the hand install and uninstall used for the first car test of the roller remap (visit 4), and the two scripts run by hand at that visit. Kept as files; the Store never installs them |
-| `tools/automations/prebuilt/roller-remap-helper` | the volume helper, built from `native/roller-remap/` and committed so the Store can install it |
-| `native/roller-remap/` | the roller remap: an HMI preload (`libroller-remap-hook.so`) and the volume helper (`roller-remap-helper`) |
+| `tools/automations/prebuilt/roller-remap-helper`, `easy-exit-helper` | the volume helper and easy exit's car helper, built from `native/roller-remap/` and committed so the Store can install them |
+| `native/roller-remap/` | our native code: the roller remap's HMI preload (`libroller-remap-hook.so`) and volume helper (`roller-remap-helper`), and easy exit's car helper (`easy-exit-helper`, our own SOME/IP transport) |
 | `native/roller-remap/prebuilt/` | the committed hook (the Store's preload tool `automations-roller-hook`), `SHA256SUMS` for both binaries, and how they are built |
 | `mgu-repo.json` | the mgu-store's index of this repo: what the Store offers when the repo is added as a source |
 | `docs/automations-protocol.md` | the contract between the app and the backend |
@@ -28,7 +28,7 @@ The repo is a GitHub source for the mgu-store (IterioDev's Store app on the head
 
 What the Store does with each, from `mgu-repo.json` and `tools/automations/component.json`:
 - **The app** is built on the unit from `apps/automations/` (`build: unit`).
-- **The backend** gets the files `component.json` lists (the Node service, and the helper from `tools/automations/prebuilt/`), `automations.service`, and one ordering drop-in for the hook's guard (below).
+- **The backend** gets the files `component.json` lists (the Node service, and the two helpers from `tools/automations/prebuilt/`), `automations.service`, and one ordering drop-in for the hook's guard (below).
 - **The hook** is a Store preload tool: the Store packs only `libroller-remap-hook.so` and writes its own guard (`automations-roller-hook-guard.service`, a check unit, and the HMI drop-in `zz-automations-roller-hook.conf`). Two failed head-unit starts in a row (`strikes: 2`) and the guard leaves the hook out; it counts a start as good once the HMI has run `healthySeconds: 60`, checked `checkAfterSeconds: 120` after boot. Two strikes stay below the deploy tool's safe mode, which needs three.
 - **Next to mgu-inputgate.** The Store's guard reads only `Environment=` lines for another preload, not inputgate's `EnvironmentFile=`, and the last `LD_PRELOAD` wins. So the hook's id sorts before inputgate's drop-in, and the backend's drop-in orders the hook's guard before inputgate's: inputgate's guard then writes both libraries, the hook first, inputgate second. Both stay loaded.
 
