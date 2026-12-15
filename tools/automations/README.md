@@ -4,8 +4,8 @@
 The root service behind the Automations app (`apps/automations/`). It serves the control socket of
 [`docs/automations-protocol.md`](../../docs/automations-protocol.md) and carries out the **master switch** and its features:
 `rollerRemap`: while on, it runs `roller-remap-helper` (`native/automations/`) as a child process, with the user's
-volume acceleration level (`rollerRemap.acceleration`: off, low, medium (default)); and `easyExit` (in the making,
-the workspace's `.scratch/easy-exit/`): switching the car off while it stands (gear P heard within 2 s and the last
+volume acceleration level (`rollerRemap.acceleration`: off, low, medium (default)); and `easyExit` (not yet
+car-tested; the workspace's `.scratch/easy-exit/`): switching the car off while it stands (gear P heard within 2 s and the last
 speed under 0.5 km/h; on a car never seen in P, the speed alone; stale readings after a head-unit sleep never count) moves
 the driver's seat back (to the exit position: Automatic, fore-aft back by A little / Medium / Max, or Fixed, a
 position saved from the seat), unless someone is belted in behind the driver ("Disabled with rear passengers", on
@@ -138,7 +138,7 @@ test/node8.sh           # the car's Node 8.16.2 in Docker (node:8.16.2-slim), 30
 
 The real `automations.js` against `test/fake-helper.js` (stands in for the binary) and a fake `/proc` tree, plus
 `lib/backend.js` in-process with two fake feature modules (the master switch and `set` over every feature), plus
-easy exit's process seam (wiring only) against `test/fake-car-helper.js`: 32 tests.
+easy exit's process seam (wiring only) against `test/fake-car-helper.js`: 36 tests.
 
 ```
 node test/easy-exit/core-test.js    # easy exit's core seam (also run by test/node8.sh)
@@ -167,18 +167,50 @@ times against a simulated car (`test/easy-exit/`):
   subscribes to (its header has the timeline);
 - `fixtures/visit2-drive.tsv`: the visit-2 drive: condition, gear, speed (thinned above 2 km/h),
   parking brake and doors (its header has the timeline);
-- `core-test.js`: the tests (66), among them the spec's state machine table as a state x event matrix;
-- `random-test.js`: the safety invariants over seeded random event sequences (2000 runs by default, ~25 s; a failure
+- `core-test.js`: the tests (73), among them the spec's state machine table as a state x event matrix;
+- `random-test.js`: the 9 safety invariants over seeded random event sequences (2000 runs by default, ~35 s; a failure
   prints its seed, the script and the core's log; `node test/easy-exit/random-test.js 1 <seed>` replays it): no
   rearward fore-aft motor job goes out unless the car really stands (checked at every job), the sitting position
-  is never overwritten while Out or Returning, no motor job while Fault (cleared only by a switch-on), a remote start never starts a move (D28), every move ends with
-  a STOP or done, no exit starts while the rear-left belt is heard buckled and no rearward fore-aft job of an exit
+  is never overwritten while Out or Returning, no motor job while Fault (cleared only by a switch-on) or while Disabled, a remote start never starts a move (D28), every move ends with
+  a STOP or done, a stop during a move is never lost to a try again, nothing is written during a move, no exit starts while the rear-left belt is heard buckled and no rearward fore-aft job of an exit
   or a return runs more than 0.5 s after its buckle was heard (with the rear passenger block on, as in most runs;
   the script has rearward returns met by a rear buckle, before or during them). Each run picks an exit position too (Automatic at a level, or Fixed to fore-aft and height or all four axes), and
-  its script has the seat switch, folds and a seat module that stops answering for a while. Later tickets add theirs to its `INVARIANTS` (`{ name, step(run, input, before, r), end(run) }`,
+  its script has the seat switch, folds and a seat module that stops answering for a while. A new one goes into its `INVARIANTS` (`{ name, step(run, input, before, r), end(run) }`,
   the header says what `run` holds);
 - `../fake-car-helper.js`: the same `SimCar` in real time behind stdin/stdout, as the process tests' helper; the
   test changes the car through `FAKE_CAR_CTL` and reads it back from `FAKE_CAR_STATE`.
+
+### Kept in step by hand
+
+No test compares these with each other, so a change to one means a change to all in its row.
+
+**Lists** that the backend and the app each hold (the contract is `docs/automations-protocol.md`):
+
+| Values | Backend | App (`apps/automations/`) | Elsewhere |
+|---|---|---|---|
+| `rollerRemap.acceleration` | `LEVELS` in `lib/roller-remap.js` | `ACCEL_LEVELS` in `src/view.js` | `native/automations/src/accel.h`, `test/fake-helper.js`, `visit/roller-test.sh` |
+| `easyExit.exitMode` | `EXIT_MODES` in `lib/easy-exit.js` | `EXIT_MODES` in `src/view.js` | |
+| `easyExit.moveBack` | `MOVE_BACK` in `lib/easy-exit/core.js` | `MOVE_BACKS` in `src/view.js` | |
+| `rollerRemap.status` | `lib/roller-remap.js` (`status`), `master-off` in `lib/backend.js` | `STATUS_TEXT` in `src/view.js` | |
+| `easyExit.status` and the `detail` texts of `blocked` and `out` | `status` in `lib/easy-exit/core.js`; `comfort`, `off`, `error` in `lib/easy-exit.js` | `EASY_EXIT_TEXT`, `EASY_EXIT_DETAIL` in `src/view.js` | |
+
+The app sends a drop-down's pick by its row number, so its three setting lists must also be in the order of the items in
+`package/rhmiData/uiDescriptions/ID7/uiDescription.json`. The backend's order doesn't matter.
+
+**Stand-ins for the car** (or for its helper). The first three are in this repo, the last two in the workspace:
+
+| Stand-in | Plays | Used by |
+|---|---|---|
+| `test/easy-exit/sim-car.js` | the signals, the gateway and the seat, in virtual time, behind the helper's line protocol | the core and random tests |
+| `test/fake-car-helper.js` | the helper process, around the same `SimCar` | `test/test.js` |
+| `native/automations/test/fake_car.cpp` | the SOME/IP services, for the real helper (no seat model) | `native/automations/test/easy_exit_test.sh` |
+| `bench/car.js` | the signals, the gateway and the seat, behind `hmictl serve`'s lines | the workspace bench (Comfort and this backend) |
+| `bench/fake-easy-exit-helper.js` | the helper process, from its line protocol to `hmictl serve`'s lines | the workspace bench |
+
+- A newly measured signal layout, gateway frame or seat timing goes into `sim-car.js` and `bench/car.js`; a layout or
+  frame that `fake_car.cpp` sends goes there too.
+- A change to the helper's line protocol goes into the real helper (`native/automations/src/easy_exit_helper.cpp`),
+  `lib/easy-exit/protocol.js`, `sim-car.js` (so `fake-car-helper.js` has it) and `bench/fake-easy-exit-helper.js`.
 
 ```
 sh test/guard_test.sh       # preload/guard.sh on a fake root: boot (strikes, flag file, merged preloads) and check
@@ -244,5 +276,6 @@ copied to the unit first.
 
 ## Status
 
-Hand-installed once for the first car test (visit 4, 2026-12-13) and removed the same day. The Store install
-(issue 11 in the workspace) is bench-tested (`bench/store-sim.js`) and planned for visit 5.
+Hand-installed once for the first car test (visit 4, 2026-12-13) and removed the same day. Installed from the Store at
+visit 5 (2026-12-14, the roller remap). Easy exit (0.2.0) is bench-tested only; its first car run is the workspace's
+easy exit ticket 11.

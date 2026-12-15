@@ -1,6 +1,6 @@
 # Automations: app ↔ backend protocol
 
-The contract between the **Automations app** (`apps/automations/`, the iDrive UI) and the **Automations backend** (`tools/automations/`, a root service). Both sides code against this file. Change it only together with both sides and their tests.
+The contract between the **Automations app** (`apps/automations/`, the iDrive UI) and the **Automations backend** (`tools/automations/`, a root service). Both sides code against this file. Change it only together with both sides and their tests (the lists that repeat its values, and the stand-ins for the car: `tools/automations/README.md`, "Kept in step by hand").
 
 ## Transport
 
@@ -126,7 +126,7 @@ below hold for every feature alike, and a new feature adds its own key and its o
 - **Off:** stops every feature's process (the roller helper; easy exit's car helper once a running seat move has been STOPped), waits until all have stopped, then creates the flag file **`/var/opt/automations/hook-disabled`** (atomically; synced). The loaded hook passes everything on, because the helper is stopped.
 - **On:** removes the flag file, starts the features that are enabled. If the hook isn't loaded yet, `rollerRemap` reports `no-hook` until the next head-unit start.
 - **Whether the hook loads at boot** depends on how it was installed:
-  - **From the Store** (the hook is the preload tool `automations-hook` of `mgu-repo.json`): the Store's own boot guard loads it whenever it is installed and its strikes allow; the flag file plays no part. Removing the hook in the Store takes it out at the next start.
+  - **From the Store** (the hook is the preload tool `automations-roller-hook` of `mgu-repo.json`): the Store's own boot guard loads it whenever it is installed and its strikes allow; the flag file plays no part. Removing the hook in the Store takes it out at the next start.
   - **The hand install** (`tools/automations/visit/`, visit 4 only): its guard (`tools/automations/preload/guard.sh boot`) leaves the hook out while the flag file exists.
 - A feature switched off leaves the hook loaded (switching it on again needs no restart).
 

@@ -47,7 +47,7 @@ On the Mac, with Docker (colima) running:
 ./build.sh          # build/libroller-remap-hook.so, build/roller-remap-helper, build/easy-exit-helper
 ./build.sh test-easy-exit  # only easy exit's helper and its test (quicker)
 ./build.sh test     # plus every test, then check-prebuilt
-./build.sh prebuilt # rebuild and commit-ready: copies both binaries to the prebuilt folders, writes SHA256SUMS
+./build.sh prebuilt # rebuild and commit-ready: copies all three binaries to the prebuilt folders, writes SHA256SUMS
 ./build.sh check-prebuilt  # a fresh build must match the committed binaries and SHA256SUMS
 ```
 
@@ -86,7 +86,7 @@ Tests (`make test`):
 `easy-exit-helper`: bench-tested only (2026-12-15, `easy_exit_test.sh` 39/39); not yet run on the car (easy exit's
 ticket 11, shadow mode, is its first car run).
 
-Bench-tested (2026-12-12: 117/117 checks pass, plus `check-prebuilt`; 2026-12-14, levels off/low/medium: 121/121). Car-tested once by hand at visit 4
+Bench-tested (2026-12-12: 117/117 checks pass, plus `check-prebuilt`; 2026-12-14, levels off/low/medium: 121/121; 2026-12-15, with easy exit's helper: 160/160). Car-tested once by hand at visit 4
 (2026-12-13): the hook loaded beside inputgate and the roller stepped the volume 1:1; acceleration was added after.
-Installing through the mgu-store (`../../mgu-repo.json`, issue 11 in the workspace) is bench-tested and planned for
-visit 5; the hand install (`tools/automations/preload/`, `tools/automations/visit/`) is kept as files only.
+Installing through the mgu-store (`../../mgu-repo.json`, issue 11 in the workspace) was used at visit 5
+(2026-12-14), with the acceleration; the hand install (`tools/automations/preload/`, `tools/automations/visit/`) is kept as files only.

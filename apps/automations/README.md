@@ -1,10 +1,11 @@
 # Automations (iDrive app)
 
-The iDrive front end of Automations: a native BMW list page (title bar, section header, checkbox row, status line), drawn by the HMI from an RHMI UI description, in the style of "Maps on cluster". It has a master switch and one setting:
+The iDrive front end of Automations: a native BMW list page (title bar, section header, checkbox row, status line), drawn by the HMI from an RHMI UI description, in the style of "Maps on cluster". It has a master switch, the steering wheel's settings, and a second page for easy exit:
 
 - **Automations on**: the master switch. Off stops every automation at once, without uninstalling (the loaded HMI hook then passes everything on, so the car is stock right away; removing the hook in the Store takes it out of the HMI); the features keep their own settings.
 - **Steering wheel → Roller controls volume**: turns the roller-to-volume remap on or off.
 - **Steering wheel → Volume acceleration**: a drop-down, Off / Low / Medium (default): how much a fast roller spin multiplies the volume steps (a slow click is always one step). Medium is the level picked on the car at visit 5 (then called Low); Low is gentler. There is no High (0.1.6, with service 0.1.2).
+- **Easy exit** (0.2.0, with service 0.2.0): opens its own page: the driver's seat moves back when the car is switched off and returns when the driver is back. On/off with a status line, "Disabled with rear passengers", the exit position (Fixed or Automatic) and "Return even if the seat was moved".
 
 It is UI only. The work is done by the backend tool `automations` (`../../tools/automations/`), reached over `/run/automations/ctl.sock` as `../../docs/automations-protocol.md` specifies.
 
@@ -43,7 +44,7 @@ Master switch (first row; its status row shows only while `master.restartNeeded`
 | off, hook not loaded | unticked | (hidden) |
 
 "Easy exit" (a button row under the master switch) opens the **Easy exit page** (`ST_OnlineApps_AutomationsEasyExit`,
-the layout of the combined Automations UI prototype; more rows come with the later easy exit tickets). Its
+the layout of the combined Automations UI prototype). Its
 "Driver seat" checkbox switches `easyExit`, its status line says what easy exit is doing:
 
 | Backend (`easyExit.status`) | "Driver seat" | Status line |
