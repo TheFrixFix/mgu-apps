@@ -13,6 +13,7 @@
 //                      and sends its current values again (sim-car wake)
 //   h.run(t)           runs until time t
 //   h.settings(s)      a settings change now
+//   h.master(on)       the master switch now (the settings as they were)
 //   h.statuses         the distinct statuses the core reported, in order: 'ready', 'exiting', ...
 //   h.persists         every state the core asked to persist: { t, value }
 //   h.sent             every line the core sent: { t, line }
@@ -45,7 +46,8 @@ class Harness {
     this.wallShift = 0;
     this.observers = [];
     this.state = core.init(o.core);
-    this.input({ kind: 'settings', settings: Object.assign({ enabled: true }, o.settings), master: o.master !== false });
+    this.section = Object.assign({ enabled: true }, o.settings);
+    this.input({ kind: 'settings', settings: this.section, master: o.master !== false });
     this.input({ kind: 'helper', up: true });
   }
 
@@ -68,7 +70,13 @@ class Harness {
 
   observe(fn) { this.observers.push(fn); }
 
-  settings(s, master) { this.input({ kind: 'settings', settings: Object.assign({ enabled: true }, s), master: master !== false }); }
+  settings(s, master) {
+    this.section = Object.assign({ enabled: true }, s);
+    this.input({ kind: 'settings', settings: this.section, master: master !== false });
+  }
+
+  // The master switch alone: the feature's settings as they were.
+  master(on) { this.input({ kind: 'settings', settings: this.section, master: on }); }
 
   at(t, fn) { this.script.push({ t: t, fn: fn }); this.script.sort((a, b) => a.t - b.t); }
 
