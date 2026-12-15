@@ -1260,7 +1260,22 @@ test('easy exit shadow: real seat movement still shows through the offset; saveE
   assert.ok(Math.abs(startReal.SLV - realNow.SLV) <= 1, 'real movement showed through: ' + JSON.stringify(startReal) +
     ' vs ' + realNow.SLV);
   assertShadowHelperLines(t.b.requests());
-});
+  // the return finished: the virtual offset is reset to 0 before the state is saved
+  const afterReturn = JSON.parse(fs.readFileSync(t.b.eeShadowState, 'utf8'));
+  assert.deepStrictEqual(afterReturn.offset, { SLV: 0, SHV: 0, LNV: 0, SNV: 0 }, 'offset reset to 0: ' +
+    JSON.stringify(afterReturn.offset));
+  assert.ok(!afterReturn.core.sitting, 'no sitting position after the return');
+  // the next exit starts from the real seat (where it was actually moved to)
+  t.b.setCar({ cond: 0x0a });
+  await sleep(250);
+  t.b.setCar({ cond: COND_ENDING });
+  setTimeout(() => t.b.setCar({ cond: COND_RESIDING }), 240);
+  await waitFor(() => c.last().easyExit.status === 'out', 'the next exit is out', 10000);
+  const next = JSON.parse(fs.readFileSync(t.b.eeShadowState, 'utf8'));
+  assert.ok(next.core && next.core.sitting, 'the next exit saved its sitting position');
+  assert.ok(Math.abs(next.core.sitting.SLV - realNow.SLV) <= 1, 'next sitting is the real position: ' +
+    next.core.sitting.SLV + ' vs ' + realNow.SLV);
+}, 30000);
 
 test('easy exit shadow: an unwritable shadow log and a directory there never break the feature', async (t) => {
   fs.mkdirSync(path.join(t.dir, 'var'));

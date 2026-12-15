@@ -331,6 +331,9 @@ function createEasyExit(opts) {
   function persist(value, now) {
     try {
       if (shadowMode) {
+        if (!value || !value.sitting) {
+          if (shadowSt) shadowLib.resetOffset(shadowSt, now);
+        }
         const off = shadowSt ? shadowLib.offsetAt(shadowSt, now) : { SLV: 0, SHV: 0, LNV: 0, SNV: 0 };
         settingsLib.save(shadowStateFile, { core: value, offset: off });
         return;

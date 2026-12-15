@@ -284,7 +284,21 @@ function helperDown(st, now) {
   st.outputs = [];
 }
 
+// The core's saved state no longer has a sitting position (the return finished, or it was dropped): start afresh at
+// the real seat. Call only when no move runs.
+function resetOffset(st, now) {
+  advance(st, now);
+  P.AXES.forEach((a) => {
+    const ax = st.axes[a];
+    ax.offset = 0;
+    ax.t = now;
+    ax.motor = null;
+  });
+  st.actions = [];
+}
+
 module.exports = {
   DEFAULTS: DEFAULTS, classify: classify, init: init, send: send, take: take, wakeAt: wakeAt, offsetAt: offsetAt,
-  transformLine: transformLine, helperDown: helperDown, gatewayEventHex: gatewayEventHex, ALLOWED: ALLOWED,
+  transformLine: transformLine, helperDown: helperDown, resetOffset: resetOffset, gatewayEventHex: gatewayEventHex,
+  ALLOWED: ALLOWED,
 };
