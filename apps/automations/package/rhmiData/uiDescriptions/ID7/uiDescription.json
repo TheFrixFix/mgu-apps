@@ -520,6 +520,58 @@
               }
             }
           ]
+        },
+        "40": {
+          "type": "label",
+          "name": "autoEeHeadReturn",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Return",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "41": {
+          "type": "checkBox",
+          "name": "autoEeReturnIfMoved",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            },
+            "Enabled": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Return even if the seat was moved",
+                "type": "Text"
+              },
+              "eParam_RowSelected": {
+                "value": true,
+                "type": "Bool"
+              }
+            }
+          ]
         }
       }
     }

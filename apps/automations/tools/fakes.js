@@ -80,7 +80,7 @@ class FakeBackend extends EventEmitter {
             }
             this._send(sock, { ok: true, id: m.id });
             const patch = {};
-            ['exitMode', 'moveBack', 'saveAllAxes', 'rearBlock'].forEach((k) => { if (m[k] !== undefined) patch[k] = m[k]; });
+            ['exitMode', 'moveBack', 'saveAllAxes', 'rearBlock', 'returnIfMoved'].forEach((k) => { if (m[k] !== undefined) patch[k] = m[k]; });
             if (m.enabled !== undefined) Object.assign(patch, { enabled: m.enabled, status: m.enabled ? 'starting' : 'off', detail: '' });
             this.pushFeature('easyExit', patch);
         } else if (m.cmd === 'saveExitPosition') {

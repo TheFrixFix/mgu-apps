@@ -63,7 +63,8 @@ class BackendClient extends EventEmitter {
         return this._send({ cmd: 'set', id: this._nextId++, feature: 'rollerRemap', acceleration: level });
     }
 
-    /* Sends {"cmd":"set","feature":"easyExit",...fields} (exitMode, moveBack, saveAllAxes, rearBlock); its id, or null. */
+    /* Sends {"cmd":"set","feature":"easyExit",...fields} (exitMode, moveBack, saveAllAxes, rearBlock,
+     * returnIfMoved); its id, or null. */
     setEasyExit(fields) {
         return this._send(Object.assign({ cmd: 'set', id: this._nextId++, feature: 'easyExit' }, fields));
     }

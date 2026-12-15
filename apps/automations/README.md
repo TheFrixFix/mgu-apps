@@ -55,8 +55,9 @@ the layout of the combined Automations UI prototype; more rows come with the lat
 | `ready` | ticked | "Ready" |
 | `exiting` | ticked | "Moving out" |
 | `blocked` (`detail` `rear passenger`) | ticked | "Blocked: rear passenger" |
-| `out` | ticked | "Out"; "Out, stopped: rear passenger" with `detail` `rear passenger` |
+| `out` | ticked | "Out"; "Out, stopped: rear passenger" with `detail` `rear passenger`; "Out, returns at the next standstill" with that `detail` |
 | `returning` | ticked | "Returning" |
+| `fault` | ticked | "Fault: " and the backend's reason (`detail`), "Fault" without one |
 | `error` | ticked | "Not working" |
 | master off (`master-off`) | greyed, showing the kept setting | "Automations are off" |
 
@@ -91,6 +92,11 @@ The oap-sdk's drop-down can't be hidden, so the rows that don't apply are greyed
 
 Picks and presses send `{"cmd":"set","id":n,"feature":"easyExit","exitMode"|"moveBack"|"saveAllAxes":…}`; a pick on
 a greyed drop-down sends nothing and the backend's value is written back.
+
+Under a "Return" header (the spec's replacement for the prototype's "Move back when" rows), "Return even if the
+seat was moved" (a checkbox) shows `easyExit.returnIfMoved` (on by default) and a press sends
+`{"cmd":"set","id":n,"feature":"easyExit","returnIfMoved":<the opposite>}`; greyed with "Driver seat" (master off)
+and for a backend without `returnIfMoved` (older).
 
 Volume acceleration (a native drop-down, `LT_DropDownMenu_1Row_2Col3070` as in Waze on cluster; items Off, Low, Medium):
 
