@@ -96,7 +96,7 @@ check "check on a clean unit: ok to install (exit 0)" "[ \$(rc) = 0 ] && grep -q
 check "  ...shows the HMI's uid, inputgate, the lists and nsm_control" "grep -q 'uid 5000' '$T/out' && grep -q 'mgu-inputgate.so in its maps: yes' '$T/out' && grep -q 'hmi in \[Whitelist\]: yes' '$T/out' && grep -q '/usr/bin/nsm_control' '$T/out'" "$T/out"
 check "  ...writes nothing, never mounts" "snap | cmp -s - '$T/s0' && [ \$(calls mount) = 0 ]"
 vis install
-check "install without --go: dry run, lists the 26 writes, writes nothing" "[ \$(rc) = 0 ] && [ \$(grep -c -E '^  (mkdir|file|link) ' '$T/out') = 26 ] && snap | cmp -s - '$T/s0' && [ \$(calls mount) = 0 ]" "$T/out"
+check "install without --go: dry run, lists the 27 writes, writes nothing" "[ \$(rc) = 0 ] && [ \$(grep -c -E '^  (mkdir|file|link) ' '$T/out') = 27 ] && snap | cmp -s - '$T/s0' && [ \$(calls mount) = 0 ]" "$T/out"
 
 # ---- install
 vis install --go
@@ -106,8 +106,8 @@ check "  ...every file with its sha256 and mode, current -> versions/$VER" \
   "[ \"\$(readlink $R/var/opt/automations/current)\" = versions/$VER ] && [ \"\$(stat -c %a $R/var/opt/automations/versions/$VER/roller-remap-helper)\" = 755 ] && [ \"\$(stat -c %a $R/var/opt/automations/versions/$VER/lib/hook.js)\" = 644 ] && cmp -s $R/var/opt/automations/versions/$VER/guard.sh $V/../preload/guard.sh"
 check "  ...the two units and the hmi drop-in, byte for byte" \
   "cmp -s $R/etc/systemd/system/automations-hook-guard.service $V/../preload/automations-hook-guard.service && cmp -s $R/etc/systemd/system/automations-hook-check.service $V/../preload/automations-hook-check.service && cmp -s $R/etc/systemd/system/hmi.service.d/zzz-automations-hook.conf $V/../preload/hmi.service.d-zzz-automations-hook.conf"
-check "  ...nothing else changed: 26 new entries in the file list, and 3 parent folders' times" \
-  "[ \$(awk 'NR==FNR{a[\$0];next} !(\$0 in a)' '$T/s0' '$T/s1' | wc -l) -eq 29 ] && [ \"\$(awk 'NR==FNR{a[\$0];next} !(\$0 in a)' '$T/s1' '$T/s0' | awk '{print \$NF}' | tr '\\n' ' ')\" = 'etc/systemd/system etc/systemd/system/hmi.service.d var/opt ' ]"
+check "  ...nothing else changed: 27 new entries in the file list, and 3 parent folders' times" \
+  "[ \$(awk 'NR==FNR{a[\$0];next} !(\$0 in a)' '$T/s0' '$T/s1' | wc -l) -eq 30 ] && [ \"\$(awk 'NR==FNR{a[\$0];next} !(\$0 in a)' '$T/s1' '$T/s0' | awk '{print \$NF}' | tr '\\n' ' ')\" = 'etc/systemd/system etc/systemd/system/hmi.service.d var/opt ' ]"
 check "  .../ remounted rw then ro, once each, and read-only now" "[ \"\$(grep mount '$CALLS' | tr '\n' ,)\" = 'mount -o remount,rw /,mount -o remount,ro /,' ] && rootro"
 check "  ...no systemctl but read-only queries (no daemon-reload, start, stop)" "! grep -v -E '^systemctl (is-active|--version)' '$CALLS' | grep -q systemctl"
 check "  ...no temp files left" "! find '$R' -name '*.tmp-*' | grep -q ."
