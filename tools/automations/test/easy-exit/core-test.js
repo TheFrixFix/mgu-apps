@@ -434,6 +434,21 @@ test('Fault: two failed tries and then a good one is no Fault; the count starts 
   assert.ok(Math.abs(h.seat().SLV - 32800) <= TOLERANCE, 'out: ' + h.seat().SLV);
 });
 
+test('a return that must go rearward waits while the rear-left belt is buckled ("Disabled with rear passengers" ' +
+  'on), and finishes once it is unbuckled', () => {
+  const h = outReady();
+  h.at(13000, () => h.car.seatSwitch('SLV', 1, h.t, 8000));                 // while out: forward of where they sat
+  h.at(22000, () => h.car.set({ beltRL: 1 }, h.t));
+  h.at(25000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.at(35000, () => h.car.set({ beltRL: 0 }, h.t));
+  h.run(34999);
+  assert.ok(jobsSent(h).every((j) => j.t < 22000 || !(j.axis === 'SLV' && j.dir === 2)), 'no rearward job');
+  assert.strictEqual(h.status.split(':')[0], 'out');
+  h.run(50000);
+  assert.ok(Math.abs(h.seat().SLV - 33000) <= TOLERANCE, 'returned to 33000: ' + h.seat().SLV);
+  assert.strictEqual(h.status, 'ready');
+});
+
 test('no fixed wait after the start (seat-comfort issue 03): the return\'s first motor job goes within 0.8 s of the ' +
   'switch-on or the buckle', () => {
   [(h) => h.car.set({ cond: READY }, h.t), (h) => h.car.set({ beltDR: 1 }, h.t)].forEach((fn, i) => {

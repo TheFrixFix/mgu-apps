@@ -128,7 +128,7 @@ function step(prev, input) {
   const out = { helper: [], persist: undefined, status: null, log: [], wakeAt: null, saved: [] };
   const ctx = { now: input.mono, wall: input.wall, out: out, log: (t) => out.log.push(t) };
   // asked before every rearward motor job (motion.js): the car as heard at that moment
-  ctx.mayRearward = () => isStanding(s, ctx);
+  ctx.mayRearward = () => mayRearward(s, ctx);
   wakeCheck(s, ctx);
   guard(s, ctx);
 
@@ -151,13 +151,21 @@ function step(prev, input) {
   return { state: s, out: out };
 }
 
-// Out with the rearward rest of a return left (D17): it runs at the next standstill, the driver's door shut.
+// Out with the rearward rest of a return left (D17): it runs at the next standstill (and the rear-left seat free),
+// the driver's door shut.
 function resume(s, ctx) {
   if (s.phase !== 'out') s.resume = false;
-  if (!s.resume || s.motion || !linkReady(s) || !isStanding(s, ctx) || !signals.doorShut(s.car)) return;
+  if (!s.resume || s.motion || !linkReady(s) || !mayRearward(s, ctx) || !signals.doorShut(s.car)) return;
   s.resume = false;
   ctx.log('standing again: the rest of the return');
   startReturn(s, ctx);
+}
+
+// A rearward fore-aft drive is allowed only while the car stands and, with "Disabled with rear passengers" on, the
+// rear-left belt is heard unbuckled (spec: "no rearward move unless standing and not rear-blocked"). The return
+// holds a rearward drive otherwise, and finishes it when both hold again.
+function mayRearward(s, ctx) {
+  return isStanding(s, ctx) && !(rearBlock(s.settings) && !signals.rearLeftFree(s.car));
 }
 
 function isStanding(s, ctx) { return signals.standing(s.car, ctx.now, s.automatic); }
@@ -165,8 +173,9 @@ function isStanding(s, ctx) { return signals.standing(s.car, ctx.now, s.automati
 // The standing check while a move runs (D13, D17): the exit stops when the car no longer stands; the return goes
 // on, but never rearward (motion.js holds the rearward fore-aft drive and STOPs it if it runs).
 function guard(s, ctx) {
-  if (!s.motion || isStanding(s, ctx)) return;
+  if (!s.motion || mayRearward(s, ctx)) return;
   if (s.phase === 'exiting') {
+    if (isStanding(s, ctx)) return;   // the rear passenger: rearCheck stops the exit
     if (!s.motion.failed) ctx.log('not standing during the exit: stop');
     motion.abort(s.motion, s.link, ctx, 'not standing');
   } else if (s.phase === 'returning') {
@@ -427,7 +436,7 @@ function moveDone(s, ctx, r) {
       movedOut(s, ctx, r.pos);
       if (r.held.length && !r.aborted) {
         // D17: the rest at the next standstill (with the door shut), without a new return event
-        ctx.log('not standing: the rearward rest of the return waits for the next standstill');
+        ctx.log('not standing (or a rear passenger): the rearward rest of the return waits for the next standstill');
         s.resume = true;
       }
     }
