@@ -16,7 +16,8 @@
  * Easy exit: an "Easy exit" row under the master switch opens the Easy exit
  * page (container 2, ST_OnlineApps_AutomationsEasyExit): its "Driver seat"
  * checkbox switches easyExit, and a status line under it says what easy exit
- * is doing (Ready, Moving out, Out, ...). Under an "Exit position" header:
+ * is doing (Ready, Moving out, Out, Blocked: rear passenger, ...). Under it,
+ * "Disabled with rear passengers" sends rearBlock. Under an "Exit position" header:
  * the "Exit position" drop-down (Fixed, Automatic) sends exitMode; in Fixed,
  * "Save current position as exit position" sends {"cmd":"saveExitPosition"}
  * and the line under it says what is saved (or why a save was refused), and
@@ -39,7 +40,7 @@ const OnlineApp = require('oap-sdk/src/core/OnlineApp.js');
 const logging = require('oap-sdk/src/logging/logging');
 const { BackendClient } = require('./backend_client.js');
 const filelog = require('./filelog.js');
-const { rollerView, masterView, accelView, easyExitView, exitPositionView, ACCEL_LEVELS, EXIT_MODES, MOVE_BACKS } = require('./view.js');
+const { rollerView, masterView, accelView, easyExitView, rearBlockView, exitPositionView, ACCEL_LEVELS, EXIT_MODES, MOVE_BACKS } = require('./view.js');
 
 const logger = logging.getSDKLogger();
 
@@ -57,6 +58,7 @@ const EE_MODE_NAME = 'autoEeMode';
 const EE_SAVE_NAME = 'autoEeSave';
 const EE_SAVED_NAME = 'autoEeSaved';
 const EE_ALL_NAME = 'autoEeAllAxes';
+const EE_REAR_NAME = 'autoEeRearBlock';
 const EE_BACK_NAME = 'autoEeMoveBack';
 const FEATURE = 'rollerRemap';
 const PRESS_DEDUPE_MS = 400;
@@ -143,7 +145,7 @@ class AutomationsApp extends OnlineApp {
         this._state = rhmi.getByName(STATE_NAME);
         this._eeState = rhmi.getByName(EE_STATE_NAME);
         const names = [MASTER_NAME, MASTER_STATUS_NAME, ROLLER_NAME, STATUS_NAME, ACCEL_NAME, EE_BUTTON_NAME, EE_NAME,
-            EE_STATUS_NAME, EE_MODE_NAME, EE_SAVE_NAME, EE_SAVED_NAME, EE_ALL_NAME, EE_BACK_NAME];
+            EE_STATUS_NAME, EE_MODE_NAME, EE_SAVE_NAME, EE_SAVED_NAME, EE_ALL_NAME, EE_BACK_NAME, EE_REAR_NAME];
         names.forEach((name) => { this._components[name] = rhmi.getByName(name); });
         if (!this._state || !this._eeState || names.some((name) => !this._components[name])) {
             return Promise.reject(new Error('uiDescription lacks the Automations page'));
@@ -175,6 +177,7 @@ class AutomationsApp extends OnlineApp {
         buttons[EE_BUTTON_NAME] = () => this._openEasyExit();
         buttons[EE_SAVE_NAME] = () => this._onSave();
         buttons[EE_ALL_NAME] = () => this._onAllAxes();
+        buttons[EE_REAR_NAME] = () => this._onRearBlock();
         const buttonById = {};
         Object.keys(buttons).forEach((name) => {
             this._components[name].on('action', buttons[name]);
@@ -331,6 +334,20 @@ class AutomationsApp extends OnlineApp {
         logger.info(`set easyExit saveAllAxes ${!view.checked} (id ${id})`);
     }
 
+    _onRearBlock() {
+        if (!this._fresh(EE_REAR_NAME)) {
+            return;
+        }
+        delete this._written[`${EE_REAR_NAME}:checked`];
+        const view = rearBlockView(this._client.state);
+        if (!view.available) {
+            this._render();
+            return;
+        }
+        const id = this._client.setEasyExit({ rearBlock: !view.checked });
+        logger.info(`set easyExit rearBlock ${!view.checked} (id ${id})`);
+    }
+
     _onSave() {
         if (!this._fresh(EE_SAVE_NAME) || !exitPositionView(this._client.state, this._saveError).save.available) {
             return;
@@ -359,6 +376,10 @@ class AutomationsApp extends OnlineApp {
         this._renderBox(ROLLER_NAME, STATUS_NAME, rollerView(state));
         this._renderAccel(accelView(state));
         this._renderBox(EE_NAME, EE_STATUS_NAME, easyExitView(state));
+        const rear = rearBlockView(state);
+        const rearBox = this._components[EE_REAR_NAME];
+        this._renderEnabled(EE_REAR_NAME, rear.available);
+        this._write(`${EE_REAR_NAME}:checked`, rear.checked, (v) => rearBox.setValue(0, 'eParam_RowSelected', v, 'Bool'));
         const ep = exitPositionView(state, this._saveError);
         this._renderDropDown(EE_MODE_NAME, ep.mode);
         this._renderDropDown(EE_BACK_NAME, ep.moveBack);

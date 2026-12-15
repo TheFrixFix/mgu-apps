@@ -302,6 +302,36 @@
           ]
         },
         "33": {
+          "type": "checkBox",
+          "name": "autoEeRearBlock",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            },
+            "Enabled": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Disabled with rear passengers",
+                "type": "Text"
+              },
+              "eParam_RowSelected": {
+                "value": true,
+                "type": "Bool"
+              }
+            }
+          ]
+        },
+        "34": {
           "type": "label",
           "name": "autoEeHeadPosition",
           "properties": {
@@ -323,7 +353,7 @@
             }
           ]
         },
-        "34": {
+        "35": {
           "type": "dropDownMenu",
           "name": "autoEeMode",
           "properties": {
@@ -365,7 +395,7 @@
             }
           ]
         },
-        "35": {
+        "36": {
           "type": "button",
           "name": "autoEeSave",
           "properties": {
@@ -391,7 +421,7 @@
             }
           ]
         },
-        "36": {
+        "37": {
           "type": "label",
           "name": "autoEeSaved",
           "properties": {
@@ -413,7 +443,7 @@
             }
           ]
         },
-        "37": {
+        "38": {
           "type": "checkBox",
           "name": "autoEeAllAxes",
           "properties": {
@@ -443,7 +473,7 @@
             }
           ]
         },
-        "38": {
+        "39": {
           "type": "dropDownMenu",
           "name": "autoEeMoveBack",
           "properties": {
