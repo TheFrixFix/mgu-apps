@@ -208,6 +208,125 @@ test('exit: losing standing during the exit (out of P, rolling, or the gear gone
   });
 });
 
+test('seat switch during the exit (fore-aft against the move, or another axis): the seat stops at once, Out, the ' +
+  'sitting position kept', () => {
+  [{ axis: 'SLV', dir: 1 }, { axis: 'SHV', dir: 2 }].forEach((c) => {
+    const h = standingInP();
+    switchOffAt(h, 1000);
+    h.at(2500, () => h.car.seatSwitch(c.axis, c.dir, h.t, 1500));
+    h.run(15000);
+    const stop = stopAfter(h, 2500);
+    assert.ok(stop && stop.t - 2500 <= 700, c.axis + ': STOP at once (' + (stop && stop.t - 2500) + ' ms)');
+    assert.strictEqual(h.status, 'out', c.axis);
+    assert.strictEqual(h.persists[0].value.sitting.SLV, 33000, c.axis + ': the sitting position kept');
+    assert.ok(h.car.jobs.filter((j) => j.dir !== 0).every((j) => j.t < 2500 + 700), c.axis + ': no motor job after it');
+    assert.ok(h.logs.some((l) => /seat switch/.test(l)), h.logs.join('\n'));
+  });
+});
+
+// Out with the seat 200 back; the driver back in (door shut, unbuckled) at 20 s, ready for a buckle to return it.
+function outReady(opts) {
+  const h = standingInPBuckled(opts);
+  outAndBackIn(h);
+  return h;
+}
+
+test('interrupted return (the driver\'s door opens): the seat stops at once, Out; the next buckle returns it to ' +
+  'the original sitting position', () => {
+  const h = outReady();
+  h.at(25000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.at(26500, () => h.car.set({ doorDR: 1 }, h.t));
+  h.run(30000);
+  const stop = stopAfter(h, 26500);
+  assert.ok(stop && stop.t - 26500 <= 300, 'STOP within a round trip (' + (stop && stop.t - 26500) + ' ms)');
+  assert.strictEqual(h.status, 'out');
+  assert.ok(33000 - h.seat().SLV > 20, 'stopped short: ' + h.seat().SLV);
+  h.at(31000, () => h.car.set({ doorDR: 0 }, h.t));
+  h.at(32000, () => h.car.set({ beltDR: 0 }, h.t));
+  h.run(40000);
+  assert.ok(h.car.jobs.every((j) => j.t < 30000), 'shutting the door alone returns nothing');
+  h.at(41000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(50000);
+  assert.ok(Math.abs(h.seat().SLV - 33000) <= TOLERANCE, 'returned to 33000: ' + h.seat().SLV);
+  assert.strictEqual(h.status, 'ready');
+  assertMotorsStopped(h);
+});
+
+test('seat switch during the return, "Return even if the seat was moved" on (default): the seat stops, Out, the ' +
+  'sitting position kept; the next buckle returns it there', () => {
+  const h = outReady();
+  h.at(25000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.at(26500, () => h.car.seatSwitch('SHV', 1, h.t, 1000));
+  h.run(30000);
+  const stop = stopAfter(h, 26500);
+  assert.ok(stop && stop.t - 26500 <= 700, 'STOP at once (' + (stop && stop.t - 26500) + ' ms)');
+  assert.strictEqual(h.status, 'out');
+  h.at(31000, () => h.car.set({ beltDR: 0 }, h.t));
+  h.at(32000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(45000);
+  assert.ok(Math.abs(h.seat().SLV - 33000) <= TOLERANCE, 'returned to 33000: ' + h.seat().SLV);
+  assert.strictEqual(h.status, 'ready');
+});
+
+test('seat switch during the return, "Return even if the seat was moved" off: the seat stops and stays; the ' +
+  'sitting position is dropped (persisted)', () => {
+  const h = outReady({ settings: { returnIfMoved: false } });
+  h.at(25000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.at(26500, () => h.car.seatSwitch('SHV', 1, h.t, 1000));
+  h.at(31000, () => h.car.set({ beltDR: 0 }, h.t));
+  h.at(32000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(45000);
+  assert.strictEqual(h.status, 'ready');
+  assert.ok(h.car.jobs.filter((j) => j.dir !== 0).every((j) => j.t < 27500), 'nothing returns after it');
+  assert.deepStrictEqual(h.persists.map((p) => p.value), [h.persists[0].value, { automatic: true }], 'dropped');
+});
+
+test('seat moved while Out (the seat switch), "Return even if the seat was moved" off: the next buckle returns ' +
+  'nothing, the sitting position is dropped (persisted); on (default): it returns', () => {
+  [true, false].forEach((on) => {
+    const h = outReady({ settings: { returnIfMoved: on } });
+    h.at(15000, () => h.car.seatSwitch('SLV', 1, h.t, 2000));      // ~90 counts forward
+    h.at(25000, () => h.car.set({ beltDR: 1 }, h.t));
+    h.run(24000);
+    const moved = h.seat().SLV;
+    h.run(40000);
+    assert.strictEqual(h.status, 'ready', String(on));
+    if (on) {
+      assert.ok(Math.abs(h.seat().SLV - 33000) <= TOLERANCE, 'returned to 33000: ' + h.seat().SLV);
+    } else {
+      assert.ok(h.car.jobs.filter((j) => j.t >= 25000).every((j) => j.dir === 0), 'no motor job');
+      assert.strictEqual(h.seat().SLV, moved, 'stays where it was put');
+      assert.deepStrictEqual(h.persists.map((p) => p.value).slice(-1), [{ automatic: true }], 'dropped');
+      assert.ok(h.logs.some((l) => /moved while out/.test(l)), h.logs.join('\n'));
+    }
+  });
+});
+
+test('fold while Out (Comfort\'s bug 019) does not cancel the return, even with "Return even if the seat was ' +
+  'moved" off: the seat drives forward and back by itself, or (visit 3) to where the driver sat with the height ' +
+  'still out; the buckle brings every axis back', () => {
+  const exit = { exitMode: 'fixed', exitPosition: { SLV: 32800, SHV: 32900 }, returnIfMoved: false };
+  ['forward and back', 'to the sitting position'].forEach((kind) => {
+    const h = outReady({ settings: exit });
+    h.run(14000);
+    const out = h.seat();
+    assert.ok(Math.abs(out.SLV - 32800) <= TOLERANCE && Math.abs(out.SHV - 32900) <= TOLERANCE, 'out: ' + JSON.stringify(out));
+    h.at(14000, () => {
+      if (kind === 'to the sitting position') { h.car.driveTo('SLV', 33000, h.t); return; }
+      const end = h.car.driveTo('SLV', 37000, h.t);
+      h.at(end + 3000, () => h.car.driveTo('SLV', out.SLV, h.t));
+    });
+    h.at(25000 + 200000, () => h.car.set({ beltDR: 1 }, h.t));
+    h.run(25000 + 200000 - 1);
+    assert.ok(h.car.jobs.every((j) => j.t < 14000), kind + ': the fold moves nothing of ours');
+    h.run(25000 + 220000);
+    const back = h.seat();
+    assert.ok(Math.abs(back.SLV - 33000) <= TOLERANCE && Math.abs(back.SHV - 32700) <= TOLERANCE,
+      kind + ': back where the driver sat: ' + JSON.stringify(back));
+    assert.strictEqual(h.status, 'ready', kind);
+  });
+});
+
 // --- the return (ticket 03) -------------------------------------------------------------------------------------
 
 // The driver switches off in P (the seat goes out), gets out (door open, belt off), back in (door shut).

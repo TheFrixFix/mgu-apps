@@ -48,6 +48,9 @@ const DEFAULT_MOVE_BACK = 'medium';
 // unit sleeps (workspace car-docs/head-unit.md, "Clocks across a sleep"). A wall clock set by hand or by the car
 // looks the same; it only makes the readings stale, the safe side.
 const WAKE_JUMP_MS = 1000;
+// An axis further than this from both where the exit left it and where the driver sat has been moved while out
+// (D14, D22): the seat switch, a memory recall or someone else. The fold returns exactly (car-docs/vehicle-signals.md)
+const MOVED_COUNTS = 10;
 
 function validPosition(p) {
   return !!p && typeof p === 'object' && P.AXES.every((a) => p[a] === undefined ||
@@ -241,6 +244,12 @@ function onEdge(s, ctx, e) {
     motion.abort(s.motion, s.link, ctx, 'switched on');
     return;
   }
+  if (e.type === 'door-opened' && s.phase === 'returning' && s.motion) {
+    // Returning -> Out (D21): stop until the next return event
+    ctx.log('the driver\'s door opened during the return: stop');
+    motion.abort(s.motion, s.link, ctx, 'door open');
+    return;
+  }
   if (e.type === 'buckled' || e.type === 'switched-on') { onReturnEvent(s, ctx, e); return; }
   if (e.type !== 'switched-off') return;
   if (s.phase !== 'idle' || !linkReady(s) || s.motion) return;
@@ -274,11 +283,47 @@ function onReturnEvent(s, ctx, e) {
   if (e.type === 'switched-on' && e.remote) { ctx.log(what + ' during a remote start: no return'); return; }
   if (!signals.doorShut(s.car)) { ctx.log(what + ', the driver\'s door not shut: no return'); return; }
   ctx.log(what + ', door shut: return');
+  startReturn(s, ctx);
+}
+
+// The return to the sitting position. With "Return even if the seat was moved" off (D14, D22), checked as it is
+// about to start: an axis that is neither where the exit left it nor where the driver sat has been moved while
+// out, and nothing moves. A fold returns to one of the two (car-docs/vehicle-signals.md: exactly back, or after
+// an exit to the fore-aft position from before it; Comfort's bug 019), so it never cancels the return.
+function startReturn(s, ctx) {
   s.phase = 'returning';
   const targets = {};
+  let only = null;
+  if (!returnIfMoved(s) && s.out) {
+    only = { at: {}, counts: MOVED_COUNTS };
+    P.AXES.forEach((a) => { if (s.sitting[a] !== undefined && s.out[a] !== undefined) only.at[a] = [s.out[a], s.sitting[a]]; });
+  }
   P.AXES.forEach((a) => { if (s.sitting[a] !== undefined) targets[a] = { to: s.sitting[a] }; });
-  s.motion = motion.start(s.link, ctx, targets, s.opts.motion, s.learned);
+  s.motion = motion.start(s.link, ctx, targets, s.opts.motion, s.learned, only);
   s.moving = 'return';
+}
+
+function returnIfMoved(s) { return s.settings.returnIfMoved !== false; }
+
+function dropSitting(s, ctx) {
+  s.phase = 'idle';
+  s.sitting = null;
+  s.out = null;
+  ctx.out.persist = toSave(s);
+}
+
+// Where a stopped return left the seat becomes the out position (persisted when it changed), so that "moved while
+// out" (D14) later compares with where we left it.
+function movedOut(s, ctx, pos) {
+  const out = Object.assign({}, s.out);
+  let changed = false;
+  Object.keys(pos).forEach((a) => {
+    if (out[a] === undefined || Math.abs(out[a] - pos[a]) > MOVED_COUNTS) changed = true;
+    out[a] = pos[a];
+  });
+  if (!changed) return;
+  s.out = out;
+  ctx.out.persist = toSave(s);
 }
 
 function moveDone(s, ctx, r) {
@@ -289,14 +334,23 @@ function moveDone(s, ctx, r) {
   ctx.log('move ' + (r.ok ? 'done' : 'failed: ' + r.why) + ' at ' + JSON.stringify(r.pos));
   if (moving === 'return') {
     if (s.phase !== 'returning') return;     // stopped (disabled): the sitting position is kept
-    if (r.ok) {
+    if (r.notAt) {
+      // Out -> Idle (D14, D22): moved while out, "return even if the seat was moved" off
+      ctx.log('the seat was moved while out, "return even if the seat was moved" off: stays');
+      dropSitting(s, ctx);
+    } else if (r.ok && !r.held.length) {
       // Returning -> Idle: the sitting position is used up
-      s.phase = 'idle';
-      s.sitting = null;
-      s.out = null;
-      ctx.out.persist = toSave(s);
+      ctx.log('returned');
+      dropSitting(s, ctx);
+    } else if (r.switched && !returnIfMoved(s)) {
+      // Returning -> Idle (D21, D22): the driver took over and the seat stays where they put it
+      ctx.log('the seat switch during the return, "return even if the seat was moved" off: stays');
+      dropSitting(s, ctx);
     } else {
-      s.phase = 'out';   // keeps the sitting position: the next return event tries again (ticket 06: Fault)
+      // Returning -> Out: the door opened, the seat switch, or the car no longer stands with only rearward drives
+      // left; the sitting position is kept, the out position is where the seat stopped
+      s.phase = 'out';
+      movedOut(s, ctx, r.pos);
     }
     return;
   }

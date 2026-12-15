@@ -8,7 +8,7 @@
 // Edges (what the state machine reacts to): switched-off, switched-on (into ready to drive or driving from any
 // other heard condition: a condition first heard as on is no edge; remote: true while the remote start is active
 // or not heard yet, D28), buckled (the driver's belt from heard unbuckled to buckled: a belt first heard buckled is
-// no edge). Remote start: the car's "remote start active"
+// no edge), door-opened (the driver's door heard open, after anything else). Remote start: the car's "remote start active"
 // (statusEngineRunParkFunction, byte 5 of the park functions = 2); the condition stays standby during one.
 'use strict';
 
@@ -68,7 +68,9 @@ function onEvent(car, ev, now) {
     car.beltDR = ok ? b[2] & 3 : null;
     if (prev === BELT_UNBUCKLED && car.beltDR === BELT_BUCKLED) edges.push({ type: 'buckled' });
   } else if (ev.key === P.EV.door && b.length >= 3) {
+    const prev = car.doorDR;
     car.doorDR = b[2] === 0 ? 'shut' : b[2] === 1 ? 'open' : null;
+    if (prev !== 'open' && car.doorDR === 'open') edges.push({ type: 'door-opened' });
   } else if (ev.key === P.EV.remote && b.length >= 6) {
     car.remoteStart = b[5] === REMOTE_START_ACTIVE;
   }

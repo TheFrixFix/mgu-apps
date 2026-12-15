@@ -29,7 +29,12 @@
 // alive counter as the car sends them), the doors every 5 s and on change, remote start ("remote start active" in
 // the park functions) on change.
 // opts.quiet: signals the car does not send by itself (a recording replayed beside it sends them): ['cond', ...].
-// Not modelled yet: the seat switch (06).
+// The seat switch and the seat's own fold move: the module drives an axis without a job from us, and a job or
+// STOP for that axis does nothing until it ends (the switch overrides a diagnostic job). No signal reaches the head
+// unit (workspace notes: the seat-switch status event sends nothing on this car); only the positions show it.
+//   car.seatSwitch(axis, dir, t, ms)   the driver holds the switch: axis driven in dir (1 plus, 2 minus) for ms
+//   car.driveTo(axis, to, t) -> end    the module drives axis to `to` by itself (a fold and its return): the time
+//                                      it gets there
 'use strict';
 
 const P = require('../../lib/easy-exit/protocol');
@@ -212,11 +217,31 @@ class SimCar {
     if (m && m.until <= t) { this.base[axis] = this.posOf(axis, t); this.motor[axis] = null; }
   }
 
+  // The seat switch held (or the module's own move): axis driven in dir from t for ms, whatever we send.
+  seatSwitch(axis, dir, t, ms) {
+    this.settle(axis, t);
+    this.base[axis] = this.posOf(axis, t);
+    this.motor[axis] = { dir: dir, from: t, until: t + ms, manual: true };
+    this.manualMoves = (this.manualMoves || 0) + 1;
+    this.countMotors();
+  }
+
+  driveTo(axis, to, t) {
+    this.settle(axis, t);
+    const at = this.posOf(axis, t);
+    const dir = to > at ? P.PLUS : P.MINUS;
+    const ms = Math.abs(to - at) / this.rate(axis, dir) * 1000;
+    this.seatSwitch(axis, dir, t, ms);
+    return t + ms;
+  }
+
   // The module acts on a motor job (dir 1/2) or a STOP (dir 0) at t.
   act(axis, dir, t) {
     this.settle(axis, t);
     const m = this.motor[axis];
     this.jobs.push({ t: t, axis: axis, dir: dir });
+    if (m && m.manual && t < m.until) return;   // the switch overrides
+
     if (dir === 0) {
       if (!m) return;
       // runs on for the coast, then stops (a motor that hasn't started yet doesn't)

@@ -46,6 +46,8 @@ const DEFAULTS = {
   speedWindowMs: 300,  // the least time a live speed is measured over
   stallMs: 600,        // no progress of stallCounts in this long, while driven: stalled (fore-aft: the end stop)
   stallCounts: 10,     // 0: never stalled
+  switchCounts: 8,     // an axis moving this far in a way we don't drive it: the seat switch (or the module's own
+                       // move: a fold, a memory recall); 0: never
 };
 
 function cfg(m) { return Object.assign({}, DEFAULTS, m.cfg || {}); }
@@ -59,8 +61,9 @@ function kindOf(req) {
 }
 function axisOf(req) { return P.AXES[req[3]]; }
 
-function start(link, ctx, targets, overrides, learned) {
-  const m = { cfg: overrides || null, learned: JSON.parse(JSON.stringify(learned || {})), phase: 'session', axes: {},
+function start(link, ctx, targets, overrides, learned, only) {
+  const m = { cfg: overrides || null, only: only || null, learned: JSON.parse(JSON.stringify(learned || {})), phase: 'session', axes: {},
+    seen: {},
     order: P.AXES.filter((a) => targets[a]), startedAt: ctx.now, deadline: null, failed: null, rtt: null,
     busy: null, last: null, settleUntil: null };
   m.order.forEach((a) => {
@@ -81,7 +84,7 @@ function send(m, link, ctx, req) {
 }
 
 function result(m) {
-  const r = { ok: !m.failed, why: m.failed || '', aborted: !!m.aborted, from: {}, pos: {}, held: [],
+  const r = { ok: !m.failed, why: m.failed || '', aborted: !!m.aborted, switched: !!m.switched, notAt: m.notAt || null, from: {}, pos: {}, held: [],
     learned: m.learned };
   m.order.forEach((a) => {
     const x = m.axes[a];
@@ -287,7 +290,7 @@ function close(m, link, ctx) { m.phase = 'close'; send(m, link, ctx, P.SESSION_D
 function learn(m, ctx) {
   m.order.forEach((a) => {
     const x = m.axes[a];
-    if (!x.dir || x.firstJobAt === null || x.endStop || x.held || x.pos === null) return;
+    if (!x.dir || x.firstJobAt === null || x.endStop || x.held || m.switched || x.pos === null) return;
     const k = key(a, x.dir);
     const l = Object.assign({}, m.learned[k]);
     const v = liveRate(m, x, ctx.now);
@@ -299,6 +302,21 @@ function learn(m, ctx) {
     }
     m.learned[k] = l;
   });
+}
+
+// The seat switch (spec D13, D21): no switch signal reaches the head unit on this car, so it shows only as motion
+// we didn't command, in the position reads: an axis we don't drive (yet) leaving where it was, or a driven axis
+// going back against its drive. A switch pressed the way we drive an axis can't be told from our own drive.
+function switched(m, positions) {
+  const c = cfg(m);
+  if (!c.switchCounts) return null;
+  return P.AXES.filter((a) => {
+    if (positions[a] === undefined || m.seen[a] === undefined) return false;
+    const x = m.axes[a];
+    if (!x || !x.dir || x.st === 'wait') return Math.abs(positions[a] - m.seen[a]) > c.switchCounts;
+    if (x.best === undefined || (x.dir === P.PLUS ? positions[a] > x.best : positions[a] < x.best)) x.best = positions[a];
+    return Math.abs(positions[a] - x.best) > c.switchCounts;
+  })[0] || null;
 }
 
 function onPositions(m, ctx, positions) {
@@ -347,6 +365,7 @@ function onAnswer(m, link, ctx, a) {
     case 'read0':
       if (!a.ok) { m.failed = 'read: ' + a.why; close(m, link, ctx); return null; }
       onPositions(m, ctx, positions);
+      m.seen = Object.assign({}, positions);
       begin(m, link, ctx);
       return null;
     case 'run':
@@ -356,6 +375,13 @@ function onAnswer(m, link, ctx, a) {
       }
       if (positions) {
         onPositions(m, ctx, positions);
+        const sw = switched(m, positions);
+        if (sw) {
+          ctx.log('move: ' + sw + ' moved by itself (' + m.seen[sw] + ' -> ' + positions[sw] + '): the seat switch: stop');
+          abort(m, link, ctx, 'seat switch');
+          m.switched = true;
+          return null;
+        }
         running(m).forEach((x) => { if (m.axes[x].st === 'run') stalled(m, link, ctx, x); });
         if (!m.failed) plan(m, link, ctx);
       }
@@ -379,6 +405,15 @@ function onAnswer(m, link, ctx, a) {
 function begin(m, link, ctx) {
   const c = cfg(m);
   let worst = 0;
+  const moved = m.only && Object.keys(m.only.at).filter((a) => m.axes[a] && m.axes[a].pos !== null &&
+    m.only.at[a].every((v) => Math.abs(m.axes[a].pos - v) > m.only.counts))[0];
+  if (moved) {
+    ctx.log('move: ' + moved + ' at ' + m.axes[moved].pos + ', not at ' + m.only.at[moved].join(' or ') + ': not moved');
+    m.order.forEach((a) => { m.axes[a].from = m.axes[a].pos; m.axes[a].st = 'done'; });
+    m.notAt = moved;
+    close(m, link, ctx);
+    return;
+  }
   m.order.forEach((a) => {
     const x = m.axes[a];
     x.from = x.pos;
