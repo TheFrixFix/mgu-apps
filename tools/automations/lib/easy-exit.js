@@ -142,6 +142,7 @@ function createEasyExit(opts) {
   let shadowLogger = null;
   let signalTracker = null;
   let logStarted = false;
+  let helperUp = false;
   let coreWakeAt = null;
   let timer = null;
   let draining = false;
@@ -273,8 +274,12 @@ function createEasyExit(opts) {
         log('easy exit: shadow mode blocked a line before start: ' + line);
         return;
       }
-      const res = shadowLib.send(shadowSt, line, now);
+      const res = shadowLib.send(shadowSt, line, now, !helperUp);
       if (!res.allow) {
+        if (res.dropped) {
+          log('easy exit: helper not running, dropped: ' + line);
+          return;
+        }
         if (res.action === 'job') logJob(res, now);
         else if (res.action === 'stop') logStop(res, now);
         else {
@@ -442,26 +447,14 @@ function createEasyExit(opts) {
 
   helper.on('up', () => {
     const now = clock.mono();
-    if (shadowMode && shadowSt) {
-      if (state.motion) {
-        // A helper restart mid-move: abandon the virtual move, restore the last saved core state and offset, and
-        // bring the restarted helper up cleanly, so nothing waits on answers the old helper will never give.
-        finishMoveLog(now);
-        shadowEntry('helper restart during a move: abandoned, restored the last saved state', now);
-        initCore(section, now);
-        feed({ kind: 'helper', up: true });
-        if (opts.comfortFile) feed({ kind: 'comfort', on: comfort });
-        settings();
-        f.emit('change');
-        return;
-      }
-      shadowLib.helperDown(shadowSt, now);
-    }
+    helperUp = true;
+    if (shadowMode && shadowSt) shadowLib.helperDown(shadowSt, now);
     feed({ kind: 'helper', up: true });
   });
   helper.on('down', () => {
+    const now = clock.mono();
+    helperUp = false;
     if (shadowMode && shadowSt) {
-      const now = clock.mono();
       shadowLib.helperDown(shadowSt, now);
       shadowEntry('helper down', now);
     }

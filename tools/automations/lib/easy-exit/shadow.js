@@ -200,12 +200,15 @@ function gatewayEventHex(uds) {
 }
 
 // One core -> helper line at time now. Pass lines must go to the real helper; job/stop lines must not, and have
-// their helper answers queued; unknown lines must not, are logged by the shell, and get error <id> ... queued.
-function send(st, line, now) {
+// their helper answers queued (unless the shell says the helper is down: then they are dropped, like helper.send
+// failing in real mode, with no answer and no virtual movement); unknown lines must not, are logged by the shell,
+// and get error <id> ... queued.
+function send(st, line, now, down) {
   advance(st, now);
   const c = classify(line);
   if (c.allow) return { action: c.kind, allow: true, id: c.id, req: c.req };
   if (c.kind === 'job' || c.kind === 'stop') {
+    if (down) return { action: c.kind, allow: false, id: c.id, axis: c.axis, dir: c.dir, dropped: true };
     pushAction(st, now + st.cfg.actMs, c.kind, c.axis, c.dir);
     pushOutput(st, now + st.cfg.ackMs, 'ok ' + c.id + ' 00000001');
     pushOutput(st, now + st.cfg.udsMs, 'ev ' + P.EV.gateway + ' ' + gatewayEventHex([0x6e, 0xd7, 0x08]));

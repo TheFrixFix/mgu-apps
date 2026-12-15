@@ -167,7 +167,7 @@ class Client {
 function alive(pid) { try { process.kill(pid, 0); return true; } catch (e) { return false; } }
 
 const tests = [];
-function test(name, fn) { tests.push({ name: name, fn: fn }); }
+function test(name, fn, timeout) { tests.push({ name: name, fn: fn, timeout: timeout }); }
 
 test('first start: state sent on connect, roller off at medium, socket mode 0666', async (t) => {
   await t.b.start();
@@ -1164,28 +1164,65 @@ test('easy exit shadow: a restart while virtually out restores Out from the shad
   assert.ok(/signal condition|signal gear/.test(log));
 });
 
-test('easy exit shadow: a helper restart mid-move leaves nothing stuck (the virtual move is abandoned, the last ' +
-  'saved state restored, the helper comes back ready)', async (t) => {
-  await t.b.start();
-  const c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
-  c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
-  await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
-  await waitFor(() => t.b.car(), 'the fake car writes its state');
-  const before = t.b.car().seat;
-  shadowSwitchOff(t);
-  await waitFor(() => c.last().easyExit.status === 'exiting', 'exiting', 5000);
-  await sleep(300);
-  const pids = t.b.helperPids('start', t.b.carLog);
-  process.kill(pids[pids.length - 1], 'SIGKILL');
-  await waitFor(() => c.last().easyExit.status === 'ready', 'ready again after the helper restart', 8000);
-  await sleep(500);
-  assert.strictEqual(c.last().easyExit.status, 'ready');
-  assert.deepStrictEqual(t.b.car().seat, before, 'the fake seat never moved');
-  assertShadowHelperLines(t.b.requests());
-  assert.ok(/helper restart during a move/.test(t.b.shadowLog()), 'the restart logged: ' + t.b.shadowLog());
-  assert.ok(!/STOP/.test(t.b.requests().join('\n')), 'no STOP reached the helper');
-});
+test('easy exit: the helper dying mid-exit and mid-return gives the same status sequence in live and shadow mode ' +
+  '(the core is left in exiting/returning in both; not patched here)', async (t) => {
+  const run = async (mode, phase) => {
+    const dir = tmpdir();
+    const proc = fakeProc(dir, 'hook');
+    const b = new Backend({ dir: dir, proc: proc });
+    b.mode('ok');
+    const clients = [];
+    try {
+      fs.mkdirSync(path.join(dir, 'var'));
+      fs.writeFileSync(b.settings, JSON.stringify({ version: 3, master: { enabled: true },
+        easyExit: { enabled: true, shadow: mode === 'shadow' } }));
+      await b.start();
+      const c = new Client(b.sock);
+      clients.push(c);
+      await waitFor(() => c.last() && c.last().easyExit.status === 'ready', 'ready ' + mode + ' ' + phase, 8000);
+      await waitFor(() => b.car(), 'the fake car writes its state');
+      b.setCar({ beltDR: 1 });
+      b.setCar({ cond: COND_ENDING });
+      setTimeout(() => b.setCar({ cond: COND_RESIDING }), 240);
+      if (phase === 'return') {
+        await waitFor(() => c.last().easyExit.status === 'out', 'out for return ' + mode, 10000);
+        b.setCar({ beltDR: 0 });
+        await sleep(400);
+        b.setCar({ beltDR: 1 });
+        await waitFor(() => c.last().easyExit.status === 'returning', 'returning ' + mode, 5000);
+      } else {
+        await waitFor(() => c.last().easyExit.status === 'exiting', 'exiting ' + mode, 5000);
+      }
+      await sleep(300);
+      const pids = b.helperPids('start', b.carLog);
+      process.kill(pids[pids.length - 1], 'SIGKILL');
+      await waitFor(() => b.helperPids('start', b.carLog).length > pids.length, 'helper restart ' + mode, 5000);
+      await sleep(600);
+      const seq = [];
+      c.states().map((s) => s.easyExit.status).forEach((s) => {
+        if (!seq.length || seq[seq.length - 1] !== s) seq.push(s);
+      });
+      return seq;
+    } finally {
+      clients.forEach((c) => c.c.destroy());
+      if (b.p) {
+        if (b.p.exitCode === null && b.p.signalCode === null) b.p.kill('SIGKILL');
+        await b.exited;
+      }
+      b.helperPids('start').concat(b.helperPids('start', b.carLog)).forEach((pid) => {
+        try { if (alive(pid)) process.kill(pid, 'SIGKILL'); } catch (e) { /* gone */ }
+      });
+      rmrf(dir);
+    }
+  };
+  const liveExit = await run('live', 'exit');
+  const shadowExit = await run('shadow', 'exit');
+  assert.deepStrictEqual(shadowExit, liveExit, 'mid-exit live [' + liveExit.join(', ') + '] shadow [' + shadowExit.join(', ') + ']');
+  const liveReturn = await run('live', 'return');
+  const shadowReturn = await run('shadow', 'return');
+  assert.deepStrictEqual(shadowReturn, liveReturn, 'mid-return live [' + liveReturn.join(', ') + '] shadow [' +
+    shadowReturn.join(', ') + ']');
+}, 60000);
 
 test('easy exit shadow: real seat movement still shows through the offset; saveExitPosition saves the real ' +
   'position (offset removed)', async (t) => {
@@ -1390,6 +1427,16 @@ test('easy exit shadow allowlist: only canonical sub lines and exact driver-seat
   assert.strictEqual(S.offsetAt(s5, 9000).SLV, moving, 'frozen at the helper gone');
   S.send(s5, P.callLine(32, P.GATEWAY_CALL, P.udsRequest(P.DRIVER_SEAT, P.motorJob('SLV', P.PLUS)), false), 10000);
   assert.ok(S.offsetAt(s5, 10400).SLV > moving, 'works again after the restart');
+  // while the helper is down, motor jobs and STOPs are dropped with no answer and no movement
+  const s6 = S.init({ now: 1000 });
+  S.helperDown(s6, 1000);
+  const dj = S.send(s6, P.callLine(41, P.GATEWAY_CALL, P.udsRequest(P.DRIVER_SEAT, P.motorJob('SLV', P.MINUS)), false), 1500, true);
+  assert.deepStrictEqual([dj.action, dj.dropped, dj.allow], ['job', true, false]);
+  const ds = S.send(s6, P.callLine(42, P.GATEWAY_CALL, P.udsRequest(P.DRIVER_SEAT, P.motorStop('SLV')), true), 1600, true);
+  assert.deepStrictEqual([ds.action, ds.dropped, ds.allow], ['stop', true, false]);
+  assert.strictEqual(S.wakeAt(s6), null);
+  assert.deepStrictEqual(S.take(s6, 5000), []);
+  assert.strictEqual(S.offsetAt(s6, 9000).SLV, 0, 'no virtual movement while down');
 });
 
 async function main() {
@@ -1404,7 +1451,7 @@ async function main() {
     const t = { dir: dir, proc: proc, b: b, client: () => { const c = new Client(b.sock); clients.push(c); return c; }, c: (c) => c };
     let timer;
     try {
-      await Promise.race([tc.fn(t), new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('test timed out')), 15000); })]);
+      await Promise.race([tc.fn(t), new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('test timed out')), tc.timeout || 15000); })]);
       console.log('ok   ' + tc.name);
       passed++;
     } catch (e) {
