@@ -59,6 +59,8 @@ the layout of the combined Automations UI prototype; more rows come with the lat
 | `returning` | ticked | "Returning" |
 | `fault` | ticked | "Fault: " and the backend's reason (`detail`), "Fault" without one |
 | `error` | ticked | "Not working" |
+| `comfort` (Comfort's easy exit is on), ours on | ticked | "Disabled: Comfort's easy exit is on" |
+| `comfort`, ours off | unticked | "Comfort's easy exit is on" (switching it on is refused) |
 | master off (`master-off`) | greyed, showing the kept setting | "Automations are off" |
 
 Roller (under "Steering wheel"):

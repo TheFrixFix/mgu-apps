@@ -59,6 +59,7 @@ class Backend {
     this.carCtl = path.join(this.dir, 'car-ctl');
     this.carState = path.join(this.dir, 'car-state.json');
     this.carLog = path.join(this.dir, 'car.log');
+    this.comfortDir = path.join(this.dir, 'iteriodev-comfort');   // absent: Comfort not installed
     this.proc = opts.proc;
     this.helper = FAKE;
     this.out = '';
@@ -70,6 +71,7 @@ class Backend {
       AUTOMATIONS_PROC: this.proc, AUTOMATIONS_HOOK_POLL_MS: '100', AUTOMATIONS_TIMING: TIMING,
       FAKE_HELPER_MODE_FILE: this.modeFile, FAKE_HELPER_LOG: this.helperLog,
       AUTOMATIONS_EASY_EXIT_HELPER: FAKE_CAR, AUTOMATIONS_EASY_EXIT_STATE: this.eeState,
+      AUTOMATIONS_COMFORT_DATA: path.join(this.comfortDir, 'data.json'), AUTOMATIONS_COMFORT_POLL_MS: '100',
       FAKE_CAR_CTL: this.carCtl, FAKE_CAR_STATE: this.carState, FAKE_CAR_LOG: this.carLog,
     });
     this.p = childProcess.spawn(process.execPath, [path.join(ROOT, 'automations.js')], { env: env, stdio: ['ignore', 'ignore', 'pipe'] });
@@ -93,6 +95,15 @@ class Backend {
   }
   // The fake car (test/fake-car-helper.js): set({ cond, gear, speedKmh, beltDR, doorDR, remoteStart, ... }) changes
   // it; car() is what it last wrote.
+  // Comfort's data file as Comfort writes it (one line, temp file + rename): an object, or a string as is; null
+  // removes it (the folder stays: Comfort installed)
+  comfort(data) {
+    if (!fs.existsSync(this.comfortDir)) fs.mkdirSync(this.comfortDir);
+    const file = path.join(this.comfortDir, 'data.json');
+    if (data === null) { try { fs.unlinkSync(file); } catch (e) { /* none */ } return; }
+    fs.writeFileSync(file + '.tmp', typeof data === 'string' ? data : JSON.stringify(data));
+    fs.renameSync(file + '.tmp', file);
+  }
   setCar(patch) { fs.appendFileSync(this.carCtl, JSON.stringify({ set: patch }) + '\n'); }
   car() { try { return JSON.parse(fs.readFileSync(this.carState, 'utf8')); } catch (e) { return null; } }
   helperPids(kind, log) {
@@ -753,6 +764,109 @@ test('easy exit: "save current position" from the app stores the fake seat\'s fo
   setTimeout(() => t.b.setCar({ cond: COND_RESIDING }), 240);
   await waitFor(() => c.last().easyExit.status === 'out', 'out', 10000);
   assert.deepStrictEqual(t.b.car().jobs.filter((j) => j.dir !== 0), [], 'already there: no motor job');
+});
+
+// Comfort's easy exit (ticket 08, D9) and the master switch: the Disabled reasons.
+const COMFORT_ON = { exit: { driver: { SLV: 32898, SHV: 32754, LNV: 32471, SNV: 32710 }, passenger: null }, settings: { easyExit: true } };
+const COMFORT_OFF = { exit: { driver: null, passenger: null }, settings: { easyExit: false } };
+
+// Easy exit on and ready, the car standing in P with the driver buckled, then switched off: resolves once the seat
+// is on its way out (exiting, at least 40 counts moved).
+async function exitStarted(t, c) {
+  c.send({ cmd: 'set', id: 100, feature: 'easyExit', enabled: true, moveBack: 'max' });
+  assert.deepStrictEqual(await c.reply(100), { ok: true, id: 100 });
+  await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
+  await waitFor(() => t.b.car(), 'the fake car writes its state');
+  const sat = t.b.car().seat.SLV;
+  t.b.setCar({ beltDR: 1 });
+  t.b.setCar({ cond: COND_ENDING });
+  setTimeout(() => t.b.setCar({ cond: COND_RESIDING }), 240);
+  await waitFor(() => c.last().easyExit.status === 'exiting', 'exiting', 5000);
+  await waitFor(() => t.b.car().seat.SLV < sat - 40, 'the seat moves', 5000);
+  return sat;
+}
+
+// The seat has stopped part way: no motor runs, the last job a STOP, fore-aft between where it sat and its target.
+async function stoppedBetween(t, sat) {
+  await waitFor(() => t.b.car().motors.length === 0, 'the seat stops', 3000);
+  await sleep(400);
+  const car = t.b.car();
+  assert.deepStrictEqual(car.motors, [], 'no motor runs');
+  assert.strictEqual(car.jobs[car.jobs.length - 1].dir, 0, 'the last job is a STOP');
+  assert.ok(car.seat.SLV < sat - 20 && car.seat.SLV > sat - 230, 'stopped part way: ' + sat + ' -> ' + car.seat.SLV);
+  return car.seat.SLV;
+}
+
+test('easy exit: Comfort\'s easy exit on (or its data file missing while Comfort is installed): the app sees ' +
+  'comfort, and switching ours on is refused with the reason; Comfort\'s off, ours switches on', async (t) => {
+  t.b.comfort(null);
+  await t.b.start();
+  const c = t.client();
+  await waitFor(() => c.states().length === 1, 'first state');
+  await waitFor(() => c.last().easyExit.status === 'comfort', 'comfort (no data file: Comfort\'s default is on)');
+  t.b.comfort(COMFORT_ON);
+  c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
+  assert.deepStrictEqual(await c.reply(1), { ok: false, id: 1, error: 'Comfort\'s easy exit is on' });
+  assert.strictEqual(c.last().easyExit.enabled, false);
+  assert.deepStrictEqual(t.b.helperPids('start', t.b.carLog), [], 'no car helper');
+  t.b.comfort('{"settings":');   // not JSON: counts as on (Comfort reads it so too)
+  await sleep(300);
+  assert.strictEqual(c.last().easyExit.status, 'comfort');
+  t.b.comfort(COMFORT_OFF);
+  await waitFor(() => c.last().easyExit.status === 'off', 'off once Comfort\'s is off');
+  c.send({ cmd: 'set', id: 2, feature: 'easyExit', enabled: true });
+  assert.deepStrictEqual(await c.reply(2), { ok: true, id: 2 });
+  await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
+});
+
+test('easy exit: Comfort not installed (no folder) does not disable ours', async (t) => {
+  await t.b.start();
+  const c = t.client();
+  c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
+  assert.deepStrictEqual(await c.reply(1), { ok: true, id: 1 });
+  await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
+});
+
+test('easy exit: Comfort\'s easy exit switched on while ours moves the seat: it stops at once (Disabled, the ' +
+  'sitting position kept, the car helper stopped); off again, ours is back out and the buckle returns the seat', async (t) => {
+  t.b.comfort(COMFORT_OFF);
+  await t.b.start();
+  const c = t.client();
+  await waitFor(() => c.states().length === 1, 'first state');
+  const sat = await exitStarted(t, c);
+  const pid = t.b.helperPids('start', t.b.carLog)[0];
+  t.b.comfort(COMFORT_ON);
+  await waitFor(() => c.last().easyExit.status === 'comfort', 'comfort');
+  assert.strictEqual(c.last().easyExit.enabled, true, 'our setting is kept');
+  const between = await stoppedBetween(t, sat);
+  await waitFor(() => !alive(pid), 'car helper stopped');
+  t.b.comfort(COMFORT_OFF);
+  await waitFor(() => c.last().easyExit.status === 'out', 'out again (the sitting position kept)', 5000);
+  assert.ok(Math.abs(t.b.car().seat.SLV - between) <= 2, 'nothing moved');
+  t.b.setCar({ beltDR: 0 });
+  await sleep(500);
+  t.b.setCar({ beltDR: 1 });
+  await waitFor(() => c.last().easyExit.status === 'ready', 'returned', 10000);
+  await sleep(300);
+  assert.ok(Math.abs(t.b.car().seat.SLV - sat) <= 10, 'back where the driver sat: ' + sat + ' -> ' + t.b.car().seat.SLV);
+});
+
+test('easy exit: the master switch off while the seat moves stops it at once (master-off); on again, out with the ' +
+  'sitting position kept', async (t) => {
+  await t.b.start();
+  const c = t.client();
+  await waitFor(() => c.states().length === 1, 'first state');
+  const sat = await exitStarted(t, c);
+  c.send({ cmd: 'set', id: 1, feature: 'master', enabled: false });
+  assert.deepStrictEqual(await c.reply(1), { ok: true, id: 1 });
+  await waitFor(() => c.last().easyExit.status === 'master-off', 'master-off');
+  const between = await stoppedBetween(t, sat);
+  c.send({ cmd: 'set', id: 2, feature: 'master', enabled: true });
+  await waitFor(() => c.last().easyExit.status === 'out', 'out', 5000);
+  assert.ok(Math.abs(t.b.car().seat.SLV - between) <= 2, 'nothing moved');
+  const saved = () => { try { return JSON.parse(fs.readFileSync(t.b.eeState, 'utf8')); } catch (e) { return {}; } };
+  await waitFor(() => saved().sitting, 'the sitting position saved');
+  assert.strictEqual(saved().sitting.SLV, sat, 'the sitting position kept');
 });
 
 async function main() {

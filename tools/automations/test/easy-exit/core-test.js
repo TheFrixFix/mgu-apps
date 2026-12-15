@@ -487,7 +487,7 @@ test('no fixed wait after the start (seat-comfort issue 03): the return\'s first
 // t0; 60 s later (a failing move takes its time: every request waits 3 s for its answer) the app's status and the
 // seat's fore-aft are checked. Seat: 'sat' (where the driver sat, 33000), 'out' (200 back), 'between' (stopped part
 // way), 'any' (a failing module: the motor may run on until its own 3 s stop). A cell 'n/a' can't happen in that
-// state (the reason given). Comfort's easy exit (ticket 08) is not in it yet.
+// state (the reason given), Comfort's easy exit (ticket 08, D9) among them.
 const SAT = 33000;
 const STATES = {
   Disabled: { on: true, make: () => standingInPBuckled({ settings: { enabled: false } }), t0: 3000 },
@@ -506,6 +506,9 @@ const STATES = {
 const EVENTS = {
   'easy exit off': (h) => h.settings({ enabled: false }),
   'master off': (h) => h.master(false),
+  'master off and on again': (h) => { h.master(false); h.at(h.t + 3000, () => h.master(true)); },
+  'Comfort\'s easy exit on': (h) => h.comfort(true),
+  'Comfort\'s easy exit on and off again': (h) => { h.comfort(true); h.at(h.t + 3000, () => h.comfort(false)); },
   'easy exit off and on again': (h) => { h.settings({ enabled: false }); h.at(h.t + 3000, () => h.settings({ enabled: true })); },
   'switched off, standing': (h) => switchOffAt(h, h.t),
   'switched off, rolling': (h) => { h.car.set({ speedKmh: 3 }, h.t); switchOffAt(h, h.t + 100); },
@@ -524,6 +527,8 @@ const CAR_ON = 'n/a: the car is already on';
 // [status after, seat after]
 const TABLE = {
   Disabled: {
+    'master off and on again': ['off', 'sat'], 'Comfort\'s easy exit on': ['comfort', 'sat'],
+    'Comfort\'s easy exit on and off again': ['off', 'sat'],
     'easy exit off': ['off', 'sat'], 'master off': ['off', 'sat'], 'easy exit off and on again': ['ready', 'sat'],
     'switched off, standing': ['off', 'sat'], 'switched off, rolling': ['off', 'sat'], 'switched on': CAR_ON,
     'switched on, remote start': CAR_ON, 'driver buckles, door shut': ['off', 'sat'], 'driver buckles, door open': ['off', 'sat'],
@@ -531,6 +536,8 @@ const TABLE = {
     'rear-left belt buckled': ['off', 'sat'], 'moves fail (the module stops answering)': ['off', 'sat'],
   },
   Idle: {
+    'master off and on again': ['ready', 'sat'], 'Comfort\'s easy exit on': ['comfort', 'sat'],
+    'Comfort\'s easy exit on and off again': ['ready', 'sat'],
     'easy exit off': ['off', 'sat'], 'master off': ['master-off', 'sat'], 'easy exit off and on again': ['ready', 'sat'],
     'switched off, standing': ['out', 'out'], 'switched off, rolling': ['ready', 'sat'], 'switched on': CAR_ON,
     'switched on, remote start': CAR_ON, 'driver buckles, door shut': ['ready', 'sat'],
@@ -539,6 +546,8 @@ const TABLE = {
     'moves fail (the module stops answering)': ['ready', 'sat'],
   },
   Exiting: {
+    'master off and on again': ['out', 'between'], 'Comfort\'s easy exit on': ['comfort', 'between'],
+    'Comfort\'s easy exit on and off again': ['out', 'between'],
     'easy exit off': ['off', 'between'], 'master off': ['master-off', 'between'],
     'easy exit off and on again': ['out', 'between'], 'switched off, standing': CAR_OFF, 'switched off, rolling': CAR_OFF,
     'switched on': ['out', 'between'], 'switched on, remote start': ['out', 'between'],
@@ -548,6 +557,8 @@ const TABLE = {
     'moves fail (the module stops answering)': ['fault', 'any'],
   },
   Out: {
+    'master off and on again': ['out', 'out'], 'Comfort\'s easy exit on': ['comfort', 'out'],
+    'Comfort\'s easy exit on and off again': ['out', 'out'],
     'easy exit off': ['off', 'out'], 'master off': ['master-off', 'out'], 'easy exit off and on again': ['out', 'out'],
     'switched off, standing': CAR_OFF, 'switched off, rolling': CAR_OFF, 'switched on': ['ready', 'sat'],
     'switched on, remote start': ['out', 'out'], 'driver buckles, door shut': ['ready', 'sat'],
@@ -556,6 +567,8 @@ const TABLE = {
     'moves fail (the module stops answering)': ['out', 'out'],
   },
   Returning: {
+    'master off and on again': ['out', 'between'], 'Comfort\'s easy exit on': ['comfort', 'between'],
+    'Comfort\'s easy exit on and off again': ['out', 'between'],
     'easy exit off': ['off', 'between'], 'master off': ['master-off', 'between'],
     'easy exit off and on again': ['out', 'between'], 'switched off, standing': CAR_OFF, 'switched off, rolling': CAR_OFF,
     'switched on': ['ready', 'sat'], 'switched on, remote start': ['ready', 'sat'],
@@ -565,6 +578,8 @@ const TABLE = {
     'moves fail (the module stops answering)': ['fault', 'any'],
   },
   Fault: {
+    'master off and on again': ['ready', 'sat'], 'Comfort\'s easy exit on': ['comfort', 'sat'],
+    'Comfort\'s easy exit on and off again': ['ready', 'sat'],
     'easy exit off': ['off', 'sat'], 'master off': ['master-off', 'sat'], 'easy exit off and on again': ['ready', 'sat'],
     'switched off, standing': CAR_OFF, 'switched off, rolling': CAR_OFF, 'switched on': ['ready', 'sat'],
     'switched on, remote start': ['ready', 'sat'], 'driver buckles, door shut': ['fault', 'sat'],
@@ -573,6 +588,26 @@ const TABLE = {
     'moves fail (the module stops answering)': ['fault', 'sat'],
   },
 };
+
+test('Disabled and back before the STOP is answered (master off and on, Comfort\'s on and off, 50 ms apart): the ' +
+  'exit stops, and easy exit is out with the sitting position kept; the next buckle returns the seat', () => {
+  [(h) => { h.master(false); h.at(h.t + 50, () => h.master(true)); },
+    (h) => { h.comfort(true); h.at(h.t + 50, () => h.comfort(false)); }].forEach((flip, i) => {
+    const h = standingInPBuckled();
+    switchOffAt(h, 1000);
+    h.at(2200, () => flip(h));
+    h.run(8000);
+    assert.strictEqual(h.status, 'out', 'case ' + i + ': ' + h.statuses.join(' '));
+    const between = h.seat().SLV;
+    assert.ok(between < SAT - 5 && between > SAT - 195, 'case ' + i + ': stopped part way (' + between + ')');
+    assert.strictEqual(h.state.sitting.SLV, SAT, 'case ' + i + ': the sitting position kept');
+    assertMotorsStopped(h);
+    h.at(9000, () => h.car.set({ beltDR: 0 }, h.t));
+    h.at(9500, () => h.car.set({ beltDR: 1 }, h.t));
+    h.run(20000);
+    assert.ok(Math.abs(h.seat().SLV - SAT) <= TOLERANCE, 'case ' + i + ': returned (' + h.seat().SLV + ')');
+  });
+});
 
 test('the state machine table: every state x event has its outcome', () => {
   const wrong = [];

@@ -441,6 +441,15 @@ async function main() {
     ok('easy exit states: ready "Ready", exiting "Moving out", out "Out", returning "Returning", error "Not working", ' +
         'blocked "Blocked: rear passenger", out after a rear buckle "Out, stopped: rear passenger", out with the rest ' +
         'held "Out, returns at the next standstill", fault "Fault: <reason>"');
+    be2.pushFeature('easyExit', { enabled: true, status: 'comfort', detail: '' });
+    await until('easy exit comfort, on', () => eeOn.enabled && eeOn.checked() && eeStatus.visible &&
+        eeStatus.text() === 'Disabled: Comfort\'s easy exit is on');
+    be2.pushFeature('easyExit', { enabled: false, status: 'comfort', detail: '' });
+    await until('easy exit comfort, off', () => eeOn.enabled && !eeOn.checked() && eeStatus.visible &&
+        eeStatus.text() === 'Comfort\'s easy exit is on');
+    ok('Comfort\'s easy exit on: "Disabled: Comfort\'s easy exit is on" while ours is on; switched off, the line ' +
+        'still says why switching it on is refused');
+    be2.pushFeature('easyExit', { enabled: true, status: 'ready', detail: '' });
     be2.pushFeature('easyExit', { status: 'master-off' });
     be2.push({ status: 'master-off' }, { enabled: false, hookLoaded: true, restartNeeded: false });
     await until('easy exit master off', () => !eeOn.enabled && eeOn.checked() && eeStatus.text() === 'Automations are off');

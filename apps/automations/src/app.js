@@ -16,7 +16,8 @@
  * Easy exit: an "Easy exit" row under the master switch opens the Easy exit
  * page (container 2, ST_OnlineApps_AutomationsEasyExit): its "Driver seat"
  * checkbox switches easyExit, and a status line under it says what easy exit
- * is doing (Ready, Moving out, Out, Blocked: rear passenger, Fault: <why>, ...). Under it,
+ * is doing (Ready, Moving out, Out, Blocked: rear passenger, Fault: <why>,
+ * Disabled: Comfort's easy exit is on, ...). Under it,
  * "Disabled with rear passengers" sends rearBlock. Under an "Exit position" header:
  * the "Exit position" drop-down (Fixed, Automatic) sends exitMode; in Fixed,
  * "Save current position as exit position" sends {"cmd":"saveExitPosition"}

@@ -5,11 +5,14 @@
 // monotonic time, and carries out what the core says: lines to the helper, the state to persist, the status for
 // the app, log lines, and when to tick next. The persisted state (opts.stateFile) is written atomically (temp file,
 // fsync, rename) only when the core says so, deleted when it says null, and handed to the core at start, which
-// restores Out from it without moving anything. Node 8 compatible.
+// restores Out from it without moving anything. While the master switch is on it also reads Comfort's easy exit
+// setting (opts.comfortFile, every opts.comfortPollMs; spec D9) and tells the core when it changes: while it is on,
+// ours is Disabled, its car helper stopped, and switching ours on is refused. Node 8 compatible.
 'use strict';
 
 const EventEmitter = require('events');
 const fs = require('fs');
+const path = require('path');
 const HelperRunner = require('./helper').HelperRunner;
 const settingsLib = require('./settings');
 const core = require('./easy-exit/core');
@@ -18,6 +21,8 @@ const NAME = 'easyExit';
 // Settings version 3 (easy exit added): a file from before reads as easy exit off.
 const SINCE = 3;
 const STOP_WAIT_MS = 3000;   // the longest wait for a STOP to be answered before the helper is stopped
+const COMFORT_POLL_MS = 2000;
+const COMFORT_ON = 'Comfort\'s easy exit is on';
 
 // The section (spec "Settings and protocol"; D3, D12, D16, D20):
 //   enabled       bool, default off
@@ -71,6 +76,20 @@ function parseSet(msg) {
   return { patch: patch };
 }
 
+// Comfort's easy exit setting (the workspace's .scratch/easy-exit/notes/comfort-settings.md; the README here,
+// "Comfort's easy exit"): `settings.easyExit` in its data file, one line of JSON written by temp file and rename.
+// Comfort counts it as on unless it is exactly false, so a missing or unreadable file, or one that isn't JSON, is
+// on too, as long as Comfort is installed (its folder exists). No folder: Comfort isn't installed, not on.
+function comfortEasyExitOn(file) {
+  let raw;
+  try { raw = fs.readFileSync(file, 'utf8'); } catch (e) {
+    return e.code === 'ENOENT' ? fs.existsSync(path.dirname(file)) : true;
+  }
+  let d;
+  try { d = JSON.parse(raw); } catch (e) { return true; }
+  return !(d && typeof d === 'object' && d.settings && d.settings.easyExit === false);
+}
+
 // The state the core last asked to persist (lib/easy-exit/core.js init's `saved`), or null.
 function loadState(file, log) {
   let raw;
@@ -83,7 +102,8 @@ function loadState(file, log) {
 
 function monoNow() { const t = process.hrtime(); return t[0] * 1000 + Math.floor(t[1] / 1e6); }
 
-// opts: { helper (path), args, env, stateFile, timing, log, clock: { wall(), mono() } (tests) }
+// opts: { helper (path), args, env, stateFile, comfortFile, comfortPollMs, timing, log,
+//         clock: { wall(), mono() } (tests) }
 function createEasyExit(opts) {
   const f = new EventEmitter();
   const log = opts.log || function () {};
@@ -97,6 +117,8 @@ function createEasyExit(opts) {
   let timer = null;
   let section = { enabled: false };
   let master = false;
+  let comfort = false;   // Comfort's easy exit is on, as last read
+  let poll = null;
   let nextSave = 1;
   const saving = {};   // save-position id -> callback
 
@@ -155,12 +177,40 @@ function createEasyExit(opts) {
 
   function settings() { feed({ kind: 'settings', settings: section, master: master }); }
 
+  // The car helper runs while easy exit is on, the master switch is on and Comfort's easy exit is off; a move still
+  // running gets its STOP answered first.
+  function wanted() { return master && section.enabled === true && !comfort; }
+  function sync() {
+    if (wanted()) helper.start();
+    else whenIdle(() => { if (!wanted()) helper.stop(); });
+  }
+
+  // Reads Comfort's setting; a change goes to the core, and starts or stops the helper.
+  function checkComfort() {
+    if (!opts.comfortFile) return;
+    const on = comfortEasyExitOn(opts.comfortFile);
+    if (on === comfort) return;
+    comfort = on;
+    log('easy exit: Comfort\'s easy exit ' + (on ? 'on (' + opts.comfortFile + '): ours is disabled' : 'off'));
+    feed({ kind: 'comfort', on: on });
+    sync();
+    f.emit('change');
+  }
+
   f.name = NAME;
   f.loadSettings = loadSettings;
-  f.parseSet = parseSet;
+  // D9: switching ours on is refused while Comfort's easy exit is on (read afresh)
+  f.parseSet = (msg) => {
+    if (msg.enabled === true) {
+      checkComfort();
+      if (comfort) return { error: COMFORT_ON };
+    }
+    return parseSet(msg);
+  };
   f.state = (sec) => {
     let s = status;
-    if (!sec.enabled) s = { status: 'off', detail: '' };
+    if (comfort) s = { status: 'comfort', detail: '' };
+    else if (!sec.enabled) s = { status: 'off', detail: '' };
     else if (helper.failing) s = { status: 'error', detail: helper.lastError };
     return { enabled: sec.enabled, status: s.status, detail: s.detail, exitMode: sec.exitMode, moveBack: sec.moveBack,
       saveAllAxes: sec.saveAllAxes, exitPosition: sec.exitPosition, rearBlock: sec.rearBlock,
@@ -179,16 +229,24 @@ function createEasyExit(opts) {
   f.apply = (sec) => {
     section = sec;
     master = true;
+    if (!poll && opts.comfortFile) {
+      comfort = comfortEasyExitOn(opts.comfortFile);
+      if (comfort) log('easy exit: Comfort\'s easy exit is on (' + opts.comfortFile + '): ours is disabled');
+      feed({ kind: 'comfort', on: comfort });
+      poll = setInterval(checkComfort, opts.comfortPollMs || COMFORT_POLL_MS);
+    }
     settings();
-    if (sec.enabled) helper.start();
-    else whenIdle(() => { if (!section.enabled) helper.stop(); });
+    sync();
   };
+  // master off or shutdown: the helper stops once a running move's STOP is answered, unless the master switch is
+  // on again by then
   f.stop = (cb) => {
     master = false;
+    if (poll) { clearInterval(poll); poll = null; }
     settings();
-    whenIdle(() => helper.stop(cb));
+    whenIdle(() => { if (wanted()) cb(); else helper.stop(cb); });
   };
   return f;
 }
 
-module.exports = { createEasyExit: createEasyExit, loadSettings: loadSettings };
+module.exports = { createEasyExit: createEasyExit, loadSettings: loadSettings, comfortEasyExitOn: comfortEasyExitOn };
