@@ -14,7 +14,7 @@ The contract between the **Automations app** (`apps/automations/`, the iDrive UI
 On connect, and to every client after any change (coalesced, at most every 100 ms), the **whole state**:
 
 ```json
-{"state":{"version":1,"master":{"enabled":true,"hookLoaded":true,"restartNeeded":false},"rollerRemap":{"enabled":true,"status":"active","detail":"","acceleration":"medium","accelerationApplied":"medium"},"easyExit":{"enabled":true,"status":"ready","detail":"","exitMode":"fixed","moveBack":"medium","saveAllAxes":false,"exitPosition":{"SLV":32800,"SHV":32500},"rearBlock":true,"returnIfMoved":true}}}
+{"state":{"version":1,"master":{"enabled":true,"hookLoaded":true,"restartNeeded":false},"rollerRemap":{"enabled":true,"status":"active","detail":"","acceleration":"medium","accelerationApplied":"medium"},"easyExit":{"enabled":true,"status":"ready","detail":"","exitMode":"fixed","moveBack":"medium","saveAllAxes":false,"exitPosition":{"SLV":32800,"SHV":32500},"rearBlock":true,"returnIfMoved":true,"shadow":true}}}
 ```
 
 | Field | Meaning |
@@ -38,6 +38,7 @@ On connect, and to every client after any change (coalesced, at most every 100 m
 | `easyExit.exitPosition` | the Fixed exit position, `{"SLV":…, "SHV":…}` (hall counts; with `LNV`, `SNV` when saved with `saveAllAxes`), or `null` while none is saved. Only `saveExitPosition` sets it |
 | `easyExit.rearBlock` | "Disabled with rear passengers", persisted, default on: while the rear-left belt (behind the driver) is heard buckled, the switch-off moves nothing (`blocked`), a buckle during the exit stops the seat, and the return never moves the seat rearward |
 | `easyExit.returnIfMoved` | "Return even if the seat was moved", persisted, default on. Off: a seat moved while out (its position, read as the return is about to start, is neither where the exit left it nor where the driver sat), or moved with the seat switch during the return, stays where it was put, and the sitting position is dropped. A fold for rear access never counts as moved |
+| `easyExit.shadow` | shadow mode, persisted, default **on**: a missing or non-boolean value, an old or broken settings file all count as on; only exactly `false` lets motors run. In shadow mode easy exit runs its whole logic on the car's live signals with every motor command cut off between the core and the car helper, using a virtual seat and its own shadow state file and log. Not shown in the app. Changing it is refused unless easy exit is already off (`enabled` false) and no move runs, and never in a `set` with `enabled: true` |
 
 `rollerRemap.status` values:
 
@@ -84,6 +85,7 @@ Replies to commands:
 {"cmd":"set","id":6,"feature":"easyExit","exitMode":"fixed"}
 {"cmd":"set","id":7,"feature":"easyExit","moveBack":"max","saveAllAxes":true}
 {"cmd":"set","id":9,"feature":"easyExit","rearBlock":false}
+{"cmd":"set","id":10,"feature":"easyExit","shadow":false}
 {"cmd":"saveExitPosition","id":8}
 ```
 
@@ -95,11 +97,15 @@ Replies to commands:
   `error:"Comfort's easy exit is on"` (the setting stays as it was; other fields in the same line aren't set).
 - `master` takes only `enabled`; any other field is refused (`error:"master takes only enabled (not …)"`).
 - `acceleration` (only with `rollerRemap`) sets the level; `enabled` may then be left out, or sent in the same line. A level other than the three: `ok:false`, `error:"acceleration must be one of off, low, medium"`. Allowed while the feature is off (kept for its next start).
-- `exitMode`, `moveBack`, `saveAllAxes`, `rearBlock`, `returnIfMoved` (only with `easyExit`) set those settings, alone or together,
+- `exitMode`, `moveBack`, `saveAllAxes`, `rearBlock`, `returnIfMoved`, `shadow` (only with `easyExit`) set those settings, alone or together,
   with or without `enabled`; a value other than the listed ones: `ok:false`, `error:"exitMode must be one of fixed,
   automatic"` (`moveBack must be one of little, medium, max`, `saveAllAxes must be true or false`, `rearBlock must
-  be true or false`, `returnIfMoved must be true or false`). `exitPosition`
+  be true or false`, `returnIfMoved must be true or false`, `shadow must be true or false`). `exitPosition`
   is refused (`exitPosition is saved from the seat (saveExitPosition), not set`). Allowed while easy exit is off.
+  Changing `shadow` is refused unless easy exit is already off (`enabled` false) and no move is running:
+  `error:"shadow can be changed only while easy exit is off and no move is running"`; a `set` that changes `shadow`
+  and has `enabled: true` is refused too: `error:"shadow can be changed only while easy exit is off, not with
+  enabled true"`. Setting the current value is fine.
 - `saveExitPosition` ("Save current position as exit position"): the backend reads the driver's seat and saves
   fore-aft and height (all four axes with `saveAllAxes`) as `exitPosition`; the reply comes once that is done
   (about 0.2 s), then the new state. Refused while the master switch is off (`master off`), while easy exit is off
@@ -200,6 +206,32 @@ below hold for every feature alike, and a new feature adds its own key and its o
   reason): no automatic move until the next switch-on, which only clears it (to `out` if a sitting position is
   kept; the return waits for the next return event). A move that finishes starts the count over. Switching easy
   exit off and on clears it too.
+- **Shadow mode:** `easyExit.shadow` is on by default until the parked motion test has passed on the car. Easy
+  exit's core still runs unchanged on the car's live signals, but every line from the core goes through one allowlist
+  (`lib/easy-exit/shadow.js`) before the helper: only `sub` lines and gateway calls to the driver's seat that decode
+  exactly to the position read (`22 d7 02`) or either session (`10 03`, `10 01`) reach the helper. Motor jobs and
+  STOPs never do: a pure virtual seat answers them in the real wire format (`ok <id> 00000001`, then the gateway
+  event about 200 ms later) and moves a per-axis offset from the real seat at the per-direction speeds of
+  `motion.js`/`sim-car.js`, with coast and the module's own 3 s stop after the last job. Position answers from the
+  real helper get the offset added before the core sees them, so real seat movement (the seat switch, a memory
+  recall) still shows through; every other helper line passes through unchanged. Anything else from the core
+  (malformed lines, another unit, an unknown request, `urgent` except a STOP) never reaches the helper, is logged
+  loudly and, when it has an id, answered with `error <id> …`. A helper restart mid-move abandons the virtual move
+  and restores the last saved state, so nothing is left stuck. `saveExitPosition` saves the real position (offset
+  removed). The core's saved state and the virtual offset live together in
+  `/var/opt/automations/easy-exit-shadow.json` (`AUTOMATIONS_EASY_EXIT_SHADOW_STATE`; default beside
+  `easy-exit.json`), restored at start; the real `easy-exit.json` is never read, written or deleted in shadow mode.
+  Changing `shadow` re-initialises the core from the right file, so a virtual `out` can never cause a real return
+  move; going back to real mode deletes the shadow state file. The shadow log
+  `/var/opt/automations/easy-exit-shadow.log` (`AUTOMATIONS_EASY_EXIT_SHADOW_LOG`) is appended, one ISO wall-clock
+  line per entry, bounded at 256 KB by rotating to one `.1` file: service start, every core log line, every status
+  change, changes of the deciding car signals (condition, gear, speed across the 0.5 km/h standing threshold, the
+  driver's and rear-left belts, the driver's door, remote start, parking brake; never periodic repeats), each motor
+  job sequence that would have run (axis, direction, start, STOP, positions; repeated sends summarised), and the
+  real position at the start and end of each virtual move. Entries are buffered during a move and written when it
+  ends; a failed write never breaks or blocks the feature. In real mode the shadow log is not written. The virtual
+  seat knows no end stops or obstructions. To turn shadow mode off, with easy exit off and no move running, `set`
+  `easyExit.shadow` to `false` (never with `enabled: true` in the same `set`), then switch easy exit on.
 - **Saved state:** where the driver sat and where the seat ended are saved in `/var/opt/automations/easy-exit.json`
   (atomically: temp file, fsync, rename) when the exit finishes (or stops part way), saved again when a stopped
   return leaves the seat elsewhere, and dropped from it when the return finishes or the sitting position is dropped:
@@ -208,7 +240,8 @@ below hold for every feature alike, and a new feature adds its own key and its o
   return is tried again, or gear P first seen) waits until no move runs; on a manual car it is deleted when the return
   finishes. At start the backend reads it: easy exit comes
   back as `out` and waits for a new return event; restoring never moves the seat. A file that makes no sense is
-  ignored.
+  ignored. In shadow mode the core's saved state and the virtual offset are saved together in
+  `easy-exit-shadow.json` instead (above).
 - **Off:** stops a running move (STOP), then the helper.
 - **Disabled by the master switch or Comfort's easy exit:** a running move stops at once (STOP), the sitting position
   is kept, and the helper stops once the STOP is answered (3 s at most). Back on (the master switch on, Comfort's
@@ -219,8 +252,8 @@ below hold for every feature alike, and a new feature adds its own key and its o
   exactly `false` (a missing or unreadable file, or one that isn't JSON, is on); with no `/var/opt/iteriodev-comfort`
   folder Comfort isn't installed, and it is off. Comfort may stay installed; only its easy exit has to be off
   (Seats app). Details: `tools/automations/README.md`, "Comfort's easy exit".
-- Settings: `easyExit: { "enabled": bool, "exitMode", "moveBack", "saveAllAxes", "exitPosition", "rearBlock", "returnIfMoved" }` in
-  `settings.json`, settings version 3 (a missing or unknown value reads as its default).
+- Settings: `easyExit: { "enabled": bool, "exitMode", "moveBack", "saveAllAxes", "exitPosition", "rearBlock", "returnIfMoved", "shadow" }` in
+  `settings.json`, settings version 3 (a missing or unknown value reads as its default; `shadow` defaults to on unless exactly `false`).
 
 ## Easy exit: the helper's line protocol
 

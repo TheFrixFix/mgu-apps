@@ -17,6 +17,13 @@ rearward drive waits for the car to stand, and three failed moves in a row put i
 switch-on. Easy exit is Disabled, and says why, while it is switched off, the master switch is off or **Comfort's
 easy exit is on** (below); either of the last two stops a running move at once and keeps the sitting position.
 
+**Shadow mode is on by default** (`easyExit.shadow`: true unless exactly `false`): easy exit's core runs on the
+car's live signals, but every motor command is cut off at one allowlist between the core and the car helper, and a
+virtual seat with an offset from the real seat plus a log show what it would have done. It stays on by default until
+the parked motion test has passed on the car. To turn it off, with easy exit already off (`enabled: false`) and no
+move running, `set` `easyExit.shadow` to `false` (not in the same `set` as `enabled: true`); only exactly `false`
+lets motors run. The virtual seat knows no end stops or obstructions: it is a test aid, not a safety model.
+
 **Since 0.1.2** (2026-12-14) the levels are off / low / medium: medium is the curve picked on the car at visit 5
 (then called low), low is a new, gentler one, and high is gone. `rollerRemap` is off on a fresh install again (0.1.1
 had it on while the app couldn't open its page); settings version 2 carries an older file over (below).
@@ -50,9 +57,22 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
   runs in a row before the car confirmed its subscriptions, or a missing binary; `detail` its exit code and last stderr line). Switched off (or master off, or shutdown) during a move, it keeps the helper until the
   core's STOP is answered (3 s at most). Settings (settings version 3, a file from before reads as off):
   `easyExit.enabled` (default off), `exitMode` (`automatic` default, `fixed`), `moveBack` (`little`, `medium`
-  default, `max`), `saveAllAxes` (default off), `exitPosition` (null until saved), `rearBlock` (default on), `returnIfMoved` (default on). Answers the command
+  default, `max`), `saveAllAxes` (default off), `exitPosition` (null until saved), `rearBlock` (default on), `returnIfMoved` (default on), `shadow` (default **on**; only exactly `false` lets motors run). Answers the command
   `saveExitPosition`: the core reads the seat, and fore-aft and height (all four axes with `saveAllAxes`) are saved
-  as `exitPosition`.
+  as `exitPosition`; in shadow mode the real seat position (virtual offset removed) is saved.
+  In shadow mode every line from the core reaches the helper through one place (`sendLine`): only `sub` lines and
+  exact driver's-seat gateway calls for the position read (`22 d7 02`) or the two sessions (`10 03`, `10 01`) pass;
+  motor jobs and STOPs are answered by `lib/easy-exit/shadow.js`; everything else (malformed lines, other units,
+  unknown requests, `urgent` except a STOP) is blocked, logged loudly and answered with `error <id> …`. The
+  persisted core state and virtual offset live together in `easy-exit-shadow.json`
+  (`AUTOMATIONS_EASY_EXIT_SHADOW_STATE`, default beside `easy-exit.json`); the real `easy-exit.json` is never read,
+  written or deleted in shadow mode. Changing `shadow` re-initialises the core from the right file (refused unless
+  easy exit is already off and no move runs, and not with `enabled: true` in the same `set`); going back to real
+  mode deletes the shadow state file. The shadow log `easy-exit-shadow.log`
+  (`AUTOMATIONS_EASY_EXIT_SHADOW_LOG`, default `/var/opt/automations/easy-exit-shadow.log`) records service start,
+  core log lines, status and deciding car-signal changes, motor job sequences (repeats summarised) and the real
+  position at the start and end of each virtual move; it is appended with ISO wall-clock times, rotated at 256 KB
+  to one `.1`, buffered during a move and flushed when it ends, and never written in real mode.
 - **Comfort's easy exit** (`lib/easy-exit.js`, spec D9): Comfort (`iteriodev-comfort`, the Seats app's tool) may
   stay installed, but its easy exit and ours must not both run. While the master switch is on, the backend reads
   Comfort's setting from its data file (`AUTOMATIONS_COMFORT_DATA`, default `/var/opt/iteriodev-comfort/data.json`)
@@ -102,7 +122,16 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
     its place, or a driven one going back, more than 8 counts);
   - `link.js`: helper requests with ids and the seat module's UDS requests through the gateway, one at a time, with
     answer matching, NRC 0x78 and timeouts; an urgent request goes out beside the one in flight;
-  - `protocol.js`: the helper's line protocol and the diagnostic frames (`docs/automations-protocol.md`).
+  - `protocol.js`: the helper's line protocol and the diagnostic frames (`docs/automations-protocol.md`);
+  - `shadow.js`: shadow mode's pure cut-off and virtual seat: the allowlist (`sub` and exact driver-seat position
+    read/session gateway calls pass; motor jobs and STOPs never do), the virtual offset per axis moved at
+    `motion.js`/`sim-car.js` speeds with coast and the module's own 3 s stop, synthesized `ok <id>` and gateway event
+    answers about 200 ms later, position answers with the offset added, and `helperDown` clearing pending answers,
+    actions and motors. No clock, timers or I/O: times are passed in and `wakeAt` says when to wake; its virtual
+    seat knows no end stops or obstructions;
+  - `shadow-log.js`: the bounded shadow log file (append, ISO wall-clock lines, 256 KB then one `.1`, buffered
+    while a move runs, failed writes ignored) and the car-signal change tracker (changes only, speed only across
+    the 0.5 km/h standing threshold).
 - `lib/settings.js`: `settings.json` (on the car `/var/opt/automations/settings.json`), written atomically
   (temp file, fsync, rename, fsync of the folder); owns the file's `version` and `master`, each feature module reads
   its own section; unknown fields are kept; a broken file means defaults (off, medium);
@@ -138,7 +167,8 @@ test/node8.sh           # the car's Node 8.16.2 in Docker (node:8.16.2-slim), 30
 
 The real `automations.js` against `test/fake-helper.js` (stands in for the binary) and a fake `/proc` tree, plus
 `lib/backend.js` in-process with two fake feature modules (the master switch and `set` over every feature), plus
-easy exit's process seam (wiring only) against `test/fake-car-helper.js`: 36 tests.
+easy exit's process seam (wiring only) against `test/fake-car-helper.js`, including shadow mode's cut-off, state
+files, restart/return, logging and settings: 47 tests.
 
 ```
 node test/easy-exit/core-test.js    # easy exit's core seam (also run by test/node8.sh)
@@ -262,7 +292,7 @@ copied to the unit first.
 - `bundle.js` (Mac): builds `out/automations-visit.js` (git-ignored), `install.js` with every file inside (base64,
   sha256). Run after `native/automations/build.sh`.
 - `install.js` (runs on the unit, `hu 'node - <cmd>' < out/automations-visit.js`): `check` (read-only), `install`
-  and `uninstall` (dry runs; `--go` writes), `status`. Writes 27 paths: the Store's layout under
+  and `uninstall` (dry runs; `--go` writes), `status`. Writes 29 paths: the Store's layout under
   `/var/opt/automations/` (`versions/<component.json's version>/`, `current`, `visit-manifest.json`) and the three preload units under
   `/etc/systemd/system/` (`/` read-write only for those). Leaves out recmgr's and the crash handler's lists,
   mgu-deploy's state and drop-ins, enable links, and any `systemctl` reload/start/stop. Uninstall removes exactly the
@@ -278,4 +308,5 @@ copied to the unit first.
 
 Hand-installed once for the first car test (visit 4, 2026-12-13) and removed the same day. Installed from the Store at
 visit 5 (2026-12-14, the roller remap). Easy exit (0.2.0) is bench-tested only; its first car run is the workspace's
-easy exit ticket 11.
+easy exit ticket 11, in shadow mode by default until the parked motion test has passed; only then is
+`easyExit.shadow` set to `false` for real seat motion.
