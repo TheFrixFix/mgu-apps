@@ -434,6 +434,37 @@ test('Fault: two failed tries and then a good one is no Fault; the count starts 
   assert.ok(Math.abs(h.seat().SLV - 32800) <= TOLERANCE, 'out: ' + h.seat().SLV);
 });
 
+// A stop request that arrives while a failed move is still ending (its STOPs and the session's close unanswered, the
+// seat module silent) wins over the try again (spec D13, D18, D21; review findings 1-2).
+test('a failing return (the seat module silent mid-move): the driver\'s door opening while it ends stops it; it is ' +
+  'not tried again with the door open (Out until the next return event)', () => {
+  const h = outReady();
+  h.at(25000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.at(25600, () => { h.car.o.silentGateway = true; });     // the request in flight is lost: it fails ~3 s later
+  h.at(31000, () => h.car.set({ doorDR: 1 }, h.t));
+  h.at(45000, () => { h.car.o.silentGateway = false; });
+  h.run(60000);
+  assert.deepStrictEqual(tries(h).filter((t) => t > 31000), [], 'no try after the door opened: ' + tries(h));
+  assert.strictEqual(h.status, 'out');
+  assert.strictEqual(h.state.sitting.SLV, 33000, 'the sitting position is kept');
+});
+
+test('a failing exit (the seat module silent mid-move): a switch-on, or the rear-left belt buckling, while it ends ' +
+  'stops it; it is not tried again (Out, the sitting position kept)', () => {
+  [{ what: 'switch-on', set: { cond: READY }, status: 'out' },
+    { what: 'rear-left buckle', set: { beltRL: 1 }, status: 'out: rear passenger' }].forEach((c) => {
+    const h = standingInP();
+    switchOffAt(h, 1000);
+    h.at(2000, () => { h.car.o.silentGateway = true; });
+    h.at(6000, () => h.car.set(c.set, h.t));
+    h.at(30000, () => { h.car.o.silentGateway = false; });
+    h.run(45000);
+    assert.deepStrictEqual(tries(h).filter((t) => t > 6000), [], c.what + ': no try after it: ' + tries(h));
+    assert.strictEqual(h.status, c.status, c.what);
+    assert.strictEqual(h.persists[h.persists.length - 1].value.sitting.SLV, 33000, c.what + ': the sitting position kept');
+  });
+});
+
 test('a return that must go rearward waits while the rear-left belt is buckled ("Disabled with rear passengers" ' +
   'on), and finishes once it is unbuckled', () => {
   const h = outReady();

@@ -40,8 +40,9 @@
 // returning, fault. Interruptions (D13, D17, D21): a switch-on, losing
 // standing, a rear buckle or the seat switch stop the exit (Out, the sitting position kept); the door opening or the
 // seat switch stop the return; a rearward drive needs the car standing and no rear passenger, at every motor job,
-// and a return holds it otherwise and finishes it at the next standstill. A failed move is tried again at once;
-// three in a row put it into Fault until the next switch-on (D25).
+// and a return holds it otherwise and finishes it at the next standstill. A failed move is tried again at once, where
+// it could start now (a stop heard while it was failing ends it instead); three in a row put it into Fault until the
+// next switch-on (D25).
 // Persisted (D27, D15): { automatic, sitting, out } when the exit finishes (or stops, or ends in Fault), and when a
 // stopped return leaves the seat elsewhere (the new out position); { automatic } (or null on a manual) when the
 // return finishes or the sitting position is dropped; { automatic: true } once, when gear P is first seen (after the move, if one runs). Never
@@ -192,7 +193,7 @@ function guard(s, ctx) {
   if (!s.motion || mayRearward(s, ctx)) return;
   if (s.phase === 'exiting') {
     if (isStanding(s, ctx)) return;   // the rear passenger: rearCheck stops the exit
-    if (!s.motion.failed) ctx.log('not standing during the exit: stop');
+    if (!s.motion.aborted) ctx.log('not standing during the exit: stop');
     motion.abort(s.motion, s.link, ctx, 'not standing');
   } else if (s.phase === 'returning') {
     motion.holdRearward(s.motion, s.link, ctx);
@@ -268,10 +269,10 @@ function onLine(s, ctx, line) {
   answers(s, ctx, linkLib.onLine(s.link, ctx, msg));
 }
 
-// D26: a rear-left belt buckled during the exit stops it at once; the sitting position is kept (moveDone).
+// D26: a rear-left belt buckled during the exit stops it at once (any try of it, also one already failing); the
+// sitting position is kept (moveDone).
 function rearCheck(s, ctx) {
-  if (s.moving !== 'exit' || s.phase !== 'exiting' || !rearBlock(s.settings)) return;
-  if (s.blocked || !signals.rearLeftBuckled(s.car)) return;
+  if (!s.motion || s.moving !== 'exit' || s.phase !== 'exiting' || s.motion.aborted || !rearBlocked(s)) return;
   ctx.log('the rear-left belt buckled during the exit: stop');
   s.blocked = REAR_PASSENGER;
   motion.abort(s.motion, s.link, ctx, 'rear passenger');
@@ -457,9 +458,9 @@ function moveDone(s, ctx, r) {
       // Returning -> Idle (D21, D22): the driver took over and the seat stays where they put it
       ctx.log('the seat switch during the return, "return even if the seat was moved" off: stays');
       dropSitting(s, ctx);
-    } else if (failed) {
+    } else if (failed && (fault(s, ctx, r.why) || mayReturnAgain(s, ctx))) {
       movedOut(s, ctx, r.pos);
-      if (fault(s, ctx, r.why)) return;
+      if (s.phase === 'fault') return;
       ctx.log('the return failed (' + s.failures + ' in a row): again');
       startReturn(s, ctx, true);
     } else {
@@ -467,7 +468,8 @@ function moveDone(s, ctx, r) {
       // left; the sitting position is kept, the out position is where the seat stopped
       s.phase = 'out';
       movedOut(s, ctx, r.pos);
-      if (r.held.length && !r.aborted) {
+      if (failed) ctx.log('the return failed, and may not start again now: out until the next return event');
+      else if (r.held.length && !r.aborted) {
         // D17: the rest at the next standstill (with the door shut), without a new return event
         ctx.log('not standing (or a rear passenger): the rearward rest of the return waits for the next standstill');
         s.resume = true;
@@ -487,7 +489,7 @@ function moveDone(s, ctx, r) {
   if (s.sitting && r.from.SLV !== undefined) s.out = Object.assign({}, s.out, r.pos);
   if (s.phase === 'exiting' && failed) {
     if (fault(s, ctx, r.why)) { if (s.sitting) ctx.out.persist = toSave(s); return; }
-    if (isStanding(s, ctx)) {
+    if (mayExitAgain(s, ctx)) {
       ctx.log('the exit failed (' + s.failures + ' in a row): again');
       startExit(s, ctx);
       return;
@@ -502,6 +504,14 @@ function moveDone(s, ctx, r) {
   if (s.phase === 'exiting') s.phase = 'out';
   ctx.out.persist = toSave(s);
 }
+
+// A failed move is tried again only where it could start now (spec D13, D18, D21): the exit while the car stands,
+// isn't switched on and no rear passenger is heard; the return with the driver's door shut (a rearward drive in it
+// is held as in any return). A stop on purpose during the failed move has already ended it (motion.js abort).
+function mayExitAgain(s, ctx) {
+  return linkReady(s) && isStanding(s, ctx) && !signals.switchedOn(s.car) && !rearBlocked(s);
+}
+function mayReturnAgain(s, ctx) { return linkReady(s) && signals.doorShut(s.car); }
 
 // Three failed moves in a row: Fault (D25), no automatic move until the next switch-on. -> whether it is.
 function fault(s, ctx, why) {

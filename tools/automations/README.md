@@ -78,8 +78,9 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
     unit sleeps, makes every reading stale), the rear passenger block (`blocked` at a switch-off, a stop during
     the exit), the interruptions (a switch-on or losing standing stop the exit; the door opening stops the return;
     a rearward drive only while standing and no rear passenger, else held for the next standstill; "return even if
-    the seat was moved" checked as the return starts), Fault (three failed moves in a row, a try again after each,
-    cleared by a switch-on), and the glue;
+    the seat was moved" checked as the return starts), Fault (three failed moves in a row, a try again after each
+    where the move could start now, cleared by a switch-on; a stop heard while a failed move is still ending wins
+    over the try again), and the glue;
   - `signals.js`: the car's events decoded (VehicleCondition byte 5, gear, speed, parking brake, the driver's and
     the rear-left belts with their CRC, the driver's door, remote start active) and the edges: switched off, switched on (remote while
     the remote start is active or not heard yet), buckled, the driver's door opened; `standing()`: the last speed heard under 0.5 km/h and,

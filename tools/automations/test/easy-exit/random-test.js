@@ -6,7 +6,7 @@
 // sleeps, easy exit switched off and on, the master switch and Comfort's easy exit (ticket 08). It runs against the pure core in virtual time (harness.js, sim-car.js),
 // and every invariant is checked after every core step and at the end of the run. A failure prints its seed, the
 // script and the core's last log lines; the same seed replays it. Also the rear-left belt and the rear passenger
-// block setting (ticket 07).
+// block setting (ticket 07), and stops arriving while a failed move is still ending (review findings 1-2).
 //
 //   node test/easy-exit/random-test.js [runs] [first seed]       defaults: 2000 runs, seed 1
 //
@@ -180,8 +180,40 @@ const INVARIANTS = [
       assert.deepStrictEqual(late, [], 'motor jobs carried out while Disabled since ' + since);
     },
   },
+  {
+    // D13, D18, D21 (review findings 1-2): a stop on purpose heard during a move (the exit: a switch-on, or the
+    // rear-left belt buckled with the block on; the return: the driver's door opening) ends it, also while a failed
+    // move is still ending: the move is never tried again after it
+    name: 'a stop during a move is never lost to a try again',
+    step(run, input, before, r) {
+      if (!before.motion) { run.stopHeard = null; return; }
+      const stop = stopEvent(run, input, before);
+      if (stop && !run.stopHeard) {
+        run.stopHeard = stop + ' at ' + run.h.t;
+        if (before.motion.failed && !before.motion.aborted) run.failingStops++;
+      }
+      const again = r.state.motion && r.state.motion.startedAt !== before.motion.startedAt;
+      assert.ok(!again || !run.stopHeard, 'the ' + (r.state.moving || 'move') + ' tried again after ' + run.stopHeard);
+    },
+  },
 ];
 const REAR_GRACE_MS = 500;
+
+// What a car line says that stops the running move on purpose (before: the core's state as the line arrives), or null.
+function stopEvent(run, input, before) {
+  const msg = input.kind === 'line' ? P.parseLine(input.line) : null;
+  if (!msg || msg.type !== 'ev') return null;
+  const b = P.bytes(msg.hex);
+  const on = (c) => c === READY || c === DRIVING;
+  if (before.phase === 'exiting') {
+    if (msg.key === P.EV.cond && b.length >= 6 && on(b[5]) && before.car.cond !== null && !on(before.car.cond)) return 'a switch-on';
+    if (msg.key === P.EV.belt && run.rearBlock && b.length >= 7 && (b[4] & 3) === 1 && before.car.beltRL !== 1) return 'a rear-left buckle';
+  }
+  if (before.phase === 'returning' && msg.key === P.EV.door && b.length >= 3 && b[2] === 1 && before.car.doorDR !== 'open') {
+    return 'the door opening';
+  }
+  return null;
+}
 const DISABLED_GRACE_MS = 500;
 
 // A helper line carrying a motor job to the seat module -> { axis, dir } (dir 0: STOP), or null.
@@ -236,7 +268,7 @@ function makeRun(seed) {
     const at = t;
     const kind = pick(['switchOff', 'switchOff', 'switchOn', 'switchOn', 'park', 'park', 'gear', 'speed', 'speed',
       'brake', 'belt', 'belt', 'door', 'door', 'remote', 'standby', 'quiet', 'sleep', 'wakeOff', 'settings', 'rear', 'offRear',
-      'seatSwitch', 'fold', 'failing', 'rearReturn', 'master', 'comfort']);
+      'seatSwitch', 'fold', 'failing', 'rearReturn', 'master', 'comfort', 'failStop', 'failStop']);
     let ev = null;
     if (kind === 'switchOff') ev = [[0, { cond: ENDING }], [240, { cond: RESIDING }]];
     else if (kind === 'switchOn') ev = [[0, { cond: READY }], [Math.round(between(100, 800)), { cond: DRIVING }]];
@@ -315,6 +347,23 @@ function makeRun(seed) {
       h.at(at, (hh) => { hh.car.o.silentGateway = true; });
       h.at(at + ms, (hh) => { hh.car.o.silentGateway = false; });
       continue;
+    } else if (kind === 'failStop') {
+      // review findings 1-2: a move starts (a switch-off, or the driver buckling in), the seat module falls silent
+      // during it, and while the failed move is still ending (its requests time out after 3 s each) a stop arrives:
+      // a switch-on or a rear-left buckle (the exit), the driver's door opening (the return)
+      const ret = rand() < 0.5;
+      const lost = Math.round(between(300, 2500));
+      const ms = Math.round(between(6000, 20000));
+      const stop = lost + Math.round(between(2500, 9000));
+      const what = ret ? { doorDR: 1 } : pick([{ cond: READY }, { beltRL: 1 }]);
+      ev = ret ? [[0, { beltDR: 0 }], [300, { beltDR: 1 }], [300 + stop, what], [300 + ms + 3000, { doorDR: 0 }]]
+        : [[0, { cond: ENDING }], [240, { cond: RESIDING }], [stop, what], [ms + 3000, what.cond ? { cond: DRIVING } : { beltRL: 0 }]];
+      const from = at + (ret ? 300 : 0) + lost;
+      script.push({ t: from, what: 'the seat module silent for ' + ms + ' ms' });
+      silent.push([from, from + ms]);
+      h.at(from, (hh) => { hh.car.o.silentGateway = true; });
+      h.at(from + ms, (hh) => { hh.car.o.silentGateway = false; });
+      t += ms + 3000;
     } else if (kind === 'master' || kind === 'comfort') {
       // the master switch off (ticket 08), or Comfort's easy exit switched on in the Seats app, often while the seat
       // moves; back after a while (sometimes before the STOP is answered), or not
@@ -342,7 +391,7 @@ function makeRun(seed) {
 
   const run = { h: h, seed: seed, auto: auto, saved: saved, start: car, script: script, end: end, moveFrom: 0,
     moves: [], rearBlock: exit.rearBlock !== false, rlHeard: null, rlShift: 0, rearReturns: 0, jobsSeen: 0, faults: 0, silent: silent,
-    notStandingSince: null, disabledSince: null, disabledMoves: 0 };
+    notStandingSince: null, disabledSince: null, disabledMoves: 0, stopHeard: null, failingStops: 0 };
   run.truth = () => {
     const c = h.car.c;
     // D29: a car the backend has never seen in P stands on the speed alone
@@ -388,6 +437,7 @@ function main() {
   let faults = 0;
   let rearReturns = 0;
   let disabledMoves = 0;
+  let failingStops = 0;
   for (let seed = first; seed < first + runs; seed++) {
     let run = null;
     try {
@@ -410,6 +460,7 @@ function main() {
     faults += run.faults;
     rearReturns += run.rearReturns;
     disabledMoves += run.disabledMoves;
+    failingStops += run.failingStops;
     blocked += run.h.logs.filter((l) => /rear-left belt .*: blocked/.test(l)).length;
   }
   // the runs must reach the cases that matter, or they prove little
@@ -418,9 +469,10 @@ function main() {
     rearStops + ' exits stopped');
   assert.ok(faults > runs / 200, 'too few faults: ' + faults);
   assert.ok(disabledMoves > runs / 100, 'too few moves stopped by Disabled: ' + disabledMoves);
+  assert.ok(failingStops > runs / 100, 'too few stops during a failing move: ' + failingStops);
   assert.ok(rearReturns > runs / 100, 'too few rearward returns meeting a rear passenger: ' + rearReturns);
   console.log('PASSED: ' + runs + ' random runs (seeds ' + first + '-' + (first + runs - 1) + '), ' + INVARIANTS.length +
-    ' invariants, ' + exits + ' exits, ' + returns + ' returns, ' + blocked + ' blocked, ' + rearStops + ' stopped by a rear buckle, ' + rearReturns + ' rearward returns met by one, ' + disabledMoves + ' moves stopped by Disabled, ' + faults + ' faults, ' + ((Date.now() - started) / 1000).toFixed(1) +
+    ' invariants, ' + exits + ' exits, ' + returns + ' returns, ' + blocked + ' blocked, ' + rearStops + ' stopped by a rear buckle, ' + rearReturns + ' rearward returns met by one, ' + disabledMoves + ' moves stopped by Disabled, ' + failingStops + ' stops during a failing move, ' + faults + ' faults, ' + ((Date.now() - started) / 1000).toFixed(1) +
     ' s (random, node ' + process.version + ')');
 }
 

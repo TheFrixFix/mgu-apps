@@ -20,7 +20,8 @@
 //       gave (its `learned`), or null
 //   onAnswer(m, link, ctx, answer) -> null | result     an answer tagged 'motion' (lib/easy-exit/link.js)
 //   tick(m, link, ctx) -> null | result
-//   abort(m, link, ctx, why)        stop now; the result follows as for any move (aborted)
+//   abort(m, link, ctx, why)        stop now; the result follows as for any move (aborted), in every phase: also
+//                                   after the move has failed or its motors have stopped
 //   holdRearward(m, link, ctx)      no rearward fore-aft drive for the rest of the move (STOP if it runs)
 //   wakeAt(m) -> ms | Infinity
 //   ctx.mayRearward() is asked before every rearward fore-aft job: false holds the axis
@@ -28,7 +29,7 @@
 //       its values ends the move before any motor runs (result notAt)
 // result: { ok, why, aborted, switched, notAt, held, from: { axis: counts }, pos: { axis: counts }, learned }
 //   from: every target axis as read before the move (none if never read); pos: as read after it. aborted: stopped
-//   on purpose (abort); switched: stopped because the seat moved by itself (the seat switch); held: axes left short
+//   on purpose (abort, in any phase; ok as well when the move had already finished its motors); switched: stopped because the seat moved by itself (the seat switch); held: axes left short
 //   because a rearward drive wasn't allowed; notAt: the axis that wasn't where `only` said.
 'use strict';
 
@@ -503,10 +504,16 @@ function tick(m, link, ctx) {
   return pump(m, link, ctx);
 }
 
+// A stop on purpose wins in every phase, also over a move that has already failed or is past its last STOP: the
+// result says aborted, so it is never tried again. Motors still to stop get their STOP (a failed move has sent them).
 function abort(m, link, ctx, why) {
-  if (m.failed || m.phase === 'settle' || m.phase === 'final' || m.phase === 'close') return;
-  m.failed = why;
+  if (m.aborted) return;
   m.aborted = true;
+  if (m.failed || m.phase === 'settle' || m.phase === 'final' || m.phase === 'close') {
+    if (m.failed) m.failed += '; then stopped: ' + why;
+    return;
+  }
+  m.failed = why;
   if (m.phase === 'session' || m.phase === 'read0') { m.phase = 'close-on-answer'; return; }
   stopAll(m, link, ctx);
   pump(m, link, ctx);

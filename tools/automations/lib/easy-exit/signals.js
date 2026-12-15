@@ -97,9 +97,12 @@ function staleAt(car, automatic) {
 
 function doorShut(car) { return car.doorDR === 'shut'; }
 
+// Ready to drive or driving, as last heard.
+function switchedOn(car) { return isOn(car.cond); }
+
 // A rear passenger behind the driver (spec D18, D26, D30): the rear-left belt heard, and not unbuckled. Not heard
 // (since the start or a wake, or a bad CRC) is no rear passenger. One who isn't belted can't be seen (this car has
 // no rear occupancy sensor).
 function rearLeftBuckled(car) { return car.beltRL !== null && car.beltRL !== BELT_UNBUCKLED; }
 
-module.exports = { init: init, onEvent: onEvent, standing: standing, staleAt: staleAt, doorShut: doorShut, rearLeftBuckled: rearLeftBuckled, COND: COND, GEAR_P: GEAR_P };
+module.exports = { init: init, onEvent: onEvent, standing: standing, staleAt: staleAt, doorShut: doorShut, switchedOn: switchedOn, rearLeftBuckled: rearLeftBuckled, COND: COND, GEAR_P: GEAR_P };
