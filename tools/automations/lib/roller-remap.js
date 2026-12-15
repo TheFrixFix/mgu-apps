@@ -7,6 +7,7 @@
 
 const EventEmitter = require('events');
 const HelperRunner = require('./helper').HelperRunner;
+const settingsLib = require('./settings');
 
 const NAME = 'rollerRemap';
 // acceleration: the roller's volume acceleration (native/roller-remap/src/accel.h), one of LEVELS.
@@ -38,9 +39,9 @@ function loadSettings(raw, fileVersion) {
 }
 
 function parseSet(msg) {
-  if (msg.acceleration === undefined) return { patch: {} };
-  if (LEVELS.indexOf(msg.acceleration) < 0) return { error: 'acceleration must be one of ' + LEVELS.join(', ') };
-  return { patch: { acceleration: msg.acceleration } };
+  const why = settingsLib.notOneOf(msg, 'acceleration', LEVELS);
+  if (why) return { error: why };
+  return { patch: msg.acceleration === undefined ? {} : { acceleration: msg.acceleration } };
 }
 
 // opts: { helper (path), env (the helper's environment), hook (lib/hook.js HookWatcher), timing, log }

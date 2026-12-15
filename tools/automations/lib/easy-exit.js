@@ -56,23 +56,15 @@ function loadSettings(raw, fileVersion) {
   return r;
 }
 
+const BOOLEANS = ['saveAllAxes', 'rearBlock', 'returnIfMoved'];
+
 function parseSet(msg) {
+  const why = settingsLib.notOneOf(msg, 'exitMode', EXIT_MODES) || settingsLib.notOneOf(msg, 'moveBack', MOVE_BACKS) ||
+    BOOLEANS.map((k) => settingsLib.notBoolean(msg, k)).filter(Boolean)[0] ||
+    (msg.exitPosition !== undefined ? 'exitPosition is saved from the seat (saveExitPosition), not set' : '');
+  if (why) return { error: why };
   const patch = {};
-  if (msg.exitMode !== undefined) {
-    if (EXIT_MODES.indexOf(msg.exitMode) < 0) return { error: 'exitMode must be one of ' + EXIT_MODES.join(', ') };
-    patch.exitMode = msg.exitMode;
-  }
-  if (msg.moveBack !== undefined) {
-    if (MOVE_BACKS.indexOf(msg.moveBack) < 0) return { error: 'moveBack must be one of ' + MOVE_BACKS.join(', ') };
-    patch.moveBack = msg.moveBack;
-  }
-  ['saveAllAxes', 'rearBlock', 'returnIfMoved'].forEach((k) => {
-    if (msg[k] === undefined || patch.error) return;
-    if (typeof msg[k] !== 'boolean') patch.error = k + ' must be true or false';
-    else patch[k] = msg[k];
-  });
-  if (patch.error) return { error: patch.error };
-  if (msg.exitPosition !== undefined) return { error: 'exitPosition is saved from the seat (saveExitPosition), not set' };
+  ['exitMode', 'moveBack'].concat(BOOLEANS).forEach((k) => { if (msg[k] !== undefined) patch[k] = msg[k]; });
   return { patch: patch };
 }
 
@@ -121,6 +113,7 @@ function createEasyExit(opts) {
   let poll = null;
   let nextSave = 1;
   const saving = {};   // save-position id -> callback
+  const idleWaiters = [];   // whenIdle's callbacks, called by feed once no move runs
 
   function feed(input) {
     input.wall = clock.wall();
@@ -152,7 +145,6 @@ function createEasyExit(opts) {
 
   // Calls cb once no move runs (the core's STOP has been answered), or after STOP_WAIT_MS at most: the helper must
   // stay up to carry the STOP.
-  const idleWaiters = [];
   function whenIdle(cb) {
     if (!state.motion || !helper.child) { cb(); return; }
     let done = false;

@@ -12,6 +12,14 @@ const path = require('path');
 // Settings version 3: easy exit added (lib/easy-exit.js); a file from before reads as easy exit off.
 const VERSION = 3;
 
+// A feature's parseSet checks (lib/backend.js): why msg[key] is refused, or '' (absent counts as fine).
+function notOneOf(msg, key, list) {
+  return msg[key] === undefined || list.indexOf(msg[key]) >= 0 ? '' : key + ' must be one of ' + list.join(', ');
+}
+function notBoolean(msg, key) {
+  return msg[key] === undefined || typeof msg[key] === 'boolean' ? '' : key + ' must be true or false';
+}
+
 function fresh(features) {
   const s = { version: VERSION, master: { enabled: true } };
   features.forEach((f) => { s[f.name] = f.loadSettings(undefined, VERSION); });
@@ -93,4 +101,4 @@ function syncDir(dir) {
   } catch (e) { /* best effort */ }
 }
 
-module.exports = { load: load, save: save, writeFlag: writeFlag, removeFlag: removeFlag, mkdirp: mkdirp, VERSION: VERSION };
+module.exports = { notOneOf: notOneOf, notBoolean: notBoolean, load: load, save: save, writeFlag: writeFlag, removeFlag: removeFlag, mkdirp: mkdirp, VERSION: VERSION };

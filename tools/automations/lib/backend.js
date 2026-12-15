@@ -65,10 +65,8 @@ class Backend extends EventEmitter {
     this.syncFlag();
   }
 
-  // Stops every feature (shutdown); cb once all have stopped.
-  stop(cb) { this.stopAll(cb); }
-
-  stopAll(cb) {
+  // Stops every feature (master off, shutdown); cb once all have stopped.
+  stop(cb) {
     let left = this.features.length;
     if (!left) { cb(); return; }
     this.features.forEach((f) => f.stop(() => { if (--left === 0) cb(); }));
@@ -152,7 +150,7 @@ class Backend extends EventEmitter {
       this.features.forEach((f) => f.apply(this.settings[f.name], null));
     } else {
       // stop first, then the flag (protocol: "stops every feature's process, then creates the flag file")
-      this.stopAll(() => { if (!this.settings.master.enabled) this.syncFlag(); this.emit('change'); });
+      this.stop(() => { if (!this.settings.master.enabled) this.syncFlag(); this.emit('change'); });
     }
     return null;
   }
