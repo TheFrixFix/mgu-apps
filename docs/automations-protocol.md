@@ -152,23 +152,37 @@ below hold for every feature alike, and a new feature adds its own key and its o
   moves fore-aft only, back by `moveBack` (100 / 200 / 250 counts); **Fixed** moves each saved axis to its saved
   value, except fore-aft never forward (sitting further back than the saved fore-aft leaves fore-aft where it is;
   the other axes still move). Fixed with nothing saved moves nothing (logged). A fore-aft drive that stops making
-  progress has reached the end of its rails: the exit ends there, as done. Moves are steered by position, at most
-  two motors at once (three stall the backrest), with speed and coast learned per axis and direction; every move
-  ends with a STOP on each axis it ran and has a deadline for its motors and one for the whole move, every phase
-  included (10 s to the first position read; 15 s past the motor deadline to the session's close), so a seat module
-  that answers "response pending" (NRC 0x78) again and again still ends it, failed. The gateway carries one request at a time, so on a slow
-  one (round trips of a second) an axis' STOP is planned from its first job, before any read of it returns, assuming
-  it 10 % faster than its known speed (short rather than past); two axes are planned to end a round trip apart; a
-  running job is resent before another axis starts when the module would otherwise stop it by itself (3.0 s); and a
-  round trip is measured without the time a request queued behind STOPs. At 1.5 s a move ends short. Auto start/stop keeps the condition at driving and
-  never triggers it.
+  progress while standing still has reached the end of its rails: the exit ends there, as done. Too little
+  progress without standing still (less than 30 % of the expected progress), or any clear movement back against the
+  drive, is the seat switch: STOP, the move ends as `seat switch` (out, never tried again), no further motor job,
+  even a brief 200-400 ms tap. A drive that stands still at the end stop is still done, not a fault. Moves are
+  steered by position, at most two motors at once (three stall the backrest), with speed and coast learned per axis
+  and direction; every move ends with a STOP on each axis it ran, waits for position reads to confirm each stopped
+  axis stands still (STOP again if it still moves; the move ends only once it stands still or with a clear failure),
+  and has a deadline for its motors and one for the whole move, every phase included (10 s to the first position
+  read; 15 s past the motor deadline to the session's close), so a seat module that answers "response pending"
+  (NRC 0x78) again and again still ends it, failed. The diagnostic gateway does NOT queue (car-tested at visit 6:
+  a request sent while an earlier one is unanswered is dropped silently), so the core sends one diagnostic request
+  at a time, STOPs included. A STOP waits for the answer in flight (or 500 ms: reads answer in 120-210 ms, jobs up
+  to about 300 ms; 500 ms covers normal answers and is well under 1 s), goes out in the same step as that answer
+  arrives and before anything queued (queued motor jobs for that axis are cancelled), and an unanswered STOP is
+  resent every 500 ms until answered or a 4 s overall bound (a STOP can legitimately take 2.8 s under load; a late
+  answer to the request given up for it is not taken for the STOP's). The worst case from a stop event to the
+  module receiving STOP is about one round trip (290 ms measured in the sim, bound 300 ms = one 200 ms round trip
+  plus the module's 100 ms to act). Two axes' STOPs go out one after the other. On a slow gateway (round trips of
+  a second) an axis' STOP is planned from its first job, before any read of it returns, assuming it 10 % faster
+  than its known speed (short rather than past); two axes are planned to end a round trip apart; a running job is
+  resent before another axis starts when the module would otherwise stop it by itself (3.0 s); and a round trip is
+  measured without the time a request waited behind STOPs. At 1.5 s a move ends short. Auto start/stop keeps the
+  condition at driving and never triggers it.
 - **Rear passenger block** (`rearBlock`, on by default): while the rear-left belt (behind the driver; the belts
   message `0x3530`, byte 4 bits 0-1) is buckled (1) at the switch-off, nothing moves, height neither (`blocked`).
   Only 1 counts: a rear-left belt not heard since the start or a wake, a belts message with a bad CRC, or any other
   value (0 unbuckled, 2 no seat fitted) is no rear passenger (spec D30). The rear-left belt buckling during the exit stops the seat at once (STOP); the sitting position is kept, so
   the return works as after any exit (`out`, detail `rear passenger`). The return never drives fore-aft rearward
-  while the rear-left belt is heard buckled (D31): a buckle during a rearward return drive STOPs it at once (urgent),
-  the forward and other axes go on, and the rearward rest is held like a return while driving (below): it runs
+  while the rear-left belt is heard buckled (D31): a buckle during a rearward return drive STOPs it at once (an
+  `urgent` STOP, sent after the answer in flight), the forward and other axes go on, and the rearward rest is held
+  like a return while driving (below): it runs
   without a new return event once the belt is heard unbuckled, the car stands and the driver's door is shut. A rear passenger who isn't belted can't be seen:
   the car has no rear occupancy sensor. Off: the rear belt is ignored.
 - **Standing:** the last speed heard under 0.5 km/h and, on an automatic, gear P heard within the last 2 s (the car
@@ -190,8 +204,10 @@ below hold for every feature alike, and a new feature adds its own key and its o
   the car is switched on, stops standing (out of P, a speed, a gear P gone stale) or the seat switch is used. The
   return stops (`out`) when the driver's door opens, until the next return event. The seat switch sends no signal
   on this car: it shows as seat motion the backend didn't command (in its position reads during a move: an axis it
-  doesn't drive leaving its place, or a driven axis going back); it stops any move, and during the return leaves
-  the feature `out` (`returnIfMoved` on) or drops the sitting position (off). The return goes on while the car
+  doesn't drive leaving its place, a driven axis going back 4 counts or more, or too little progress for the time
+  the motor has run without standing still at the end of its rails); it stops any move as the seat switch (STOP, no
+  further motor job, whatever the driver does next), and during the return leaves the feature `out` (`returnIfMoved`
+  on) or drops the sitting position (off). The return goes on while the car
   pulls away, but a rearward fore-aft drive needs the car standing and, with `rearBlock` on, the rear-left belt
   not heard buckled, checked before every motor job: otherwise that drive is held (STOP if it runs) and runs, without
   a new return event, the next time both hold with the driver's door shut (`out`, detail `returns at the next
@@ -253,8 +269,8 @@ below hold for every feature alike, and a new feature adds its own key and its o
   to 0 before saving.
 - **Off:** stops a running move (STOP), then the helper.
 - **Disabled by the master switch or Comfort's easy exit:** a running move stops at once (STOP), the sitting position
-  is kept, and the helper stops once the STOP is answered (3 s at most). Back on (the master switch on, Comfort's
-  easy exit off), easy exit is `ready`, or `out` with the kept sitting position, and the next return event returns
+  is kept, and the helper stops once the STOP is answered and confirmed (5 s at most). Back on (the master switch
+  on, Comfort's easy exit off), easy exit is `ready`, or `out` with the kept sitting position, and the next return event returns
   the seat. A flip back before the STOP is answered waits for it, so the sitting position is never lost.
 - **Comfort's easy exit:** while the master switch is on, the backend reads `settings.easyExit` in Comfort's
   `/var/opt/iteriodev-comfort/data.json` at start and every 2 s; when the master switch goes off the poll stops, and
@@ -282,11 +298,15 @@ Every request has a decimal id, repeated in its answer; answers may come in any 
 | `ev <svc> <event> <hex>` | an event, e.g. `ev 0x1531 0x8002 0a001112020a02` (`-` for an empty payload) |
 | `up <svc> <inst>` / `down <svc> <inst>` | a service the helper uses (subscribed or called) came / went, e.g. `down 0xf8a6 128`. Only a service that was there is reported gone. The core ignores both today |
 
-- **`urgent`:** the helper sends this call before every request it still holds (a STOP must never wait behind other
-  traffic); the backend may send it while another call is in flight.
+- **`urgent`:** the helper still sends this call before every request it still holds, and the word stays in the
+  protocol (the native helper and shadow mode know it). The core no longer sends a STOP beside a diagnostic call
+  in flight: link.js waits for that call's answer (or 500 ms) and sends the STOP (`urgent`) one at a time, so the
+  gateway does not drop it; the helper's urgent rule then puts it ahead of anything else the helper holds.
 - **What the helper holds:** one call per method (service, instance, method) is out at a time; the next waits for
   its answer, in arrival order (the gateway carries one request at a time). A call to a service not seen yet waits
-  for it up to 2 s. An urgent call waits for neither: it goes out at once, beside the one out.
+  for it up to 2 s. An urgent call waits for neither: if one arrives it goes out at once, beside the one out. The
+  core keeps at most one diagnostic gateway call out, so a STOP sent as urgent waits in the core for the answer in
+  flight (or its short bound) first.
 - **Errors from the native helper** (`easy-exit-helper`): `no reply` (no answer within 3 s; the next held call then
   goes), `service 0xf8a6.128 not there` (not seen within 2 s, or gone: at once), `service 0xf8a6.128 lost` (it went
   while the call was out), `return code 0x01` (the service answered with an error), `bad call: …`, `bad sub: …`,
@@ -297,7 +317,9 @@ Every request has a decimal id, repeated in its answer; answers may come in any 
 - **The helper stops** on EOF on stdin (the backend gone), SIGTERM or SIGINT, exit code 0.
 - **The seat module** is reached through the diagnostic gateway: `call <id> 0xf8a6 128 1 1 <request>` (the `ok`
   only says the request went out), the module's answer comes as `ev 0xf8a6 0x8001 <answer>`. The core keeps one
-  diagnostic request in flight (urgent STOPs aside) and matches answers by unit, service and echoed bytes. Frames:
+  diagnostic request in flight (a STOP goes out after the answer in flight or a 500 ms bound, and is resent every
+  500 ms until answered or a 4 s overall bound) and matches answers by unit, service and echoed bytes. The gateway
+  does not queue: a request sent while an earlier one is unanswered is dropped silently. Frames:
   `tools/automations/lib/easy-exit/protocol.js`, and the workspace's `car-docs/seat-module.md`.
 - **What the core subscribes to:** `0x1531 1 1 2 0x8002` (VehicleCondition), `0x1536 1 1 4 0x8004` (gear),
   `0xb519 1 1 1 0x8008 0x803e` (speed, parking brake), `0x3530 1 1 1 0x8001` (belts: the driver's in byte 2,
