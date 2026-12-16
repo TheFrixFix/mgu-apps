@@ -1503,16 +1503,18 @@ test('easy exit decision log: failed writes are kept in memory (bounded to 200, 
   assert.ok(/ last line /.test(all[201]), 'then the new line: ' + all[201]);
 
   // catching up with rotation: still bounded at maxBytes with one .1 file, the newest line written
-  const file3 = path.join(dir, 'rot.log');
-  fs.mkdirSync(file3);
+  const rotDir = path.join(dir, 'rot-dir');
+  fs.writeFileSync(rotDir, 'a file where the log folder should be: every write fails');
+  const file3 = path.join(rotDir, 'rot.log');
   const lg3 = new decisionLogLib.DecisionLog({ file: file3, now: () => wall, maxBytes: 1024, log: () => {} });
   for (let i = 0; i < 50; i++) { wall += 10; lg3.write('kept ' + i + ' ' + 'z'.repeat(10)); }
-  fs.rmdirSync(file3);
+  fs.unlinkSync(rotDir);
+  fs.mkdirSync(rotDir);
   wall += 10; lg3.write('newest line');
   const last = fs.readFileSync(file3, 'utf8').trim().split('\n').pop();
   assert.ok(/ newest line$/.test(last), 'the new line is last: ' + last);
   assert.ok(fs.statSync(file3).size <= 1024 && fs.statSync(file3 + '.1').size <= 1024, 'bounded at maxBytes');
-  assert.deepStrictEqual(fs.readdirSync(dir).filter((f) => /^rot\.log/.test(f)).sort(), ['rot.log', 'rot.log.1']);
+  assert.deepStrictEqual(fs.readdirSync(rotDir).filter((f) => /^rot\.log/.test(f)).sort(), ['rot.log', 'rot.log.1']);
 });
 
 test('easy exit shadow allowlist: only canonical sub lines and exact driver-seat position/session gateway calls ' +
