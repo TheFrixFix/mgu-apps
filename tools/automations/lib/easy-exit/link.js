@@ -6,7 +6,7 @@
 //     by a gateway event matched by unit, SID and echoed bytes; NRC 0x78 (response pending) re-arms the wait.
 //     A STOP still carries `urgent` in the helper protocol (the helper, native and shadow, know it), but it is no
 //     longer sent beside the request in flight: it waits for that answer (or a short bound) and goes out first,
-//     before everything queued. A STOP that is not answered is resent after a short time, not after 3 s, until it
+//     before everything queued. A STOP that is not answered is sent again after a short time (as any request is), until it
 //     is answered or an overall bound is reached.
 // Node 8 compatible.
 //
@@ -19,17 +19,24 @@ const P = require('./protocol');
 const UDS_TIMEOUT_MS = 3000;     // car-docs/seat-module.md: default answer timeout
 const PENDING_TIMEOUT_MS = 5000; // after NRC 0x78
 // car-tested at visit 6: reads answer in 120-210 ms, motor jobs up to about 300 ms, STOPs 200-500 ms. 500 ms covers
-// all normal answers, is well under 1 s, and is the wait for an in-flight request before a STOP goes out anyway and
-// between STOP resends.
+// all normal answers, is well under 1 s, and is the wait for an in-flight request before a STOP goes out anyway
+// (longer where the gateway answers slowly: stopWait).
 const STOP_WAIT_MS = 500;
-const STOP_RETRY_MS = 500;
-// A STOP can legitimately take long to be answered (2.8 s once under a heavy load); one retry may first wait
-// STOP_RETRY_MS, so the overall bound is 4 s.
+// An unanswered request is sent again after this long, or two round trips where the gateway answers slowly (retryWait).
+// Not sooner: a repeat that crosses with the first one's answer is taken as a new request, and what is sent beside it
+// is dropped. Every request may be repeated: reads, sessions and STOPs change nothing, a job only re-arms its motor.
+const RETRY_MS = 700;
+const RTT_MAX_MS = 1500;
+// A STOP can legitimately take long to be answered (2.8 s once under a heavy load), so its overall bound is 4 s.
 const STOP_TIMEOUT_MS = 4000;
 
 function init() {
-  return { up: false, nextId: 1, calls: {}, active: null, queue: [], cancelled: [], cancelledAt: null, abandoned: [] };
+  return { up: false, nextId: 1, calls: {}, active: null, queue: [], cancelled: [], cancelledAt: null, abandoned: [],
+    repeated: false, rtt: null };   // rtt: how long answers take lately: up at once, down slowly
 }
+
+function stopWait(st) { return Math.max(STOP_WAIT_MS, Math.round(1.5 * (st.rtt || 0))); }
+function retryWait(st) { return Math.max(RETRY_MS, Math.round(2 * (st.rtt || 0))); }
 
 // A helper request; returns its id. tag: who gets the answer ({ tag, ok, hex | why } from onLine).
 function request(st, ctx, line, tag, u) {
@@ -43,14 +50,12 @@ function sub(st, ctx, args, tag) { return request(st, ctx, (id) => P.subLine(id,
 function isJobReq(req) { return req[0] === 0x2e && req[4] !== 0; }
 function axisOf(req) { return P.AXES[req[3]]; }
 
-// Sends a physical call for u. A STOP's deadline is its first attempt's overall bound; a resend only re-arms its
-// short retry time.
+// Sends a physical call for u. The deadline is the first attempt's overall bound; a resend only re-arms the retry.
 function sendAttempt(st, ctx, u) {
-  if (!u.urgent) u.deadline = ctx.now + UDS_TIMEOUT_MS;
-  else if (u.deadline === null) u.deadline = ctx.now + STOP_TIMEOUT_MS;
+  if (u.deadline === null) u.deadline = ctx.now + (u.urgent ? STOP_TIMEOUT_MS : UDS_TIMEOUT_MS);
   u.id = request(st, ctx, (id) => P.callLine(id, P.GATEWAY_CALL, P.udsRequest(P.DRIVER_SEAT, u.req), u.urgent), 'uds', u);
   u.ids.push(u.id);
-  if (u.urgent) u.retryAt = ctx.now + STOP_RETRY_MS;
+  u.retryAt = ctx.now + retryWait(st);
 }
 
 function issue(st, ctx, u) {
@@ -103,6 +108,15 @@ function uds(st, ctx, req, tag, urgent) {
 function finish(st, ctx, u, result, results) {
   if (st.active !== u) return;
   st.active = null;
+  if (result.ok && !u.pending) {
+    // a repeated request was lost once or the gateway is slow: two in a row (or the very first) say slow
+    const repeated = u.ids.length > 1;
+    const took = Math.min(RTT_MAX_MS, ctx.now - u.sentAt);
+    if (!repeated || st.rtt === null || st.repeated) {
+      st.rtt = st.rtt === null ? took : Math.max(took, Math.round(st.rtt * 0.7 + took * 0.3));
+    }
+    st.repeated = repeated;
+  }
   u.ids.forEach((id) => { delete st.calls[id]; });
   st.abandoned = [];
   result.tag = u.tag;
@@ -194,26 +208,20 @@ function tick(st, ctx) {
   const results = collectCancelled(st);
   for (let guard = 0; guard < 10 && st.active; guard++) {
     const u = st.active;
-    if (u.urgent) {
-      if (u.deadline <= ctx.now) {
-        finish(st, ctx, u, { ok: false, why: 'no answer' }, results);
-      } else if (!u.pending && u.retryAt !== null && u.retryAt <= ctx.now) {
-        // not answered in time: send it again (it may have been dropped); the module may take long to answer it
-        sendAttempt(st, ctx, u);
-        break;
-      } else break;
-    } else {
-      const waitingStop = st.queue.some((q) => q.urgent);
-      if (waitingStop && u.sentAt !== null && u.sentAt + STOP_WAIT_MS <= ctx.now) {
-        // the request in flight was not answered soon: the STOP goes out anyway, before anything queued; keep
-        // what was given up so its late answer is not taken for the STOP's
-        const old = u.req;
-        finish(st, ctx, u, { ok: false, why: 'no answer (STOP waiting)' }, results);
-        st.abandoned.push({ req: old });
-      } else if (u.deadline <= ctx.now) {
-        finish(st, ctx, u, { ok: false, why: 'no answer' }, results);
-      } else break;
-    }
+    const waitingStop = !u.urgent && st.queue.some((q) => q.urgent);
+    if (waitingStop && u.sentAt !== null && u.sentAt + stopWait(st) <= ctx.now) {
+      // the request in flight was not answered soon: the STOP goes out anyway, before anything queued; keep
+      // what was given up so its late answer is not taken for the STOP's
+      const old = u.req;
+      finish(st, ctx, u, { ok: false, why: 'no answer (STOP waiting)' }, results);
+      st.abandoned.push({ req: old });
+    } else if (u.deadline <= ctx.now) {
+      finish(st, ctx, u, { ok: false, why: 'no answer' }, results);
+    } else if (!waitingStop && !u.pending && u.retryAt !== null && u.retryAt <= ctx.now) {
+      // not answered in time: send it again (it may have been dropped); the module may take long to answer it
+      sendAttempt(st, ctx, u);
+      break;
+    } else break;
   }
   if (!st.active && st.queue.length) issue(st, ctx, st.queue.shift());
   return results;
@@ -240,11 +248,8 @@ function wakeAt(st) {
   if (st.active) {
     const u = st.active;
     w = Math.min(w, u.deadline);
-    if (u.urgent) {
-      if (!u.pending && u.retryAt !== null) w = Math.min(w, u.retryAt);
-    } else if (st.queue.some((q) => q.urgent) && u.sentAt !== null) {
-      w = Math.min(w, u.sentAt + STOP_WAIT_MS);
-    }
+    if (!u.urgent && u.sentAt !== null && st.queue.some((q) => q.urgent)) w = Math.min(w, u.sentAt + stopWait(st));
+    else if (!u.pending && u.retryAt !== null) w = Math.min(w, u.retryAt);
   }
   return w;
 }

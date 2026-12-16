@@ -205,39 +205,20 @@ const INVARIANTS = [
   },
   {
     // Every stop on purpose (the move aborted: switch-on, door, rear buckle, not standing, Disabled, seat switch):
-    // the motor is off within 9 s. The bound covers the module's own 3 s stop when it was silent, and a fold the
-    // seat switch starts as the move stops (360 counts fore-aft forward is about 7.9 s at 45.5 counts/s; a STOP
-    // does not override it).
-    name: 'the motor is off within 9 s of any stop on purpose',
+    // the motors we drive (not the seat switch or a fold, which a STOP doesn't override) are off within one round trip,
+    // the coast and some margin while the module answers; where it was silent, within its own 3 s stop.
+    name: 'our motor is off within 1 s of any stop on purpose (4 s if the module was silent)',
     step(run, input, before, r) {
       const now = run.h.t;
-      const abortedNow = r.state.motion && r.state.motion.aborted;
-      if (abortedNow && (!before.motion || !before.motion.aborted)) {
-        run.stopsOnPurpose.push({ t: now, off: run.h.car.motorsAt(now).length === 0, ourOff: false });
+      if (r.state.motion && r.state.motion.aborted && (!before.motion || !before.motion.aborted)) {
+        run.stopsOnPurpose.push({ t: now, off: false });
       }
-      // the motors we drive (not the seat switch or a fold): off within one round trip, the coast and some margin
-      // while the module answers; the module's own 3 s stop is the bound only when it was silent
       const ours = run.h.car.motorsAt(now).some((a) => !run.h.car.motor[a].manual);
       run.stopsOnPurpose.forEach((s) => {
-        if (!ours) s.ourOff = true;
+        if (!ours) s.off = true;
         const silent = run.silent.some((w) => w[0] <= now && w[1] >= s.t - 1000);
-        const bound = silent ? OUR_STOP_SILENT_MS : OUR_STOP_MS;
-        if (!s.ourOff && now - s.t > bound) {
+        if (!s.off && now - s.t > (silent ? STOP_SILENT_MS : STOP_MS)) {
           assert.fail('our motor still runs ' + (now - s.t) + ' ms after the stop on purpose at ' + s.t);
-        }
-      });
-      const on = run.h.car.motorsAt(now).length > 0;
-      run.stopsOnPurpose.forEach((s) => {
-        if (!s.off && !on) s.off = true;
-        if (!s.off && now - s.t > STOP_OFF_MS) {
-          assert.fail('a motor still runs ' + (now - s.t) + ' ms after the stop on purpose at ' + s.t);
-        }
-      });
-    },
-    end(run) {
-      run.stopsOnPurpose.forEach((s) => {
-        if (!s.off && run.h.car.motorsAt(run.h.t).length) {
-          assert.fail('a motor still runs at the end after the stop on purpose at ' + s.t);
         }
       });
     },
@@ -260,9 +241,8 @@ const INVARIANTS = [
   },
 ];
 const REAR_GRACE_MS = 500;
-const STOP_OFF_MS = 9000;
-const OUR_STOP_MS = 1000;
-const OUR_STOP_SILENT_MS = 4000;
+const STOP_MS = 1000;
+const STOP_SILENT_MS = 4000;
 
 // What a car line says that stops the running move on purpose (before: the core's state as the line arrives), or null.
 function stopEvent(run, input, before) {

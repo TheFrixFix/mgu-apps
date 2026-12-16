@@ -983,7 +983,7 @@ test('easy exit shadow: a full exit and return run the core (exiting, out, retur
   ['exiting', 'out', 'returning', 'ready'].forEach((s) => assert.ok(seen.indexOf(s) >= 0, 'saw ' + s + ': ' + seen.join(' ')));
   await waitFor(() => /move return end/.test(t.b.decisionLog()), 'the return log flushed');
   const log = t.b.decisionLog();
-  assert.ok(/service start mode shadow version 0\.2\.0/.test(log), 'service start: ' + log.slice(0, 800));
+  assert.ok(/service start mode shadow version 0\.2\.1/.test(log), 'service start: ' + log.slice(0, 800));
   assert.ok(/core: switched off while standing: exit/.test(log), 'core log line');
   ['exiting', 'out', 'returning', 'ready'].forEach((s) => assert.ok(new RegExp('status ' + s + '(\\s|$)').test(log), 'status ' + s));
   assert.ok(/signal condition 12 \(ending\)/.test(log), 'condition change');
@@ -1166,7 +1166,7 @@ test('easy exit shadow: a restart while virtually out restores Out from the shad
   assertShadowHelperLines(t.b.requests());
   const log = t.b.decisionLog();
   assert.strictEqual((log.match(/service start/g) || []).length, 2, 'one service start per backend start');
-  assert.strictEqual((log.match(/service start mode shadow version 0\.2\.0/g) || []).length, 2);
+  assert.strictEqual((log.match(/service start mode shadow version 0\.2\.1/g) || []).length, 2);
   assert.ok(/signal condition|signal gear/.test(log));
 });
 
@@ -1190,7 +1190,7 @@ test('easy exit live: the decision log records the same entries (mode live, posi
   await waitFor(() => c.last().easyExit.status === 'out', 'out', 10000);
   await waitFor(() => /move exit end/.test(t.b.decisionLog()), 'the live move log flushed');
   const log = t.b.decisionLog();
-  assert.ok(/service start mode live version 0\.2\.0/.test(log), 'service start says live and version: ' + log.slice(0, 500));
+  assert.ok(/service start mode live version 0\.2\.1/.test(log), 'service start says live and version: ' + log.slice(0, 500));
   assert.ok(/status exiting/.test(log) && /status out/.test(log), 'status changes');
   assert.ok(/signal condition 12 \(ending\)/.test(log) && /signal gear 3 \(P\)/.test(log), 'signal changes');
   assert.ok(/core: switched off while standing: exit/.test(log), 'core log line');

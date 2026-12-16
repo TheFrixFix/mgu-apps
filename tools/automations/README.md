@@ -152,7 +152,7 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
     (car-tested at visit 6: the gateway does not queue, a request sent while another is unanswered is dropped
     silently), with answer matching, NRC 0x78 and timeouts; a STOP waits for the answer in flight (or 500 ms,
     then goes out anyway), goes out in the same step as that answer arrives and before anything queued, cancels
-    queued motor jobs, and an unanswered STOP is resent every 500 ms until answered or a 4 s overall bound (a STOP
+    queued motor jobs, and an unanswered STOP is resent every 700 ms (two round trips where the gateway is slow) until answered or a 4 s overall bound (a STOP
     can take 2.8 s under load); a late answer to a request given up for a STOP is not taken for the STOP's;
   - `protocol.js`: the helper's line protocol and the diagnostic frames (`docs/automations-protocol.md`);
   - `shadow.js`: shadow mode's pure cut-off and virtual seat: the allowlist (`sub` and exact driver-seat position
@@ -236,18 +236,16 @@ times against a simulated car (`test/easy-exit/`):
   subscribes to (its header has the timeline);
 - `fixtures/visit2-drive.tsv`: the visit-2 drive: condition, gear, speed (thinned above 2 km/h),
   parking brake and doors (its header has the timeline);
-- `core-test.js`: the tests (83), among them the spec's state machine table as a state x event matrix; the STOP
+- `core-test.js`: the tests (84), among them the spec's state machine table as a state x event matrix; the STOP
   timing tests measure the worst case from a stop event to the module acting on STOP at 290 ms in the sim (bound
   300 ms: one 200 ms round trip for the answer in flight plus the module's 100 ms to act), and the STOP resend test
-  uses the 500 ms wait/retry bound;
+  uses the 500 ms wait and the 700 ms repeat;
 - `random-test.js`: the 11 safety invariants over seeded random event sequences (2000 runs by default, ~35 s; a failure
   prints its seed, the script and the core's log; `node test/easy-exit/random-test.js 1 <seed>` replays it): no
   rearward fore-aft motor job goes out unless the car really stands (checked at every job), the sitting position
   is never overwritten while Out or Returning, no motor job while Fault (cleared only by a switch-on) or while Disabled, a remote start never starts a move (D28), every move ends with
   a STOP or done, a stop during a move is never lost to a try again, nothing is written during a move, after any
-  stop on purpose the motor is off within 9 s (covers the module's own 3 s stop and a fold the seat switch starts,
-  360 counts forward is about 7.9 s; a STOP does not override the switch) and a motor of ours within 1 s (4 s when the
-  seat module was silent), no exit starts while the rear-left belt is heard buckled and no rearward fore-aft job of an exit
+  stop on purpose the motors we drive are off within 1 s (4 s when the seat module was silent: its own 3 s stop), no exit starts while the rear-left belt is heard buckled and no rearward fore-aft job of an exit
   or a return runs more than 0.5 s after its buckle was heard (with the rear passenger block on, as in most runs;
   the script has rearward returns met by a rear buckle, before or during them). Each run picks an exit position too (Automatic at a level, or Fixed to fore-aft and height or all four axes), and
   its script has the seat switch, folds and a seat module that stops answering for a while. A new one goes into its `INVARIANTS` (`{ name, step(run, input, before, r), end(run) }`,

@@ -182,7 +182,7 @@ test('worst case from a stop event to the module receiving STOP: 290 ms measured
 });
 
 test('a STOP goes out anyway when the request in flight is not answered within 500 ms, and an unanswered STOP is ' +
-  'resent every 500 ms (not after 3 s) until answered', () => {
+  'resent every 700 ms (not after 3 s) until answered', () => {
   const h = standingInP();
   switchOffAt(h, 1000);
   h.at(1500, () => { h.car.o.silentGateway = true; });   // the read sent at 1600 is never answered
@@ -193,8 +193,8 @@ test('a STOP goes out anyway when the request in flight is not answered within 5
   assert.ok(urgent.length >= 3, 'STOP resent: ' + JSON.stringify(urgent));
   assert.ok(urgent[0] - 1610 <= 500, 'STOP went out within the 500 ms bound (' + (urgent[0] - 1610) + ' ms)');
   for (let i = 1; i < urgent.length; i++) {
-    assert.ok(urgent[i] - urgent[i - 1] >= 400 && urgent[i] - urgent[i - 1] <= 600,
-      'resent about every 500 ms, not 3 s: ' + JSON.stringify(urgent));
+    assert.ok(urgent[i] - urgent[i - 1] >= 600 && urgent[i] - urgent[i - 1] <= 800,
+      'resent about every 700 ms, not 3 s: ' + JSON.stringify(urgent));
   }
   assert.strictEqual(h.status, 'off');
   assert.strictEqual(h.state.motion, null, 'the move ended once the STOP was answered');
@@ -232,8 +232,18 @@ test('after a STOP\'s answer, position reads confirm the axis stands still; if i
 
 // --- interruptions and faults (ticket 06) ------------------------------------------------------------------------
 
-// Each try of a move, as the time it opened the extended session: [t].
-function tries(h) { return h.sent.filter((x) => / f26d10000001000000010300( |$)/.test(x.line)).map((x) => x.t); }
+// Each try of a move, as the time it opened the extended session: [t]. The same request sent again while it is
+// unanswered (nothing else sent in between, inside its 3 s) is not another try.
+function tries(h) {
+  const r = [];
+  let open = false;
+  h.sent.filter((x) => /^call /.test(x.line)).forEach((x) => {
+    if (!/ f26d10000001000000010300( |$)/.test(x.line)) { open = false; return; }
+    if (!open || x.t - r[r.length - 1] >= 3000) r.push(x.t);
+    open = true;
+  });
+  return r;
+}
 
 // The first STOP the module got at or after t.
 function stopAfter(h, t) { return h.car.jobs.filter((j) => j.dir === 0 && j.t >= t)[0]; }
@@ -1166,6 +1176,19 @@ test('Max into the end of the rails: the fore-aft drive stops making progress, t
   assert.ok(h.car.jobs.filter((j) => j.dir === 0).length >= 1, 'a STOP');
   assertMotorsStopped(h);
   assert.ok(h.logs.some((l) => /end stop/.test(l)), h.logs.join('\n'));
+});
+
+test('a STOP answered just as it is sent again (the repeat crosses with the answer): the move still ends in place, ' +
+  'no failed request, whatever the STOP\'s answer time', () => {
+  for (let stopMs = 200; stopMs <= 1500; stopMs += 50) {
+    const h = standingInP({ car: { car: { cond: DRIVING, gear: P, speedKmh: 0 }, stopMs: stopMs } });
+    switchOffAt(h, 1000);
+    h.run(20000);
+    assert.strictEqual(h.status, 'out', stopMs + ': ' + h.logs.join('\n'));
+    assert.ok(!h.logs.some((l) => /failed|no answer/.test(l)), stopMs + ': ' + h.logs.join('\n'));
+    near(h, 'SLV', 32800, String(stopMs));
+    assertMotorsStopped(h);
+  }
 });
 
 test('the end of the rails is never taken for the seat switch, wherever the reads fall as the seat gets there', () => {

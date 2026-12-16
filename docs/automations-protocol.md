@@ -167,7 +167,7 @@ below hold for every feature alike, and a new feature adds its own key and its o
   at a time, STOPs included. A STOP waits for the answer in flight (or 500 ms: reads answer in 120-210 ms, jobs up
   to about 300 ms; 500 ms covers normal answers and is well under 1 s), goes out in the same step as that answer
   arrives and before anything queued (queued motor jobs for that axis are cancelled), and an unanswered STOP is
-  resent every 500 ms until answered or a 4 s overall bound (a STOP can legitimately take 2.8 s under load; a late
+  resent every 700 ms (two round trips where the gateway is slow; any other unanswered request too) until answered or a 4 s overall bound (a STOP can legitimately take 2.8 s under load; a late
   answer to the request given up for it is not taken for the STOP's). The worst case from a stop event to the
   module receiving STOP is about one round trip (290 ms measured in the sim, bound 300 ms = one 200 ms round trip
   plus the module's 100 ms to act). Two axes' STOPs go out one after the other. On a slow gateway (round trips of
@@ -327,7 +327,7 @@ Every request has a decimal id, repeated in its answer; answers may come in any 
 - **The seat module** is reached through the diagnostic gateway: `call <id> 0xf8a6 128 1 1 <request>` (the `ok`
   only says the request went out), the module's answer comes as `ev 0xf8a6 0x8001 <answer>`. The core keeps one
   diagnostic request in flight (a STOP goes out after the answer in flight or a 500 ms bound, and is resent every
-  500 ms until answered or a 4 s overall bound) and matches answers by unit, service and echoed bytes. The gateway
+  700 ms until answered or a 4 s overall bound) and matches answers by unit, service and echoed bytes. The gateway
   does not queue: a request sent while an earlier one is unanswered is dropped silently. Frames:
   `tools/automations/lib/easy-exit/protocol.js`, and the workspace's `car-docs/seat-module.md`.
 - **What the core subscribes to:** `0x1531 1 1 2 0x8002` (VehicleCondition), `0x1536 1 1 4 0x8004` (gear),
