@@ -132,6 +132,11 @@ function switchedOn(car) { return isOn(car.cond); }
 function rearLeftBuckled(car) { return car.beltRL === BELT_BUCKLED; }
 function rearRightBuckled(car) { return car.beltRR === BELT_BUCKLED; }
 
+// The passenger's belt heard as exactly unbuckled / buckled now (a bad CRC or unknown value is neither). The core
+// checks these levels when a passenger move would start or stop (review fix-17, A-D/C).
+function passengerUnbuckled(car) { return car.beltPS === BELT_UNBUCKLED; }
+function passengerBuckled(car) { return car.beltPS === BELT_BUCKLED; }
+
 // The passenger seat occupied (exactly 3; not heard, 0 empty, any other value counts as empty, D35).
 function passengerOccupied(car) { return car.occPS === 3; }
 
@@ -140,5 +145,6 @@ function passengerOccupied(car) { return car.occPS === 3; }
 function seatHeld(car) { return car.seatFA === true || car.seatMem1 === true; }
 
 module.exports = { init: init, onEvent: onEvent, standing: standing, staleAt: staleAt, doorShut: doorShut, switchedOn: switchedOn,
-  rearLeftBuckled: rearLeftBuckled, rearRightBuckled: rearRightBuckled, passengerOccupied: passengerOccupied,
+  rearLeftBuckled: rearLeftBuckled, rearRightBuckled: rearRightBuckled, passengerUnbuckled: passengerUnbuckled,
+  passengerBuckled: passengerBuckled, passengerOccupied: passengerOccupied,
   seatHeld: seatHeld, COND: COND, GEAR_P: GEAR_P };

@@ -264,6 +264,10 @@ const INVARIANTS = [
           run.stopHeard[seat] = stop + ' at ' + run.h.t;
           if (b.motion.failed && !b.motion.aborted) run.failingStops++;
         }
+        // A (review fix-17): a new unbuckling after the passenger's buckle stopped an exit is a new exit trigger,
+        // not a lost stop
+        if (run.stopHeard[seat] && seat === 'passenger' && input.kind === 'line' && r.state.car.beltPS === 0 &&
+          /passenger buckling/.test(run.stopHeard[seat])) run.stopHeard[seat] = null;
         const again = a.motion && a.motion.startedAt !== b.motion.startedAt && a.moving === b.moving;
         assert.ok(!again || !run.stopHeard[seat], seat + ': the ' + (b.moving || 'move') + ' tried again after ' + run.stopHeard[seat]);
       });
@@ -401,7 +405,15 @@ const INVARIANTS = [
           const ok = b.length >= 7 && crc3530(b) === b[0] && (b[1] & 15) !== 15;
           const cur = ok ? b[3] & 3 : null;
           if (run.psPrevBelt === 1 && cur === 0) { run.psUnbuckle = true; run.psBuckle = false; }
+          // ticket 17 review (level): an unbuckling heard as 0 while a return runs (or its rest waits), also from
+          // unknown, is an unbuckling during the return
+          if (cur === 0 && (before.passenger.phase === 'returning' || (before.passenger.phase === 'out' && before.passenger.resume))) {
+            run.psUnbuckle = true;
+            run.psBuckle = false;
+          }
           if (run.psPrevBelt === 0 && cur === 1) { run.psBuckle = true; run.psUnbuckle = false; }
+          if (run.psPrevBelt !== cur && cur !== 0 && cur !== 1) run.psUnknownBelts++;
+          if (run.psPrevBelt !== cur && before.passenger.motion && before.passenger.motion.aborted) run.quickStoppingBelts++;
           run.psPrevBelt = cur;
         }
       }
@@ -430,6 +442,24 @@ const INVARIANTS = [
         assert.ok(sec && sec.enabled === true, 'a motor job to 0x6E with the passenger off: ' + line);
         assert.ok(MOVING.indexOf(ap.phase) >= 0, 'a passenger motor job while it is not moving: ' + line);
       });
+    },
+  },
+  {
+    // review of ticket 17 (A-D, level): the belt is checked when a move would start, from what was last heard:
+    // a passenger exit only with exactly 0, a passenger return (including the D17 waiting rest) only with exactly 1;
+    // unknown values (a bad CRC or 3) start neither. A retry is a new start too (new startedAt).
+    name: 'a passenger move starts only when its belt was last heard as exactly 0 (exit) or 1 (return)',
+    step(run, input, before, r) {
+      const b = seatState(before, 'passenger'), a = seatState(r.state, 'passenger');
+      const started = !!a.motion && (!b.motion || a.motion.startedAt !== b.motion.startedAt);
+      if (!started) return;
+      if (a.moving === 'exit') {
+        assert.strictEqual(r.state.car.beltPS, 0, 'a passenger exit started with the belt last heard as ' +
+          JSON.stringify(r.state.car.beltPS) + ' (was ' + r.state.passenger.phase + ')');
+      } else if (a.moving === 'return') {
+        assert.strictEqual(r.state.car.beltPS, 1, 'a passenger return started with the belt last heard as ' +
+          JSON.stringify(r.state.car.beltPS) + (b.resume ? ' (D17 rest)' : ''));
+      }
     },
   },
   {
@@ -471,7 +501,7 @@ const INVARIANTS = [
         const bo = seatState(before, other), ao = seatState(r.state, other);
         if (b.motion && bo.motion && a.phase === 'fault' && ao.motion) {
           assert.strictEqual(ao.motion.startedAt, bo.motion.startedAt, other + ' seat restarted on ' + seat + ' fault');
-          assert.ok(!ao.motion.aborted, other + ' seat aborted on ' + seat + ' fault');
+          assert.strictEqual(ao.motion.aborted, bo.motion.aborted, other + ' seat aborted on ' + seat + ' fault');
         }
         // a per-seat abort of one while the other keeps running must leave the other's motion untouched
         if (b.motion && bo.motion && !b.motion.aborted && a.motion && a.motion.aborted &&
@@ -584,7 +614,7 @@ function makeRun(seed) {
     t += Math.round(between(50, 3000));
     const at = t;
     const kind = pick(['switchOff', 'switchOff', 'switchOn', 'switchOn', 'park', 'park', 'gear', 'speed', 'speed',
-      'brake', 'belt', 'belt', 'psBelt', 'psBelt', 'psBelt', 'psBelt', 'psBelt', 'occPS',
+      'brake', 'belt', 'belt', 'psBelt', 'psBelt', 'psBelt', 'psBelt', 'psBelt', 'psBeltBurst', 'psBeltBurst', 'occPS',
       'door', 'door', 'doorPS', 'psSetting', 'psSetting',
       'remote', 'standby', 'quiet', 'sleep', 'wakeOff', 'settings', 'rear', 'rearRR', 'offRear',
       'rearMemory', 'rearRRMemory', 'seatSwitch', 'seatSignal', 'seatSignal', 'psSeatSwitch', 'fold', 'failing', 'rearReturn', 'master', 'comfort',
@@ -598,7 +628,14 @@ function makeRun(seed) {
     else if (kind === 'speed' && !quiet.speed) ev = [[0, { speedKmh: pick([0, 0, 0.02, between(0.02, 0.49), between(0.5, 1.8), between(5, 60)]) }]];
     else if (kind === 'brake') ev = [[0, { brake: pick([0, 1, 2, 4]) }]];
     else if (kind === 'belt') ev = [[0, { beltDR: pick([0, 1]) }]];
-    else if (kind === 'psBelt') ev = [[0, { beltPS: pick([0, 1]) }]];
+    else if (kind === 'psBelt') ev = [[0, { beltPS: pick([0, 1, 1, 0, 3]) }]];
+    else if (kind === 'psBeltBurst') {
+      // quick belt changes, also while a stopped move is still ending, with unknown values in between
+      const seq = pick([[0, 1, 0, 3, 1], [1, 0, 1, 0, 0], [0, 3, 1, 0, 1], [1, 3, 0, 1, 0], [0, 1, 0, 1, 3]]);
+      const gap = Math.round(between(70, 190));
+      ev = seq.map((v, i) => [i * gap, { beltPS: v }]);
+      t += seq.length * gap;
+    }
     else if (kind === 'occPS') ev = [[0, { occPS: pick([0, 3, 3, 3, 4, 7]) }]];
     else if (kind === 'offRear') {
       // someone gets in behind the driver as the seat goes out
@@ -757,7 +794,7 @@ function makeRun(seed) {
     seatFA: null, seatMem1: null, seatWallShift: 0, seatPressed: false, seatPressAt: null, seatPresses: 0,
     memDropPending: false, gwOutstanding: null, gwOutstandingAt: 0,
     psPrevBelt: null, psWallShift: 0, psUnbuckle: false, psBuckle: false, psExits: 0, psReturns: 0,
-    waitingExits: 0, buckleDuringExit: 0, unbuckleDuringReturn: 0, bothMoving: 0 };
+    waitingExits: 0, buckleDuringExit: 0, unbuckleDuringReturn: 0, bothMoving: 0, psUnknownBelts: 0, quickStoppingBelts: 0 };
   run.truth = () => {
     const c = h.car.c;
     // D29: a car the backend has never seen in P stands on the speed alone
@@ -818,6 +855,8 @@ function main() {
   let unbuckleDuringReturn = 0;
   let psExits = 0;
   let psReturns = 0;
+  let psUnknownBelts = 0;
+  let quickStoppingBelts = 0;
   for (let seed = first; seed < first + runs; seed++) {
     let run = null;
     try {
@@ -850,6 +889,8 @@ function main() {
     unbuckleDuringReturn += run.unbuckleDuringReturn;
     psExits += run.psExits;
     psReturns += run.psReturns;
+    psUnknownBelts += run.psUnknownBelts;
+    quickStoppingBelts += run.quickStoppingBelts;
   }
   // the runs must reach the cases that matter, or they prove little
   assert.ok(exits > runs / 5 && returns > runs / 20, 'too few moves: ' + exits + ' exits, ' + returns + ' returns');
@@ -866,13 +907,16 @@ function main() {
   assert.ok(buckleDuringExit > runs / 500, 'too few passenger buckles during an exit: ' + buckleDuringExit);
   assert.ok(unbuckleDuringReturn > runs / 500, 'too few passenger unbuckles during a return: ' + unbuckleDuringReturn);
   assert.ok(psExits > runs / 25 && psReturns > runs / 50, 'too few passenger moves: ' + psExits + ' exits, ' + psReturns + ' returns');
+  assert.ok(psUnknownBelts > runs / 20, 'too few unknown passenger belt values: ' + psUnknownBelts);
+  assert.ok(quickStoppingBelts > runs / 20, 'too few passenger belt changes while a stopped move was ending: ' + quickStoppingBelts);
   console.log('PASSED: ' + runs + ' random runs (seeds ' + first + '-' + (first + runs - 1) + '), ' + INVARIANTS.length +
     ' invariants, ' + exits + ' exits, ' + returns + ' returns, ' + psExits + ' passenger exits, ' + psReturns + ' passenger returns, ' +
     blocked + ' blocked (' + rearMemoryBlocks + ' by the remembered belt), ' + rearStops + ' stopped by a rear buckle, ' +
     rearReturns + ' rearward returns met by one, ' + disabledMoves + ' moves stopped by Disabled, ' + failingStops +
     ' stops during a failing move, ' + seatPresses + ' seat switch presses, ' + bothMoving + ' both moving, ' +
     waitingExits + ' waiting passenger exits, ' + buckleDuringExit + ' buckles during an exit, ' +
-    unbuckleDuringReturn + ' unbuckles during a return, ' + faults + ' faults, ' + ((Date.now() - started) / 1000).toFixed(1) +
+    unbuckleDuringReturn + ' unbuckles during a return, ' + psUnknownBelts + ' unknown passenger belts, ' +
+    quickStoppingBelts + ' belt changes while stopping, ' + faults + ' faults, ' + ((Date.now() - started) / 1000).toFixed(1) +
     ' s (random, node ' + process.version + ')');
 }
 

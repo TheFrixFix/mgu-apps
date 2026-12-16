@@ -9,7 +9,9 @@
 //     A STOP still carries `urgent` in the helper protocol (the helper, native and shadow, know it), but it is no
 //     longer sent beside the request in flight: it waits for that answer (or a short bound) and goes out first,
 //     before everything queued. A STOP that is not answered is sent again after a short time (as any request is), until it
-//     is answered or an overall bound is reached.
+//     is answered or an overall bound is reached. With both seats on, a request whose tag was dropped while it was
+//     active (a move's deadline expired) stays as an orphan in the gateway until answered or timed out, so the next
+//     request is not sent beside it and dropped by the gateway.
 // Node 8 compatible.
 //
 // State: { up, nextId, calls: { id: { tag, u? } }, active: uds | null, queue: [uds], cancelled: [result],
@@ -158,13 +160,17 @@ function finish(st, ctx, u, result, results) {
   }
   u.ids.forEach((id) => { delete st.calls[id]; });
   st.abandoned = [];
-  result.tag = u.tag;
-  result.req = u.req;
-  if (u.otherAhead) { result.otherAhead = true; result.queuedMs = u.queuedMs; }
-  // With both seats on, the exact time the request waited before it was sent belongs to neither round trip:
-  // motion subtracts it from its rtt estimate (without it a request deferred behind the other seat's STOP looks slow).
-  if (isShared(ctx)) { result.queuedMs = u.queuedMs || 0; if (result.queuedMs > 0) result.otherAhead = true; }
-  results.push(result);
+  // An orphan (its tag was dropped, e.g. a move's deadline expired) still occupies the gateway until answered or
+  // timed out, but its result goes nowhere (and the next request waits for that).
+  if (!u.orphan) {
+    result.tag = u.tag;
+    result.req = u.req;
+    if (u.otherAhead) { result.otherAhead = true; result.queuedMs = u.queuedMs; }
+    // With both seats on, the exact time the request waited before it was sent belongs to neither round trip:
+    // motion subtracts it from its rtt estimate (without it a request deferred behind the other seat's STOP looks slow).
+    if (isShared(ctx)) { result.queuedMs = u.queuedMs || 0; if (result.queuedMs > 0) result.otherAhead = true; }
+    results.push(result);
+  }
   // With a shared gateway (both seats on) the next queued request goes out in pump(), after the core has processed
   // these answers (a STOP it answers with goes ahead of them). With the passenger off the old immediate order is
   // kept exactly.
@@ -216,6 +222,13 @@ function onLine(st, ctx, msg) {
       abandonedAnswer(st, ctx, null, r);
       return results;
     }
+    if (u.orphan) {
+      if (r.unit !== u.unit || !P.matchAnswer(u.req, r.uds)) return results;
+      const om = P.matchAnswer(u.req, r.uds);
+      if (om === 'pending') { u.deadline = ctx.now + PENDING_TIMEOUT_MS; return results; }
+      finish(st, ctx, u, { ok: false, why: 'orphaned' }, results);
+      return results;
+    }
     if (r.unit !== u.unit) {
       // not the active request's answer: never take one seat's answer for the other's
       abandonedAnswer(st, ctx, u, r);
@@ -248,7 +261,22 @@ function collectCancelled(st) {
 // next queued request goes out.
 function drop(st, ctx, tag) {
   const gone = [];
-  if (st.active && st.active.tag === tag) { gone.push(st.active); st.active = null; }
+  if (st.active && st.active.tag === tag) {
+    if (isShared(ctx)) {
+      // the request is still in the gateway: keep it as an orphan (no result delivered, no resend) until its
+      // answer or deadline, so nothing is sent beside it and dropped by the gateway
+      const u = st.active;
+      u.orphan = true;
+      u.tag = null;
+      u.retryAt = null;
+      u.urgent = false;
+      u.deferAt = null;
+      u.ids.forEach((id) => { delete st.calls[id]; });
+    } else {
+      gone.push(st.active);
+      st.active = null;
+    }
+  }
   const kept = [];
   st.queue.forEach((u) => { if (u.tag === tag) gone.push(u); else kept.push(u); });
   st.queue = kept;

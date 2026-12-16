@@ -17,9 +17,13 @@
 // passenger part falls back safely to off. Writes follow D27: never during a move of either seat.
 //
 // Shadow mode (easyExit.shadow, default true; lib/easy-exit/shadow.js): every line the core sends goes through one
-// place here, sendLine: only sub lines and exact gateway calls to an enabled seat for a position read or either
-// session reach the helper; motor jobs and STOPs of both seats are answered by pure virtual seats, everything else
-// is blocked and logged. Position answers get that seat's virtual offset added before the core sees them. The
+// place here, sendLine: only sub lines and exact gateway calls to a seat that is on (or switched off while a move
+// of its still ends) for a position read or either session reach the helper; motor jobs and STOPs of both seats
+// are answered by pure virtual seats, everything else
+// is blocked and logged. A seat switched off while a move of its still runs keeps passing its reads and session
+// close until that move has ended; a seat that was never on blocks everything (nothing reaches 0x6E). Position
+// answers get that seat's virtual offset added before the core sees them. saveExitPosition's patch is built from
+// the settings as they are when the seat's answer comes, so a change made while it reads is not put back. The
 // core's persisted state and both virtual offsets live together in easy-exit-shadow.json (never the real
 // easy-exit.json). Both modes write the same decision log (easy-exit.log, lib/easy-exit/decision-log.js); live
 // mode logs what it actually sent without letting logging delay or change the car helper. Shadow mode has its own
@@ -272,7 +276,7 @@ function createEasyExit(opts) {
     }
     state = core.init(Object.assign({}, opts.core, { saved: saved }));
     shadowSt = shadow ? shadowLib.init({ offset: offset, now: now,
-      seats: { driver: sec.enabled === true, passenger: passengerEnabled(sec) } }) : null;
+      seats: shadowSeats() }) : null;
     if (state.sitting) log('easy exit: restored out (sitting at ' + JSON.stringify(state.sitting) + '); waits for a return event');
     if (state.passenger && state.passenger.sitting) {
       log('easy exit: restored passenger out (sitting at ' + JSON.stringify(state.passenger.sitting) + '); waits for a return event');
@@ -281,7 +285,15 @@ function createEasyExit(opts) {
     lastLoggedPStatus = null;
     lastRealPositions.driver = null;
     lastRealPositions.passenger = null;
-    if (shadowSt) shadowSt.seats = { driver: sec.enabled === true, passenger: passengerEnabled(sec) };
+  }
+
+  // Shadow mode's seat allowlist: a seat that is on passes its reads and sessions at once. A seat that was switched
+  // off while a move of its still runs keeps passing them until that move has ended (the move's confirming reads
+  // and session close); a never-on seat stays blocked (nothing reaches its module).
+  function shadowSeats() {
+    const driverMoving = !!(state && state.motion);
+    const passMoving = !!(state && state.passenger && state.passenger.motion);
+    return { driver: section.enabled === true || driverMoving, passenger: passengerEnabled(section) || passMoving };
   }
 
   function posWithOffset(real, off) {
@@ -539,6 +551,7 @@ function createEasyExit(opts) {
     const beforeMoving = { driver: !!state.motion, passenger: !!(state.passenger && state.passenger.motion) };
     const r = core.step(state, input);
     state = r.state;
+    if (shadowSt) shadowSt.seats = shadowSeats();
     const out = r.out;
     const afterMoving = { driver: !!state.motion, passenger: !!(state.passenger && state.passenger.motion) };
     const starting = SEATS.filter((seat) => afterMoving[seat] && !beforeMoving[seat]);
@@ -568,7 +581,9 @@ function createEasyExit(opts) {
       const seat = a.seat || entry.seat;
       log('easy exit: ' + (seat === 'passenger' ? 'passenger exit position saved: ' : 'exit position saved: ') + JSON.stringify(pos));
       if (seat === 'passenger') {
-        const cur = entry.sec && entry.sec.passenger ? entry.sec.passenger : section.passenger;
+        // F: build the patch from the settings as they are when the answer comes (not as they were when asked):
+        // a change made while the seat was being read (e.g. switched off) must not be put back.
+        const cur = section.passenger && typeof section.passenger === 'object' ? section.passenger : {};
         entry.cb(null, { passenger: Object.assign({}, cur, { exitPosition: pos }) });
       } else {
         entry.cb(null, { exitPosition: pos });
@@ -722,7 +737,7 @@ function createEasyExit(opts) {
       const p = seat === 'passenger' ? sec.passenger : sec;
       if (!p || p.enabled !== true) { cb(seat === 'passenger' ? 'passenger easy exit is off' : 'easy exit is off'); return; }
       const id = String(nextSave++);
-      saving[id] = { cb: cb, seat: seat, allAxes: p.saveAllAxes === true, sec: sec };
+      saving[id] = { cb: cb, seat: seat, allAxes: p.saveAllAxes === true };
       feed({ kind: 'save-position', id: id, seat: seat });
     },
   };
@@ -751,8 +766,6 @@ function createEasyExit(opts) {
         ensureDecisionLog();
         decisionEntry('mode ' + modeName());
       }
-    } else if (shadowSt) {
-      shadowSt.seats = { driver: sec.enabled === true, passenger: passengerEnabled(sec) };
     }
     if ((sec.enabled === true || passengerEnabled(sec)) && !logStarted) {
       ensureDecisionLog();

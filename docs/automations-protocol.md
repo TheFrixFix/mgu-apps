@@ -125,7 +125,10 @@ Replies to commands:
   off` / `passenger easy exit is off`; the car helper runs only while at least one seat is on), before the car
   helper is ready (`the car helper is not ready`), while either seat moves (`the seat is moving`), for an unknown
   seat (`unknown seat`) or when the seat module doesn't answer (`the seat module did not answer: …`). Saving
-  doesn't change `exitMode`.
+  doesn't change `exitMode`. The patch returned when the seat answers is built from the settings as they are at
+  that moment, not as they were when the save was asked for: a setting changed while the seat was read (for
+  example the passenger seat switched off) is kept, and the answer cannot put old values or the old `enabled`
+  back.
 - Unknown commands or features: `ok:false`, connection stays open. A line that isn't JSON: ignored and logged.
 
 ## Features
@@ -222,20 +225,35 @@ below hold for every feature alike, and a new feature adds its own key and its o
   heard going buckled -> unbuckled while the seat is occupied (occupancy exactly 3; not heard or any other value
   counts as empty, so nothing moves) and the car stands, whether the car is on or off. Seen unbuckled before the
   car stands, the exit waits; when it stands it checks again (still unbuckled, occupied exactly 3, rear-right not
-  blocked) and starts, or drops the wait if empty or blocked. A new buckle drops a waiting exit; so do the
-  passenger seat or feature off, the master off, Comfort on, the helper going down, and a wake from sleep. A
-  switch-off never starts it. Occupancy is checked only when the exit starts; a retry of the same failing exit does
-  not recheck it, and the passenger getting out during the exit doesn't stop it. Its return is **only** a new
-  buckle (unbuckled -> buckled) with the passenger's door (`0x5530` byte 3) shut; a switch-on never returns it, but
-  a switch-on during the exit stops it. Buckling during the exit stops it and, with the passenger's door shut, it
-  returns once the exit has ended; unbuckling during the return stops the return and starts the exit again once
-  standing (or waits for standing), keeping the first sitting position, with Automatic relative to that sitting
-  position, not where the seat stopped. The passenger's door opening stops the return; a rearward part needs the car
-  standing and the rear-right belt not heard buckled now. Out survives many drives; a later unbuckling while Out
-  does nothing and never replaces the sitting position. A belt first heard in either state, or going unknown, is no
-  edge. The passenger seat has no memory buttons, and the driver's seat switch signal (`0xB512 0x8017`) and memory 1
-  never stop or block the passenger's seat; its own switch is seen only as uncommanded motion from the positions
-  (`switched`, `stalled`). The driver's seat keeps its switch-off exit and switch-on/buckle return; a switch-on
+  blocked) and starts, or drops the wait if empty or blocked. The belt is checked by its level at the moment a move
+  would start or stop, and the same rules also cover changes that go through unknown (a bad CRC or 3), which give
+  no edge: belt heard as exactly 1 drops a waiting exit (edge or not); unknown keeps the wait waiting; an exit
+  starts only with the belt last heard as exactly 0. A running passenger exit stops when the belt is heard as
+  exactly 1, and a running passenger return stops when it is heard as exactly 0, as with the edges. Retries do not
+  start against the belt's value: an exit retry needs exactly 0, a return retry exactly 1. The passenger seat or
+  feature off, the master off, Comfort on, the helper going down, and a wake from sleep still drop the wait and
+  reset the new-buckle state. A switch-off never starts the exit. Occupancy is checked only when the exit starts
+  (and not on a retry); the passenger getting out during the exit doesn't stop it. Its return is **only** a new buckle
+  (unbuckled -> buckled edge) with the passenger's door (`0x5530` byte 3) shut; a restored Out, a switch-on or a
+  helper restart with the belt already buckled never starts one, and a switch-on never returns it, but a switch-on
+  during the exit stops it. Buckling during the exit stops it; once that stopped exit has ended it returns only if
+  the belt is still heard as exactly 1 with that new buckle edge and the door is shut, else it stays Out (door
+  open). Unbuckling again before the stopped exit has ended is a new unbuckling: no return, and the exit runs
+  again once standing (same conditions as any exit), keeping the first sitting position. Unbuckling during the
+  return stops the return and starts the exit again once standing (or waits for standing), keeping the first
+  sitting position, with Automatic relative to that sitting position, not where the seat stopped; a new buckle
+  before the stopped return ends with the door shut continues the return to the sitting position, with the door
+  open it stays Out. Unbuckling during the return's waiting rearward rest (D17, `resume`) cancels that rest and is
+  an unbuckling during the return: the exit waits for standing and starts then, first sitting position kept.
+  Unknown does not start either move; a stopped return whose unbuckling was followed by unknown keeps the exit
+  waiting unless a new buckle came after the unbuckling. The passenger's door opening stops the return; a rearward
+  part needs the car standing and the rear-right belt not heard buckled now. Out survives many drives; a later
+  unbuckling while simply Out (not a return running or waiting) does nothing and never replaces the sitting
+  position. A belt first heard in either state, or going unknown, is no edge. Automatic relative to an existing
+  sitting position (when the passenger exits again after an interrupted return) never drives forward
+  (`noForward`). The passenger seat has no memory buttons, and the driver's seat switch signal (`0xB512 0x8017`)
+  and memory 1 never stop or block the passenger's seat; its own switch is seen only as uncommanded motion from the
+  positions (`switched`, `stalled`). The driver's seat keeps its switch-off exit and switch-on/buckle return; a switch-on
   clears both seats' faults, and a fault or stop in one seat leaves the other working. The helper runs while either
   seat is on; each seat's saved sitting position and rear-belt memory are its own; a passenger part that is invalid
   in an older state file restores nothing. Auto start/stop keeps the condition at driving and never triggers either
@@ -326,9 +344,11 @@ below hold for every feature alike, and a new feature adds its own key and its o
   count over. Switching a seat off and on clears its fault too. A fault in one seat leaves the other working.
 - **Shadow mode:** `easyExit.shadow` is on by default until the parked motion test has passed on the car, and covers
   both seats. Easy exit's core still runs unchanged on the car's live signals, but every line from the core goes
-  through one allowlist (`lib/easy-exit/shadow.js`) before the helper: only `sub` lines and gateway calls to an
-  enabled seat's module (`0x6D` driver or `0x6E` passenger) that decode exactly to the position read (`22 d7 02`) or
-  either session (`10 03`, `10 01`) reach the helper; a call to a seat that is off is blocked. Motor jobs and STOPs
+  through one allowlist (`lib/easy-exit/shadow.js`) before the helper: only `sub` lines and gateway calls to a
+  seat's module (`0x6D` driver or `0x6E` passenger) that is on, or was switched off while a move of that seat is
+  still ending (its confirming reads and session close), that decode exactly to the position read (`22 d7 02`) or
+  either session (`10 03`, `10 01`) reach the helper; a call to a seat that is off with no move of its running is
+  blocked, and a passenger seat that was never on sends nothing to `0x6E`. Motor jobs and STOPs
   of either seat never do: a pure virtual seat per seat answers them in that seat's real wire format (`ok <id>
   00000001`, then the gateway event about 200 ms later) and moves a per-axis offset from that real seat at the
   per-direction speeds of `motion.js`/`sim-car.js`, with coast and the module's own 3 s stop after the last job. No
