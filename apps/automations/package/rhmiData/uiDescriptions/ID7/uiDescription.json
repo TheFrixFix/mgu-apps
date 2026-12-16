@@ -572,6 +572,248 @@
               }
             }
           ]
+        },
+        "42": {
+          "type": "checkBox",
+          "name": "autoEePassenger",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            },
+            "Enabled": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Passenger seat",
+                "type": "Text"
+              },
+              "eParam_RowSelected": {
+                "value": false,
+                "type": "Bool"
+              }
+            }
+          ]
+        },
+        "43": {
+          "type": "label",
+          "name": "autoEePassengerStatus",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Automations service not running",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "44": {
+          "type": "label",
+          "name": "autoEeHeadPassengerPosition",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Passenger exit position",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "45": {
+          "type": "dropDownMenu",
+          "name": "autoEePassengerMode",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            },
+            "Enabled": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "cells": {
+            "HeaderText": {
+              "value": "Exit position",
+              "type": "Text"
+            },
+            "SelectedItem": {
+              "value": 1,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "ItemText": {
+                "value": "Fixed",
+                "type": "Text"
+              }
+            },
+            {
+              "ItemText": {
+                "value": "Automatic",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "46": {
+          "type": "button",
+          "name": "autoEePassengerSave",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            },
+            "Enabled": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Save current position as exit position",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "47": {
+          "type": "label",
+          "name": "autoEePassengerSaved",
+          "properties": {
+            "Visible": {
+              "value": 0,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "48": {
+          "type": "checkBox",
+          "name": "autoEePassengerAllAxes",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            },
+            "Enabled": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Save all axes",
+                "type": "Text"
+              },
+              "eParam_RowSelected": {
+                "value": false,
+                "type": "Bool"
+              }
+            }
+          ]
+        },
+        "49": {
+          "type": "dropDownMenu",
+          "name": "autoEePassengerBack",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            },
+            "Enabled": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "cells": {
+            "HeaderText": {
+              "value": "Seat moves back",
+              "type": "Text"
+            },
+            "SelectedItem": {
+              "value": 1,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "ItemText": {
+                "value": "A little",
+                "type": "Text"
+              }
+            },
+            {
+              "ItemText": {
+                "value": "Medium",
+                "type": "Text"
+              }
+            },
+            {
+              "ItemText": {
+                "value": "Max",
+                "type": "Text"
+              }
+            }
+          ]
         }
       }
     }

@@ -168,12 +168,17 @@ class SignalTracker {
       const text = st === 'unknown' ? 'signal speed unknown' : 'signal speed ' + this.car.speedKmh + ' km/h (' + st + ')';
       add(this.change('speed', st, text));
     } else if (msg.key === P.EV.belt) {
-      const dr = this.car.beltDR, rl = this.car.beltRL;
-      add(this.change('beltDR', dr, 'signal belt driver ' + (dr === null ? 'unknown' : dr + ' (' + (BELT_NAME[dr] || 'unknown') + ')')));
-      add(this.change('beltRL', rl, 'signal belt rear-left ' + (rl === null ? 'unknown' : rl + ' (' + (BELT_NAME[rl] || 'unknown') + ')')));
+      const dr = this.car.beltDR, ps = this.car.beltPS, rl = this.car.beltRL, rr = this.car.beltRR, occ = this.car.occPS;
+      const name = (v) => (v === null ? 'unknown' : v + ' (' + (BELT_NAME[v] || 'unknown') + ')');
+      add(this.change('beltDR', dr, 'signal belt driver ' + name(dr)));
+      add(this.change('beltPS', ps, 'signal belt passenger ' + name(ps)));
+      add(this.change('beltRL', rl, 'signal belt rear-left ' + name(rl)));
+      add(this.change('beltRR', rr, 'signal belt rear-right ' + name(rr)));
+      add(this.change('occPS', occ, 'signal passenger occupancy ' + (occ === null ? 'unknown' : occ)));
     } else if (msg.key === P.EV.door) {
-      const v = this.car.doorDR;
-      add(this.change('doorDR', v, 'signal door driver ' + (v === null ? 'unknown' : v)));
+      const dr = this.car.doorDR, ps = this.car.doorPS;
+      add(this.change('doorDR', dr, 'signal door driver ' + (dr === null ? 'unknown' : dr)));
+      add(this.change('doorPS', ps, 'signal door passenger ' + (ps === null ? 'unknown' : ps)));
     } else if (msg.key === P.EV.remote) {
       const v = this.car.remoteStart;
       add(this.change('remoteStart', v, 'signal remote start ' + (v === null ? 'unknown' : v ? 'active' : 'off')));

@@ -6,7 +6,8 @@
  *
  * FakeBackend: the Automations backend's control socket, with the master
  * switch (feature sets refused with "master off" while it is off), rollerRemap
- * and easyExit (pushFeature changes any feature's part of the state)
+ * and easyExit including its nested passenger part and saveExitPosition's
+ * seat (pushFeature changes any feature's part of the state)
  * (docs/automations-protocol.md). Sends the whole state on connect and after
  * each change; answers get/set; keeps every line received in `received`.
  *
@@ -82,6 +83,12 @@ class FakeBackend extends EventEmitter {
             const patch = {};
             ['exitMode', 'moveBack', 'saveAllAxes', 'rearBlock', 'returnIfMoved'].forEach((k) => { if (m[k] !== undefined) patch[k] = m[k]; });
             if (m.enabled !== undefined) Object.assign(patch, { enabled: m.enabled, status: m.enabled ? 'starting' : 'off', detail: '' });
+            if (m.passenger !== undefined && m.passenger && typeof m.passenger === 'object') {
+                const cur = (this.state.easyExit && this.state.easyExit.passenger) || {};
+                const pp = Object.assign({}, cur, m.passenger);
+                if (m.passenger.enabled !== undefined) Object.assign(pp, { status: m.passenger.enabled ? 'starting' : 'off', detail: '' });
+                patch.passenger = pp;
+            }
             this.pushFeature('easyExit', patch);
         } else if (m.cmd === 'saveExitPosition') {
             /* the seat as the fake has it: fore-aft and height, all four with saveAllAxes */
@@ -90,9 +97,16 @@ class FakeBackend extends EventEmitter {
                 return;
             }
             this._send(sock, { ok: true, id: m.id });
-            const seat = { SLV: 33000, SHV: 32700, LNV: 32500, SNV: 32700 };
-            const all = this.state.easyExit && this.state.easyExit.saveAllAxes;
-            this.pushFeature('easyExit', { exitPosition: all ? seat : { SLV: seat.SLV, SHV: seat.SHV } });
+            const which = m.seat === 'passenger' ? 'passenger' : 'driver';
+            const seat = which === 'passenger' ? { SLV: 33100, SHV: 32600, LNV: 32600, SNV: 32800 } : { SLV: 33000, SHV: 32700, LNV: 32500, SNV: 32700 };
+            const sec = which === 'passenger' ? (this.state.easyExit && this.state.easyExit.passenger) : this.state.easyExit;
+            const all = sec && sec.saveAllAxes;
+            const pos = all ? seat : { SLV: seat.SLV, SHV: seat.SHV };
+            if (which === 'passenger') {
+                this.pushFeature('easyExit', { passenger: Object.assign({}, sec || {}, { exitPosition: pos }) });
+            } else {
+                this.pushFeature('easyExit', { exitPosition: pos });
+            }
         } else if (m.cmd === 'set' && m.feature === 'rollerRemap' && !this.state.master.enabled) {
             this._send(sock, { ok: false, id: m.id, error: 'master off' });
         } else if (m.cmd === 'set' && m.feature === 'rollerRemap' && m.acceleration !== undefined) {

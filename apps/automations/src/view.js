@@ -92,6 +92,20 @@ const EASY_EXIT_DETAIL = {
 };
 const NEEDS_NEWER_SERVICE = 'Needs a newer Automations service';
 
+function exitStatusText(e) {
+    const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+    let text = has(EASY_EXIT_TEXT, e.status) ? EASY_EXIT_TEXT[e.status] : '';
+    if (has(EASY_EXIT_DETAIL, e.status) && has(EASY_EXIT_DETAIL[e.status], e.detail)) {
+        text = EASY_EXIT_DETAIL[e.status][e.detail];
+    } else if (e.status === 'fault' && e.detail) {
+        text = `Fault: ${e.detail}`;   /* the backend's reason, as it gives it */
+    }
+    if (!e.enabled) {
+        text = e.status === 'comfort' ? COMFORT_ON_OFF : '';
+    }
+    return text;
+}
+
 /* The Easy exit page's "Driver seat" checkbox and its status line. A backend
  * without easyExit is an older one: greyed, and says so. */
 function easyExitView(state) {
@@ -105,35 +119,46 @@ function easyExitView(state) {
     if (!masterOf(state).enabled || e.status === 'master-off') {
         return { available: false, checked: e.enabled, status: EASY_EXIT_TEXT['master-off'] };
     }
-    const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
-    let text = has(EASY_EXIT_TEXT, e.status) ? EASY_EXIT_TEXT[e.status] : '';
-    if (has(EASY_EXIT_DETAIL, e.status) && has(EASY_EXIT_DETAIL[e.status], e.detail)) {
-        text = EASY_EXIT_DETAIL[e.status][e.detail];
-    } else if (e.status === 'fault' && e.detail) {
-        text = `Fault: ${e.detail}`;   /* the backend's reason, as it gives it */
-    }
-    if (!e.enabled) {
-        text = e.status === 'comfort' ? COMFORT_ON_OFF : '';
-    }
-    return { available: true, checked: e.enabled, status: text };
+    return { available: true, checked: e.enabled, status: exitStatusText(e) };
 }
 
-/* "Disabled with rear passengers" (easyExit.rearBlock): usable with the
- * "Driver seat" row; greyed for a backend without it (older).
+/* The "Passenger seat" checkbox and its status line: a backend without the
+ * nested easyExit.passenger part is an older one: greyed, and says so. */
+function passengerEasyExitView(state) {
+    if (!state || !state.rollerRemap) {
+        return { available: false, checked: false, status: NO_SERVICE };
+    }
+    const e = state.easyExit;
+    const p = e && e.passenger;
+    if (!p || typeof p.enabled !== 'boolean' || typeof p.status !== 'string') {
+        return { available: false, checked: false, status: NEEDS_NEWER_SERVICE };
+    }
+    if (!masterOf(state).enabled || p.status === 'master-off') {
+        return { available: false, checked: p.enabled, status: EASY_EXIT_TEXT['master-off'] };
+    }
+    return { available: true, checked: p.enabled, status: exitStatusText(p) };
+}
+
+function anyEasyExitAvailable(state) {
+    return easyExitView(state).available || passengerEasyExitView(state).available;
+}
+
+/* "Disabled with rear passengers" (easyExit.rearBlock): shared by both seats;
+ * usable with either seat's row; greyed for a backend without it (older).
  * -> { available, checked } */
 function rearBlockView(state) {
     const e = state && state.easyExit;
     const known = !!e && typeof e.rearBlock === 'boolean';
-    return { available: known && easyExitView(state).available, checked: known ? e.rearBlock : true };
+    return { available: known && anyEasyExitAvailable(state), checked: known ? e.rearBlock : true };
 }
 
-/* "Return even if the seat was moved" (easyExit.returnIfMoved): usable with
- * the "Driver seat" row; greyed for a backend without it (older).
- * -> { available, checked } */
+/* "Return even if the seat was moved" (easyExit.returnIfMoved): shared by both
+ * seats; usable with either seat's row; greyed for a backend without it
+ * (older). -> { available, checked } */
 function returnIfMovedView(state) {
     const e = state && state.easyExit;
     const known = !!e && typeof e.returnIfMoved === 'boolean';
-    return { available: known && easyExitView(state).available, checked: known ? e.returnIfMoved : true };
+    return { available: known && anyEasyExitAvailable(state), checked: known ? e.returnIfMoved : true };
 }
 
 /* The exit position rows (docs/automations-protocol.md, easyExit.exitMode ...),
@@ -145,31 +170,34 @@ const NO_EXIT_POSITION = 'No exit position saved';
 /* -> { mode: {available, selected}, save: {available}, saved: {visible, text},
  *      allAxes: {available, checked}, moveBack: {available, selected} }
  * Fixed: Save current position, its line and Save all axes usable; Automatic:
- * Seat moves back. Everything greyed while the Driver seat row is (no
- * backend, master off) or the backend has no exit position settings (older).
- * saveError: why the last save was refused, or '' */
-function exitPositionView(state, saveError) {
+ * Seat moves back. Everything greyed while that seat's row is (no backend,
+ * master off, or an older backend without the passenger part) or the backend
+ * has no exit position settings (older). seat: 'driver' (default) or
+ * 'passenger'. saveError: why the last save was refused, or '' */
+function exitPositionView(state, saveError, seat) {
     const e = state && state.easyExit;
-    const known = !!e && EXIT_MODES.indexOf(e.exitMode) >= 0 && MOVE_BACKS.indexOf(e.moveBack) >= 0;
-    const on = known && easyExitView(state).available;
-    const fixed = known && e.exitMode === 'fixed';
+    const which = seat === 'passenger' ? 'passenger' : 'driver';
+    const s = which === 'passenger' ? (e && e.passenger) : e;
+    const known = !!s && EXIT_MODES.indexOf(s.exitMode) >= 0 && MOVE_BACKS.indexOf(s.moveBack) >= 0;
+    const on = known && (which === 'passenger' ? passengerEasyExitView(state).available : easyExitView(state).available);
+    const fixed = known && s.exitMode === 'fixed';
     let text = '';
     if (fixed) {
         if (saveError) {
             text = `Not saved: ${saveError}`;
-        } else if (!e.exitPosition) {
+        } else if (!s.exitPosition) {
             text = NO_EXIT_POSITION;
         } else {
-            text = `Exit position saved: ${Object.keys(e.exitPosition).length > 2 ? 'all axes' : 'fore-aft and height'}`;
+            text = `Exit position saved: ${Object.keys(s.exitPosition).length > 2 ? 'all axes' : 'fore-aft and height'}`;
         }
     }
     return {
-        mode: { available: on, selected: known ? EXIT_MODES.indexOf(e.exitMode) : 1 },
+        mode: { available: on, selected: known ? EXIT_MODES.indexOf(s.exitMode) : 1 },
         save: { available: on && fixed },
         saved: { visible: on && fixed, text: on && fixed ? text : '' },
-        allAxes: { available: on && fixed, checked: known && e.saveAllAxes === true },
-        moveBack: { available: on && !fixed, selected: known ? MOVE_BACKS.indexOf(e.moveBack) : 1 }
+        allAxes: { available: on && fixed, checked: known && s.saveAllAxes === true },
+        moveBack: { available: on && !fixed, selected: known ? MOVE_BACKS.indexOf(s.moveBack) : 1 }
     };
 }
 
-module.exports = { returnIfMovedView, rearBlockView, exitPositionView, EXIT_MODES, MOVE_BACKS, NO_EXIT_POSITION, easyExitView, EASY_EXIT_TEXT, NEEDS_NEWER_SERVICE, rollerView, masterView, accelView, ACCEL_LEVELS, STATUS_TEXT, NO_SERVICE, MASTER_OFF_STILL_LOADED, MASTER_ON_NOT_LOADED };
+module.exports = { returnIfMovedView, rearBlockView, exitPositionView, EXIT_MODES, MOVE_BACKS, NO_EXIT_POSITION, easyExitView, passengerEasyExitView, EASY_EXIT_TEXT, NEEDS_NEWER_SERVICE, rollerView, masterView, accelView, ACCEL_LEVELS, STATUS_TEXT, NO_SERVICE, MASTER_OFF_STILL_LOADED, MASTER_ON_NOT_LOADED };

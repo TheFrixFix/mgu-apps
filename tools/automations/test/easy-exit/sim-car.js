@@ -6,9 +6,10 @@
 //   const car = new SimCar(opts)
 //   car.input(line, t)      a request line from the backend at time t (ms)
 //   car.quiet(keys, on)     stops / resumes sending these signals (['gear', ...]); their values still change
-//   car.set(patch, t)       the car changes: { cond, gear, speedKmh, brake, beltDR, beltRL, doorDR, remoteStart,
-//                           seatFA, seatMem1 } (belts 0 unbuckled, 1 buckled; doorDR 0 shut, 1 open; remoteStart
-//                           true/false; seatFA / seatMem1 true = the fore-aft switch / memory 1 held in 0xb512 0x8017)
+//   car.set(patch, t)       the car changes: { cond, gear, speedKmh, brake, beltDR, beltPS, beltRL, beltRR, occPS,
+//                           doorDR, doorPS, remoteStart, seatFA, seatMem1 } (belts 0 unbuckled, 1 buckled; occPS 3
+//                           occupied, 0 empty; doors 0 shut, 1 open; remoteStart true/false; seatFA / seatMem1 true =
+//                           the fore-aft switch / memory 1 held in 0xb512 0x8017)
 //   car.sleep(t)            the head unit sleeps: nothing more is sent, signal events not yet delivered are lost
 //                           (values still change with set())
 //   car.wake(t)             it wakes: every subscribed signal is sent again, as the car's services come back
@@ -16,9 +17,9 @@
 //                           parking brake ~280 ms after it), and the repeats resume
 //   car.nextAt()            when it next has a line to send (Infinity: none)
 //   car.take(t)             the lines due by t, in order: [{ t, line }]
-//   car.seatAt(t)           the seat's hall counters at t: { SLV, SHV, LNV, SNV }
-//   car.motorsAt(t)         the axes whose motor runs at t
-//   car.jobs                every motor job and STOP the module carried out: { t, axis, dir } (dir 0 = STOP)
+//   car.seatAt(t[, seat])   a seat's hall counters at t: { SLV, SHV, LNV, SNV } (seat: 'driver' default | 'passenger')
+//   car.motorsAt(t[, seat]) the axes whose motor runs at t
+//   car.jobs                every motor job and STOP the module carried out: { t, seat, axis, dir } (dir 0 = STOP)
 //   car.requests            every request line received: { t, line }
 //   car.maxMotors           the most motors that ran at once
 //
@@ -37,9 +38,9 @@
 // released, a later motor job from us drives the seat again. `seatSwitch()` moves the seat without sending the car's
 // own switch signal (0xb512 0x8017), so position-based fallback tests keep exercising the fallback; set({ seatFA,
 // seatMem1 }) sends the captured signal (byte 0 02/00, byte 9 01/00) on subscribe and on change.
-//   car.seatSwitch(axis, dir, t, ms)   the driver holds the switch: axis driven in dir (1 plus, 2 minus) for ms
-//   car.driveTo(axis, to, t) -> end    the module drives axis to `to` by itself (a fold and its return): the time
-//                                      it gets there
+//   car.seatSwitch(axis, dir, t, ms[, seat])   the driver/passenger holds the switch: axis driven in dir for ms
+//   car.driveTo(axis, to, t[, seat]) -> end    the module drives axis to `to` by itself (a fold and its return): the
+//                                              time it gets there
 'use strict';
 
 const P = require('../../lib/easy-exit/protocol');
@@ -70,8 +71,8 @@ const DEFAULTS = {
   gatewayQueue: false,  // true: old queueing (a request waits for the earlier answer); default: drop while unanswered
   refuseSubs: [],       // services whose sub answers `error <id> subscription refused (0x07)`, e.g. ['0xb512']
   silentSubs: [],       // services whose sub is never answered and sends no values, e.g. ['0xb512']
-  car: { cond: 0x0a, gear: 3, speedKmh: 0, brake: 1, beltDR: 0, beltRL: 0, doorDR: 0, remoteStart: false,
-    seatFA: false, seatMem1: false },
+  car: { cond: 0x0a, gear: 3, speedKmh: 0, brake: 1, beltDR: 0, beltPS: 0, beltRL: 0, beltRR: 0, occPS: 0,
+    doorDR: 0, doorPS: 0, remoteStart: false, seatFA: false, seatMem1: false },
 };
 
 const SUB_KEYS = { '0x1531': ['cond'], '0x1536': ['gear'], '0xb519': ['speed', 'brake'], '0x3530': ['belt'],
@@ -96,10 +97,11 @@ class SimCar {
     this.subs = {};          // 'cond' | 'gear' | 'speed' | 'brake' -> true
     this.queue = [];         // { t, line, seq }
     this.seq = 0;
-    this.base = Object.assign({}, DEFAULTS.seat, o.seat);
-    this.baseT = {};         // axis -> time base is valid at
-    this.motor = {};         // axis -> { dir, from (moving since), until (stops at, by itself) }
-    this.ext = false;
+    const psBase = Object.assign({}, DEFAULTS.seat, o.passengerSeat);
+    this.seats = {
+      driver: { base: Object.assign({}, DEFAULTS.seat, o.seat), motor: {}, ext: false },
+      passenger: { base: psBase, motor: {}, ext: false },
+    };
     this.next = { gear: Infinity, belt: Infinity, door: Infinity, speed: Infinity };   // when each repeats
     this.resend = {};        // key -> when the wake sends it again (with its value then)
     this.alive = 0;
@@ -123,14 +125,18 @@ class SimCar {
     if (key === 'speed') this.ev(t, 'speed', this.speedHex());
     if (key === 'brake') this.ev(t, 'brake', P.hexN(this.c.brake, 2));
     if (key === 'belt') {
-      // byte 1: alive counter (bits 0-3); bytes 2-6: belt in bits 0-1, occupancy 4 (no sensor) in bits 2-4, as the
-      // car's idle bytes f0 e0 f0 f0 aa show; byte 0 the CRC
+      // byte 1: alive counter (bits 0-3); bytes 2-6: belt in bits 0-1, occupancy in bits 2-4, as the car's idle
+      // bytes f0 e0 f0 f0 aa show; byte 0 the CRC. Byte 3 is the passenger (belt, occupancy), byte 5 the rear-right.
       this.alive = (this.alive + 1) % 15;
-      const b = [0, 0xf0 | this.alive, 0xf0 | this.c.beltDR, 0xe0, 0xf0 | this.c.beltRL, 0xf0, 0xaa];
+      const b = [0, 0xf0 | this.alive, 0xf0 | this.c.beltDR,
+        0xe0 | ((this.c.occPS & 7) << 2) | (this.c.beltPS & 3),
+        0xf0 | this.c.beltRL, 0xf0 | this.c.beltRR, 0xaa];
       b[0] = crc3530(b);
       this.ev(t, 'belt', P.hexOf(b));
     }
-    if (key === 'door') this.ev(t, 'door', '0108' + P.hexN(this.c.doorDR, 2) + '00030300000000ffffffff00');
+    if (key === 'door') {
+      this.ev(t, 'door', '0108' + P.hexN(this.c.doorDR, 2) + P.hexN(this.c.doorPS, 2) + '00030300000000ffffffff00');
+    }
     if (key === 'remote') this.ev(t, 'remote', '0101010' + (this.c.remoteStart ? '20002' : '10001') + '020f');
     if (key === 'seat') {
       // StatusSeatAdjustmentDR: byte 0 = 02 fore-aft switch held, byte 9 = 01 memory 1 held; bytes 1-8 00, bytes
@@ -175,8 +181,10 @@ class SimCar {
     if (changed('cond')) this.sendSignal(t, 'cond');
     if (changed('gear')) { this.sendSignal(t, 'gear'); this.repeat(t, 'gear'); }
     if (changed('brake')) this.sendSignal(t, 'brake');
-    if (changed('beltDR') || changed('beltRL')) { this.sendSignal(t, 'belt'); this.repeat(t, 'belt'); }
-    if (changed('doorDR')) { this.sendSignal(t, 'door'); this.repeat(t, 'door'); }
+    if (changed('beltDR') || changed('beltPS') || changed('beltRL') || changed('beltRR') || changed('occPS')) {
+      this.sendSignal(t, 'belt'); this.repeat(t, 'belt');
+    }
+    if (changed('doorDR') || changed('doorPS')) { this.sendSignal(t, 'door'); this.repeat(t, 'door'); }
     if (changed('remoteStart')) this.sendSignal(t, 'remote');
     if (changed('seatFA') || changed('seatMem1')) this.sendSignal(t, 'seat');
     if (changed('speedKmh')) {
@@ -207,13 +215,15 @@ class SimCar {
     return out.map((q) => ({ t: q.t, line: q.line }));
   }
 
-  // --- the seat module -------------------------------------------------------------------------------------------
+  // --- the seat modules ------------------------------------------------------------------------------------------
 
+  seatState(seat) { return this.seats[seat === 'passenger' ? 'passenger' : 'driver']; }
   rate(axis, dir) { return this.o.rates[axis][dir === P.PLUS ? 0 : 1]; }
 
-  posOf(axis, t) {
-    const m = this.motor[axis];
-    let v = this.base[axis];
+  posOf(axis, t, seat) {
+    const st = this.seatState(seat);
+    const m = st.motor[axis];
+    let v = st.base[axis];
     if (m && t > m.from) {
       const end = Math.min(t, m.until);
       const d = (end - m.from) / 1000 * this.rate(axis, m.dir);
@@ -223,44 +233,59 @@ class SimCar {
     return Math.max(e[0], Math.min(e[1], v));
   }
 
-  seatAt(t) {
+  seatAt(t, seat) {
+    const st = this.seatState(seat);
     const s = {};
-    Object.keys(this.base).forEach((a) => { s[a] = Math.round(this.posOf(a, t)); });
+    Object.keys(st.base).forEach((a) => { s[a] = Math.round(this.posOf(a, t, seat)); });
     return s;
   }
 
-  motorsAt(t) { return Object.keys(this.motor).filter((a) => { const m = this.motor[a]; return m && t >= m.from && t < m.until; }); }
+  motorsAt(t, seat) {
+    const names = seat ? [seat === 'passenger' ? 'passenger' : 'driver'] : ['driver', 'passenger'];
+    const found = [];
+    names.forEach((n) => {
+      Object.keys(this.seats[n].motor).forEach((a) => {
+        const m = this.seats[n].motor[a];
+        if (m && t >= m.from && t < m.until && found.indexOf(a) < 0) found.push(a);
+      });
+    });
+    return found;
+  }
 
   // Folds a motor that has stopped by t into the base position.
-  settle(axis, t) {
-    const m = this.motor[axis];
-    if (m && m.until <= t) { this.base[axis] = this.posOf(axis, t); this.motor[axis] = null; }
+  settle(axis, t, seat) {
+    const st = this.seatState(seat);
+    const m = st.motor[axis];
+    if (m && m.until <= t) { st.base[axis] = this.posOf(axis, t, seat); st.motor[axis] = null; }
   }
 
   // The seat switch held (or the module's own move): axis driven in dir from t for ms, whatever we send.
-  seatSwitch(axis, dir, t, ms) {
-    this.settle(axis, t);
-    this.base[axis] = this.posOf(axis, t);
-    this.motor[axis] = { dir: dir, from: t, until: t + ms, manual: true };
+  seatSwitch(axis, dir, t, ms, seat) {
+    const st = this.seatState(seat);
+    this.settle(axis, t, seat);
+    st.base[axis] = this.posOf(axis, t, seat);
+    st.motor[axis] = { dir: dir, from: t, until: t + ms, manual: true };
     this.manualMoves = (this.manualMoves || 0) + 1;
     this.countMotors();
   }
 
-  driveTo(axis, to, t) {
-    this.settle(axis, t);
-    const at = this.posOf(axis, t);
+  driveTo(axis, to, t, seat) {
+    const st = this.seatState(seat);
+    this.settle(axis, t, seat);
+    const at = this.posOf(axis, t, seat);
     const dir = to > at ? P.PLUS : P.MINUS;
     const ms = Math.abs(to - at) / this.rate(axis, dir) * 1000;
-    this.seatSwitch(axis, dir, t, ms);
+    this.seatSwitch(axis, dir, t, ms, seat);
     return t + ms;
   }
 
   // The module acts on a motor job (dir 1/2) or a STOP (dir 0) at t.
-  act(axis, dir, t) {
-    this.settle(axis, t);
-    const m = this.motor[axis];
+  act(seat, axis, dir, t) {
+    const st = this.seatState(seat);
+    this.settle(axis, t, seat);
+    const m = st.motor[axis];
     if (dir === 0 && this.o.stopsIgnored > 0) { this.o.stopsIgnored--; return; }
-    this.jobs.push({ t: t, axis: axis, dir: dir });
+    this.jobs.push({ t: t, seat: seat, axis: axis, dir: dir });
     if (m && m.manual && t < m.until) return;   // the switch overrides
 
     if (dir === 0) {
@@ -271,15 +296,21 @@ class SimCar {
       return;
     }
     if (m && m.dir === dir) { m.until = t + this.o.watchdogMs; return; }   // the job resent: the watchdog re-armed
-    if (m) { this.base[axis] = this.posOf(axis, t); }
-    this.motor[axis] = { dir: dir, from: t + this.o.startMs, until: t + this.o.watchdogMs };
-    this.base[axis] = this.posOf(axis, t);
+    if (m) { st.base[axis] = this.posOf(axis, t, seat); }
+    st.motor[axis] = { dir: dir, from: t + this.o.startMs, until: t + this.o.watchdogMs };
+    st.base[axis] = this.posOf(axis, t, seat);
     this.countMotors();
   }
 
   // The most motors running at once so far (each motor's run is [from, until)).
   countMotors() {
-    const runs = Object.keys(this.motor).map((a) => this.motor[a]).filter(Boolean);
+    const runs = [];
+    ['driver', 'passenger'].forEach((n) => {
+      Object.keys(this.seats[n].motor).forEach((a) => {
+        const m = this.seats[n].motor[a];
+        if (m) runs.push(m);
+      });
+    });
     runs.forEach((r) => {
       const n = runs.filter((o) => o.from <= r.from && r.from < o.until).length;
       if (r.from < r.until) this.maxMotors = Math.max(this.maxMotors, n);
@@ -317,7 +348,9 @@ class SimCar {
     const sid = parseInt(h.slice(4, 6), 16);
     const n = parseInt(h.slice(8, 12), 16);
     const data = P.bytes(h.slice(20, 20 + 2 * n));
-    if (unit !== P.DRIVER_SEAT) return;   // no other unit answers here
+    const seat = unit === P.DRIVER_SEAT ? 'driver' : unit === P.PASSENGER_SEAT ? 'passenger' : null;
+    if (!seat) return;   // no other unit answers here
+    const st = this.seats[seat];
     if (this.o.pendingEveryMs > 0) {
       const b = [0xf0, 0xf2, 0x71, 1, 0x0f, 0x0b, unit, 0, 3, 0x7f, sid, 0x78];
       for (let at = t + this.o.udsMs; at < t + this.o.pendingForMs; at += this.o.pendingEveryMs) {
@@ -340,13 +373,13 @@ class SimCar {
       this.ev(start + answerMs, 'gateway', P.hexN(b.length, 8) + P.hexOf(b) + '000c00000000');
     };
     if (sid === 0x10) {
-      this.ext = data[0] === 0x03;
+      st.ext = data[0] === 0x03;
       reply([0x50, data[0], 0, 0x32, 1, 0xf4]);
       return;
     }
     if (sid === 0x22 && data[0] === 0xd7 && data[1] === 0x02) {
-      Object.keys(this.motor).forEach((a) => this.settle(a, at));
-      const pos = this.seatAt(at);
+      Object.keys(st.motor).forEach((a) => this.settle(a, at, seat));
+      const pos = this.seatAt(at, seat);
       const u = [0x62, 0xd7, 0x02];
       P.AXES.forEach((a) => { u.push(pos[a] >> 8, pos[a] & 255); });
       for (let i = P.AXES.length; i < 11; i++) u.push(0x80, 0);
@@ -356,8 +389,8 @@ class SimCar {
     if (sid === 0x2e && data[0] === 0xd7 && data[1] === 0x08) {
       const axis = P.AXES[data[2]];
       if (!axis) { reply([0x7f, 0x2e, 0x31]); return; }
-      if (data[3] !== 0 && this.o.needsExtended && !this.ext) { reply([0x7f, 0x2e, 0x7f]); return; }
-      this.act(axis, data[3], at);
+      if (data[3] !== 0 && this.o.needsExtended && !st.ext) { reply([0x7f, 0x2e, 0x7f]); return; }
+      this.act(seat, axis, data[3], at);
       reply([0x6e, 0xd7, 0x08]);
       return;
     }

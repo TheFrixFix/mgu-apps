@@ -39,6 +39,8 @@ class Harness {
     this.wall0 = o.wall0 || WALL0;
     this.statuses = [];
     this.status = null;
+    this.pstatuses = [];
+    this.pstatus = null;
     this.persists = [];
     this.sent = [];
     this.logs = [];
@@ -63,6 +65,10 @@ class Harness {
     if (out.persist !== undefined) this.persists.push({ t: this.t, value: out.persist });
     const st = out.status.status + (out.status.detail ? ': ' + out.status.detail : '');
     if (st !== this.status) { this.status = st; this.statuses.push(out.status.status); }
+    if (out.passengerStatus) {
+      const ps = out.passengerStatus.status + (out.passengerStatus.detail ? ': ' + out.passengerStatus.detail : '');
+      if (ps !== this.pstatus) { this.pstatus = ps; this.pstatuses.push(out.passengerStatus.status); }
+    }
     this.wakeAt = out.wakeAt;
     out.helper.forEach((line) => { this.sent.push({ t: this.t, line: line }); this.car.input(line, this.t); });
     this.observers.forEach((fn) => fn(this, inp, before, r));
@@ -109,7 +115,7 @@ class Harness {
     throw new Error('harness: no progress at t=' + this.t);
   }
 
-  seat() { return this.car.seatAt(this.t); }
+  seat(seat) { return this.car.seatAt(this.t, seat); }
 }
 
 function loadRecording(file) {

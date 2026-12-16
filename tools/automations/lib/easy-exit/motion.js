@@ -21,10 +21,10 @@
 // behind another's is stopped early by that wait.
 //
 // API (ctx: the core's step context, { now, out, log(text) }; link: lib/easy-exit/link.js state):
-//   start(link, ctx, targets, overrides, learned, only) -> motion state
+//   start(link, ctx, targets, overrides, learned, only, seat) -> motion state
 //       targets: { SLV: { by: -200 } | { to: 33000, noForward: true }, SHV: { to: 32500 }, ... }; noForward: the
 //       axis is left alone where reaching the target would move it forward (plus). learned: what an earlier result
-//       gave (its `learned`), or null
+//       gave (its `learned`), or null. seat: 'driver' (default) or 'passenger' (its module unit and request tag)
 //   onAnswer(m, link, ctx, answer) -> null | result     an answer tagged 'motion' (lib/easy-exit/link.js)
 //   tick(m, link, ctx) -> null | result
 //   abort(m, link, ctx, why)        stop now; the result follows as for any move (aborted), in every phase: also
@@ -88,9 +88,10 @@ function kindOf(req) {
 }
 function axisOf(req) { return P.AXES[req[3]]; }
 
-function start(link, ctx, targets, overrides, learned, only) {
+function start(link, ctx, targets, overrides, learned, only, seat) {
+  const seatName = seat === 'passenger' ? 'passenger' : 'driver';
   const m = { cfg: overrides || null, only: only || null, learned: JSON.parse(JSON.stringify(learned || {})), phase: 'session', axes: {},
-    seen: {},
+    seen: {}, seat: seatName, unit: P.SEAT_UNIT[seatName], tag: 'motion:' + seatName,
     order: P.AXES.filter((a) => targets[a]), startedAt: ctx.now, deadline: null, endBy: null, failed: null, rtt: null,
     busy: null, last: null, settleUntil: null };
   m.order.forEach((a) => {
@@ -108,9 +109,9 @@ function start(link, ctx, targets, overrides, learned, only) {
 function send(m, link, ctx, req) {
   const kind = kindOf(req);
   // q: how long it waits behind STOPs in the gateway, not part of the round trip measured from it
-  m.busy = { kind: kind, axis: kind === 'job' ? axisOf(req) : null, sentAt: ctx.now, q: queueWait(m, ctx.now) };
+  m.busy = { kind: kind, axis: kind === 'job' ? axisOf(req) : null, sentAt: ctx.now, q: ownQueueWait(m, ctx.now) };
   m.last = kind;
-  linkLib.uds(link, ctx, req, 'motion', false);
+  linkLib.uds(link, ctx, req, m.tag, false, m.unit);
 }
 
 function result(m) {
@@ -194,10 +195,11 @@ function planFromJob(m, ctx, axis) {
   const c = cfg(m);
   const x = m.axes[axis];
   const r = rtt(m);
-  // the job queues behind STOPs still in the gateway; the read after it comes back two round trips after that
-  const q = queueWait(m, ctx.now);
+  // the job queues behind STOPs still in the gateway (and the other seat's traffic); the read after it comes back
+  // two round trips after that
+  const q = ownQueueWait(m, ctx.now) + (ctx.queueExtra ? ctx.queueExtra(ctx.now, false) : 0);
   const at = ctx.now + q + c.startMs + (remaining(x) - coast(m, x, axis)) / (plannedRate(m, axis, x.dir) * c.unmeasuredMargin) * 1000;
-  if (at < ctx.now + q + 2 * r + 50) x.stopAt = Math.max(ctx.now, Math.round(at - queueWait(m, at)));
+  if (at < ctx.now + q + 2 * r + 50) x.stopAt = Math.max(ctx.now, Math.round(at - queueWait(m, ctx, at)));
 }
 
 // The STOP: urgent in the helper protocol, but link.js sends it one at a time (waiting for the answer in flight)
@@ -212,7 +214,7 @@ function sendStop(m, link, ctx, axis) {
   x.confirmAt = null;
   x.confirmPos = null;
   x.confirmNextAt = null;
-  linkLib.uds(link, ctx, P.motorStop(axis), 'motion', true);
+  linkLib.uds(link, ctx, P.motorStop(axis), m.tag, true, m.unit);
 }
 
 // The axis is left where it is, unfinished (the car doesn't stand, or a rear passenger): STOP it if it runs. The
@@ -250,13 +252,18 @@ function fail(m, link, ctx, why) {
   stopAll(m, link, ctx);
 }
 
-// How long a STOP sent now waits in the gateway behind the STOPs still in it.
-function queueWait(m, now) {
+// How long a STOP sent now waits in the gateway behind this move's STOPs still in it.
+function ownQueueWait(m, now) {
   const r = rtt(m);
   return m.order.reduce((w, a) => {
     const x = m.axes[a];
     return x.st === 'stopping' && x.stopSentAt !== null ? Math.max(w, x.stopSentAt + r - now) : w;
   }, 0);
+}
+
+// ... plus the other seat's traffic when it shares the gateway with us (zero when only one seat moves).
+function queueWait(m, ctx, now) {
+  return ownQueueWait(m, now) + (ctx.queueExtra ? ctx.queueExtra(now, true) : 0);
 }
 
 // After a position read: for each running axis, when its STOP must leave. Now, or at a tick before the next read
@@ -271,10 +278,10 @@ function plan(m, link, ctx) {
     return { a: a, x: x, v: v, at: ctx.now + (remaining(x) - coast(m, x, a)) / v * 1000 - r };
   }).sort((p, q) => p.at - q.at);
   order.forEach((o) => {
-    const at = o.at - queueWait(m, Math.max(ctx.now, o.at));
+    const at = o.at - queueWait(m, ctx, Math.max(ctx.now, o.at));
     if (at <= ctx.now) sendStop(m, link, ctx, o.a);
-    else if (at < ctx.now + 2 * r + 50) o.x.stopAt = Math.round(at);   // the next read may come after a job
-    else o.x.stopAt = null;
+    else if ((ctx.otherMoving && ctx.otherMoving()) || at < ctx.now + 2 * r + 50) o.x.stopAt = Math.round(at);
+    else o.x.stopAt = null;   // with both seats sharing the gateway the next read may come later: always planned
   });
 }
 
@@ -374,8 +381,10 @@ function pump(m, link, ctx) {
   const r = rtt(m);
   const on = motorsOn(m);
   const run = running(m);
-  // a STOP planned before the next read would come back: no read in its way through the gateway
-  const stopSoon = run.some((a) => m.axes[a].stopAt !== null && m.axes[a].stopAt < ctx.now + r);
+  // a STOP planned before the next read would come back: no read in its way through the gateway. With both seats
+  // sharing the gateway a read can queue behind the other seat's request, so leave it a wider margin.
+  const lead = ctx.shared ? 2 * r + 50 : r;
+  const stopSoon = run.some((a) => m.axes[a].stopAt !== null && m.axes[a].stopAt < ctx.now + lead);
   // after a job a read, so the position is never older than two requests
   const readFirst = m.last === 'job' && run.length;
   // a running job the module would stop by itself (moduleStopMs after it) before another chance to resend it, a
@@ -385,7 +394,7 @@ function pump(m, link, ctx) {
   const due = run.filter((a) => (m.axes[a].stopAt === null || m.axes[a].stopAt > runsOut(m.axes[a])) &&
     ctx.now - m.axes[a].lastJobAt >= c.moduleStopMs - 2 * r - 300)
     .sort((a, b) => m.axes[a].lastJobAt - m.axes[b].lastJobAt)[0];
-  if (due && !stopSoon && !readFirst) { sendJob(m, link, ctx, due); return null; }
+  if (!m.failed && !m.aborted && !m.switched && due && !stopSoon && !readFirst) { sendJob(m, link, ctx, due); return null; }
   if (!m.failed && !m.aborted && on.length < c.maxMotors && !stopSoon && !readFirst) {
     const next = m.order.filter((a) => m.axes[a].st === 'wait')[0];
     if (next) {
@@ -497,7 +506,8 @@ function onAnswer(m, link, ctx, a) {
     if (x && (x.st === 'confirm' || x.st === 'done') && x.dir && x.stops < c.maxStops) sendStop(m, link, ctx, axisOf(a.req));
   }
   if (a.ok) {
-    const took = Math.max(1, ctx.now - m.busy.sentAt - (m.busy.q || 0));
+    const waited = (ctx.shared && a.queuedMs !== undefined) ? a.queuedMs : (a.otherAhead ? (a.queuedMs || 0) : (m.busy.q || 0));
+    const took = Math.max(1, ctx.now - m.busy.sentAt - waited);
     m.rtt = m.rtt === null ? took : Math.round(m.rtt * 0.7 + took * 0.3);
   }
   m.busy = null;
@@ -600,6 +610,7 @@ function onStopAnswer(m, link, ctx, a) {
     if (x.stops < c.maxStops) { sendStop(m, link, ctx, axis); return pump(m, link, ctx); }
     m.failed = (m.failed ? m.failed + '; ' : '') + 'STOP ' + axis + ': ' + a.why;
     x.st = 'done';
+    stopAll(m, link, ctx);
     return pump(m, link, ctx);
   }
   x.st = 'confirm';
@@ -623,12 +634,12 @@ function tick(m, link, ctx) {
 // forgotten (a late answer must not reach the next move); every motor not known stopped gets a STOP once more.
 function expire(m, link, ctx) {
   const phase = m.phase;
-  linkLib.drop(link, ctx, 'motion');
+  linkLib.drop(link, ctx, m.tag);
   m.failed = (m.failed ? m.failed + '; ' : '') + 'the move\'s deadline (' + phase + ')';
   m.order.forEach((a) => {
     const x = m.axes[a];
     if (x.st === 'run' || x.st === 'stopping' || x.st === 'confirm') {
-      linkLib.uds(link, ctx, P.motorStop(a), 'motion-end', true);
+      linkLib.uds(link, ctx, P.motorStop(a), m.tag + ':end', true, m.unit);
     }
     if (x.st === 'run' || x.st === 'stopping' || x.st === 'confirm' || x.st === 'wait') x.st = 'done';
   });

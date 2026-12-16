@@ -37,12 +37,19 @@ async function until(what, fn, ms) {
 let passed = 0;
 function ok(msg) { passed++; console.log(`ok   ${msg}`); }
 
+function eeTextsOf(ee, id) {
+    return ee.components[id].rows.map((r) => (r.Text || r.ItemText).value);
+}
+
 function staticChecks() {
     const c = UI.containers['1'];
     const ids = (XML.match(/<component id="(\d+)" type="(\w+)"/g) || []).map((s) => s.match(/id="(\d+)" type="(\w+)"/).slice(1).join(' '));
     const all = [].concat(...Object.keys(UI.containers).map((k) => Object.keys(UI.containers[k].components)
         .map((id) => `${id} ${UI.containers[k].components[id].type}`)));
-    assert.deepStrictEqual(ids, all, 'xml and uiDescription agree');
+    assert.deepStrictEqual(ids.slice().sort(), all.slice().sort(), 'xml and uiDescription agree');
+    assert.deepStrictEqual(ids.filter((s) => parseInt(s, 10) >= 30), ['30 title', '31 checkBox', '32 label', '42 checkBox', '43 label', '33 checkBox', '34 label',
+        '35 dropDownMenu', '36 button', '37 label', '38 checkBox', '39 dropDownMenu', '44 label', '45 dropDownMenu', '46 button',
+        '47 label', '48 checkBox', '49 dropDownMenu', '40 label', '41 checkBox'], 'the page order: both seats at the top, each exit position, then Return');
     assert.deepStrictEqual(Object.keys(c.components).map((id) => c.components[id].name),
         ['autoTitle', 'autoMaster', 'autoMasterStatus', 'autoEasyExit', 'autoHeadWheel', 'autoRoller', 'autoRollerStatus', 'autoRollerAccel']);
     assert(/id="13" type="button" widget="LT_Button_1Row">\s*<property id="2" value="1"\/>\s*<property id="3" value="3"\/>/.test(XML),
@@ -52,7 +59,17 @@ function staticChecks() {
     assert(/<container id="2" type="state" widget="LT_State_Wide">\s*<property id="9" value="1"\/>/.test(XML), 'its parent in the layout too');
     assert.deepStrictEqual(Object.keys(ee.components).map((id) => ee.components[id].name), ['autoEeTitle', 'autoEeOn', 'autoEeStatus',
         'autoEeRearBlock', 'autoEeHeadPosition', 'autoEeMode', 'autoEeSave', 'autoEeSaved', 'autoEeAllAxes', 'autoEeMoveBack',
-        'autoEeHeadReturn', 'autoEeReturnIfMoved']);
+        'autoEeHeadReturn', 'autoEeReturnIfMoved', 'autoEePassenger', 'autoEePassengerStatus', 'autoEeHeadPassengerPosition',
+        'autoEePassengerMode', 'autoEePassengerSave', 'autoEePassengerSaved', 'autoEePassengerAllAxes', 'autoEePassengerBack']);
+    assert.deepStrictEqual([ee.components['42'].rows[0].Text.value, ee.components['42'].rows[0].eParam_RowSelected.value],
+        ['Passenger seat', false], 'the passenger seat row, off by default');
+    assert.deepStrictEqual([ee.components['43'].type, ee.components['44'].rows[0].Text.value,
+        ee.components['45'].cells.HeaderText.value, eeTextsOf(ee, '45'), eeTextsOf(ee, '46'), eeTextsOf(ee, '48'),
+        ee.components['49'].cells.HeaderText.value, eeTextsOf(ee, '49')],
+    ['label', 'Passenger exit position', 'Exit position', ['Fixed', 'Automatic'], ['Save current position as exit position'],
+        ['Save all axes'], 'Seat moves back', ['A little', 'Medium', 'Max']], 'the passenger exit position rows');
+    assert(/id="42" type="checkBox" widget="LT_CheckBox_1Row">\s*<property id="2" value="1"\/>\s*<property id="3" value="3"\/>/.test(XML), 'passenger seat focusable');
+    ['45', '49'].forEach((id) => assert(new RegExp(`id="${id}" type="dropDownMenu" widget="LT_DropDownMenu_1Row_2Col3070">\\s*<property id="2" value="1"\\/>\\s*<property id="3" value="3"\\/>`).test(XML), `passenger drop-down ${id}`));
     assert.deepStrictEqual([ee.components['40'].rows[0].Text.value, ee.components['41'].type, ee.components['41'].rows[0].Text.value,
         ee.components['41'].rows[0].eParam_RowSelected.value], ['Return', 'checkBox', 'Return even if the seat was moved', true],
     'the return rows, on by default');
@@ -536,11 +553,83 @@ async function main() {
     eeSave.press();
     await until('refused shown', () => eeSaved.text() === 'Not saved: the seat is moving');
     ok('a refused save shows "Not saved: <why>"');
+    be2.refuseSave = '';
+
+    // 11b. the Passenger seat row, its status and its own exit position settings
+    const eePass = sdk.byName.autoEePassenger;
+    const eePassStatus = sdk.byName.autoEePassengerStatus;
+    const eePassMode = sdk.byName.autoEePassengerMode;
+    const eePassSave = sdk.byName.autoEePassengerSave;
+    const eePassSaved = sdk.byName.autoEePassengerSaved;
+    const eePassAll = sdk.byName.autoEePassengerAllAxes;
+    const eePassBack = sdk.byName.autoEePassengerBack;
+    assert.strictEqual(eePass.enabled, false, 'an older backend without easyExit.passenger greys the Passenger seat row');
+    assert.strictEqual(eePassStatus.visible, true);
+    assert.strictEqual(eePassStatus.text(), 'Needs a newer Automations service');
+    ok('a backend without the passenger part (older): "Passenger seat" greyed, "Needs a newer Automations service"');
+    const pSection = (p) => Object.assign({ enabled: false, status: 'off', detail: '', exitMode: 'automatic', moveBack: 'medium',
+        saveAllAxes: false, exitPosition: null }, p || {});
+    be2.pushFeature('easyExit', { enabled: true, status: 'ready', exitMode: 'automatic', moveBack: 'medium',
+        saveAllAxes: false, exitPosition: null, passenger: pSection() });
+    await until('passenger row enabled, off', () => eePass.enabled && !eePass.checked() && !eePassStatus.visible);
+    await wait(450);
+    eePass.press();
+    await until('passenger enabled sent', () => be2.received.some((l) => /"passenger":\{"enabled":true\}/.test(l)));
+    const pset = JSON.parse(be2.received.filter((l) => /"passenger":\{"enabled":true\}/.test(l))[0]);
+    assert.deepStrictEqual([pset.cmd, pset.feature, pset.passenger, pset.enabled], ['set', 'easyExit', { enabled: true }, undefined]);
+    await until('passenger starting', () => eePass.checked() && eePassStatus.visible && eePassStatus.text() === 'Starting…');
+    ok(`"Passenger seat" sends ${JSON.stringify(pset)}; the pushed state ticks it, "Starting…"`);
+    const pCases = [['ready', 'Ready'], ['exiting', 'Moving out'], ['out', 'Out'], ['returning', 'Returning'],
+        ['blocked', 'Blocked: rear passenger', 'rear passenger'], ['out', 'Out, stopped: rear passenger', 'rear passenger'],
+        ['fault', 'Fault: session: no answer', 'session: no answer']];
+    for (const [st, text, detail] of pCases) {
+        be2.pushFeature('easyExit', { passenger: pSection({ enabled: true, status: st, detail: detail || '' }) });
+        await until(`passenger ${st}`, () => eePass.enabled && eePass.checked() && eePassStatus.visible && eePassStatus.text() === text);
+    }
+    be2.pushFeature('easyExit', { passenger: pSection({ enabled: true, status: 'comfort', detail: '' }) });
+    await until('passenger comfort', () => eePassStatus.text() === 'Disabled: Comfort\'s easy exit is on');
+    be2.pushFeature('easyExit', { passenger: pSection({ enabled: true, status: 'ready', detail: '' }) });
+    await until('passenger automatic', () => eePassMode.enabled && eePassMode.shown() === 'Exit position: Automatic' &&
+        eePassBack.enabled && eePassBack.shown() === 'Seat moves back: Medium' && !eePassSave.enabled && !eePassAll.enabled &&
+        !eePassSaved.visible);
+    await wait(450);
+    eePassBack.pick(2);
+    await until('passenger moveBack sent', () => be2.received.some((l) => /"passenger":\{"moveBack":"max"\}/.test(l)));
+    const pbset = JSON.parse(be2.received.filter((l) => /"passenger":\{"moveBack":"max"\}/.test(l))[0]);
+    assert.deepStrictEqual([pbset.cmd, pbset.feature, pbset.passenger], ['set', 'easyExit', { moveBack: 'max' }]);
+    await wait(450);
+    eePassMode.pick(0);
+    await until('passenger exitMode sent', () => be2.received.some((l) => /"passenger":\{"exitMode":"fixed"\}/.test(l)));
+    await until('passenger fixed', () => eePassMode.shown() === 'Exit position: Fixed' && !eePassBack.enabled &&
+        eePassSave.enabled && eePassAll.enabled && eePassSaved.visible && eePassSaved.text() === 'No exit position saved');
+    await wait(450);
+    eePassSave.press();
+    await until('passenger save sent', () => be2.received.some((l) => /"cmd":"saveExitPosition".*"seat":"passenger"/.test(l)));
+    const psave = JSON.parse(be2.received.filter((l) => /"cmd":"saveExitPosition".*"seat":"passenger"/.test(l))[0]);
+    assert.deepStrictEqual([psave.cmd, psave.seat], ['saveExitPosition', 'passenger']);
+    await until('passenger saved', () => eePassSaved.text() === 'Exit position saved: fore-aft and height');
+    assert.strictEqual(eeSaved.visible, false, 'the driver\'s saved line is its own (driver is Automatic: hidden)');
+    await wait(450);
+    eePassAll.press();
+    await until('passenger saveAllAxes sent', () => be2.received.some((l) => /"passenger":\{"saveAllAxes":true\}/.test(l)));
+    await until('passenger all ticked', () => eePassAll.checked());
+    await wait(450);
+    eePassSave.press();
+    await until('passenger all saved', () => eePassSaved.text() === 'Exit position saved: all axes');
+    be2.refuseSave = 'the passenger seat is moving';
+    await wait(450);
+    eePassSave.press();
+    await until('passenger refused shown', () => eePassSaved.text() === 'Not saved: the passenger seat is moving');
+    ok('Passenger seat: own statuses, Automatic (Seat moves back) and Fixed (Save current position with seat "passenger", ' +
+        'Save all axes, saved line, refused save); the driver\'s rows are separate');
+    be2.refuseSave = '';
+    be2.pushFeature('easyExit', { passenger: pSection({ enabled: true, status: 'master-off' }) });
     be2.pushFeature('easyExit', { status: 'master-off' });
     be2.push({ status: 'master-off' }, { enabled: false, hookLoaded: true, restartNeeded: false });
     await until('rows greyed, master off', () => !eeMode.enabled && !eeSave.enabled && !eeAll.enabled && !eeBack.enabled &&
-        !eeRear.enabled && !eeRet.enabled);
-    ok('master off: every exit position row, "Disabled with rear passengers" and "Return even if the seat was moved" greyed');
+        !eeRear.enabled && !eeRet.enabled && !eePass.enabled && eePass.checked() && eePassStatus.text() === 'Automations are off' &&
+        !eePassMode.enabled && !eePassSave.enabled && !eePassAll.enabled && !eePassBack.enabled);
+    ok('master off: every exit position row (both seats), "Disabled with rear passengers" and "Return even if the seat was moved" greyed');
 
     // 9. tile tap opens the page; shutdown closes the socket and exits
     const app = sdk.holder.app;

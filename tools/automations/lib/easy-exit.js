@@ -9,14 +9,22 @@
 // setting (opts.comfortFile, every opts.comfortPollMs; spec D9) and tells the core when it changes: while it is on,
 // ours is Disabled, its car helper stopped, and switching ours on is refused.
 //
+// Two seats (ticket 17): the driver's settings stay at the top level of the section; the passenger's are nested
+// in `passenger` (enabled off by default, exitMode, moveBack, saveAllAxes, exitPosition); rearBlock, returnIfMoved
+// and shadow stay shared. Either seat can be on alone; the helper runs while either is on. The state for the app
+// carries both seats' settings, status and detail; saveExitPosition takes a seat ("driver" by default, or
+// "passenger"). State files from the current version load as the driver's with the passenger off; an invalid
+// passenger part falls back safely to off. Writes follow D27: never during a move of either seat.
+//
 // Shadow mode (easyExit.shadow, default true; lib/easy-exit/shadow.js): every line the core sends goes through one
-// place here, sendLine: only sub lines and exact gateway calls to the driver's seat for a position read or either
-// session reach the helper; motor jobs and STOPs are answered by a pure virtual seat, everything else is blocked and
-// logged. Position answers get the virtual offset added before the core sees them. The core's persisted state and
-// the virtual offset live together in easy-exit-shadow.json (never the real easy-exit.json). Both modes write the
-// same decision log (easy-exit.log, lib/easy-exit/decision-log.js); live mode logs what it actually sent without
-// letting logging delay or change the car helper. Shadow mode has its own state and its own core initialisation;
-// switching modes re-initialises the core from the right file. Node 8 compatible.
+// place here, sendLine: only sub lines and exact gateway calls to an enabled seat for a position read or either
+// session reach the helper; motor jobs and STOPs of both seats are answered by pure virtual seats, everything else
+// is blocked and logged. Position answers get that seat's virtual offset added before the core sees them. The
+// core's persisted state and both virtual offsets live together in easy-exit-shadow.json (never the real
+// easy-exit.json). Both modes write the same decision log (easy-exit.log, lib/easy-exit/decision-log.js); live
+// mode logs what it actually sent without letting logging delay or change the car helper. Shadow mode has its own
+// state and its own core initialisation; switching modes re-initialises the core from the right file. Node 8
+// compatible.
 'use strict';
 
 const EventEmitter = require('events');
@@ -36,51 +44,95 @@ const STOP_WAIT_MS = 5000;   // the longest wait for a STOP to be answered (and 
 const COMFORT_POLL_MS = 2000;
 const COMFORT_ON = 'Comfort\'s easy exit is on';
 
-// The section (spec "Settings and protocol"; D3, D12, D16, D20):
+// The section (spec "Settings and protocol"; D3, D12, D16, D20, D34-D37):
 //   enabled       bool, default off
 //   exitMode      'automatic' (default: fore-aft back by moveBack) | 'fixed' (to exitPosition, fore-aft never forward)
 //   moveBack      'little' | 'medium' (default) | 'max': 100, 200, 250 counts (lib/easy-exit/core.js MOVE_BACK)
 //   saveAllAxes   bool, default off: "save current position" stores fore-aft and height, or all four axes
 //   exitPosition  { SLV, SHV[, LNV, SNV] } (hall counts) | null: set only by saveExitPosition, from the seat
-//   rearBlock     bool, default on: "Disabled with rear passengers" (D18, D26): the rear-left belt buckled skips the
-//                 exit, and a buckle during it stops it
-//   returnIfMoved bool, default on: "Return even if the seat was moved" (D14, D22): off, a seat moved while out (or
-//                 by the seat switch during the return) stays where it was put; the seat switch is the car's own
-//                 0xb512 0x8017 signal or the position fallback (lib/easy-exit/signals.js, motion.js)
+//   passenger     { enabled (default off), exitMode, moveBack, saveAllAxes, exitPosition } (the same for the
+//                 passenger seat; its enabled also requires the file's version to be 3 or newer)
+//   rearBlock     bool, default on: "Disabled with rear passengers" (D18, D26, D36): the rear belt behind a seat
+//                 buckled skips that seat's exit, and a buckle during it stops it
+//   returnIfMoved bool, default on: "Return even if the seat was moved" (D14, D22, D36): off, a seat moved while
+//                 out (or by the seat switch during the return) stays where it was put; the driver's seat switch is
+//                 the car's own 0xb512 0x8017 signal or the position fallback (lib/easy-exit/signals.js, motion.js)
 //   shadow        bool, default ON: true keeps every motor command away from the real car and logs what easy exit
 //                 would do; only exactly false lets motors run (missing, non-boolean, old or broken files mean true)
 const EXIT_MODES = ['fixed', 'automatic'];
 const MOVE_BACKS = Object.keys(core.MOVE_BACK);
 const AXES = ['SLV', 'SHV', 'LNV', 'SNV'];
 const SAVED_AXES = ['SLV', 'SHV'];
+const SEATS = ['driver', 'passenger'];
 
 function validPosition(p) {
   return !!p && typeof p === 'object' && !Array.isArray(p) && p.SLV !== undefined && Object.keys(p).every((a) =>
     AXES.indexOf(a) >= 0 && typeof p[a] === 'number' && p[a] % 1 === 0 && p[a] >= 8192 && p[a] <= 57344);
 }
 
+// The passenger's part: valid fields only; any invalid value falls back safely to the whole part off (the
+// defaults), so a broken passenger part never turns the seat on.
+function loadPassenger(raw, fileVersion) {
+  const off = { enabled: false, exitMode: 'automatic', moveBack: core.DEFAULT_MOVE_BACK, saveAllAxes: false, exitPosition: null };
+  if (raw === undefined) return off;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return off;
+  if (raw.enabled !== undefined && typeof raw.enabled !== 'boolean') return off;
+  if (raw.exitMode !== undefined && EXIT_MODES.indexOf(raw.exitMode) < 0) return off;
+  if (raw.moveBack !== undefined && MOVE_BACKS.indexOf(raw.moveBack) < 0) return off;
+  if (raw.saveAllAxes !== undefined && typeof raw.saveAllAxes !== 'boolean') return off;
+  if (raw.exitPosition !== undefined && raw.exitPosition !== null && !validPosition(raw.exitPosition)) return off;
+  return {
+    enabled: fileVersion >= SINCE && raw.enabled === true,
+    exitMode: raw.exitMode !== undefined ? raw.exitMode : 'automatic',
+    moveBack: raw.moveBack !== undefined ? raw.moveBack : core.DEFAULT_MOVE_BACK,
+    saveAllAxes: raw.saveAllAxes === true,
+    exitPosition: raw.exitPosition ? raw.exitPosition : null
+  };
+}
+
 function loadSettings(raw, fileVersion) {
-  const r = raw && typeof raw === 'object' ? raw : {};
+  const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   r.enabled = fileVersion >= SINCE && r.enabled === true;
-  if (r.exitMode === undefined || EXIT_MODES.indexOf(r.exitMode) < 0) r.exitMode = 'automatic';
+  if (EXIT_MODES.indexOf(r.exitMode) < 0) r.exitMode = 'automatic';
   if (MOVE_BACKS.indexOf(r.moveBack) < 0) r.moveBack = core.DEFAULT_MOVE_BACK;
   r.saveAllAxes = r.saveAllAxes === true;
   r.rearBlock = r.rearBlock !== false;
   r.returnIfMoved = r.returnIfMoved !== false;
   r.shadow = r.shadow !== false;
   if (!validPosition(r.exitPosition)) r.exitPosition = null;
+  r.passenger = loadPassenger(r.passenger, fileVersion);
   return r;
 }
 
 const BOOLEANS = ['saveAllAxes', 'rearBlock', 'returnIfMoved', 'shadow'];
+const PASSENGER_KEYS = ['enabled', 'exitMode', 'moveBack', 'saveAllAxes', 'exitPosition'];
 
-function parseSet(msg) {
+function passengerEnabled(sec) { return !!(sec && sec.passenger && sec.passenger.enabled === true); }
+
+function parseSet(msg, current) {
   const why = settingsLib.notOneOf(msg, 'exitMode', EXIT_MODES) || settingsLib.notOneOf(msg, 'moveBack', MOVE_BACKS) ||
     BOOLEANS.map((k) => settingsLib.notBoolean(msg, k)).filter(Boolean)[0] ||
     (msg.exitPosition !== undefined ? 'exitPosition is saved from the seat (saveExitPosition), not set' : '');
   if (why) return { error: why };
   const patch = {};
   ['exitMode', 'moveBack'].concat(BOOLEANS).forEach((k) => { if (msg[k] !== undefined) patch[k] = msg[k]; });
+  if (msg.passenger !== undefined) {
+    const p = msg.passenger;
+    if (!p || typeof p !== 'object' || Array.isArray(p)) return { error: 'passenger must be an object' };
+    const unknown = Object.keys(p).filter((k) => PASSENGER_KEYS.indexOf(k) < 0);
+    if (unknown.length) return { error: 'passenger takes only ' + PASSENGER_KEYS.filter((k) => k !== 'exitPosition').join(', ') + ' (not ' + unknown.join(', ') + ')' };
+    if (p.exitPosition !== undefined) return { error: 'passenger.exitPosition is saved from the seat (saveExitPosition), not set' };
+    const pwhy = settingsLib.notBoolean(p, 'enabled') || settingsLib.notOneOf(p, 'exitMode', EXIT_MODES) ||
+      settingsLib.notOneOf(p, 'moveBack', MOVE_BACKS) || settingsLib.notBoolean(p, 'saveAllAxes');
+    if (pwhy) return { error: pwhy.indexOf('enabled') === 0 ? 'passenger.' + pwhy : pwhy.indexOf('exitMode') === 0 ? 'passenger.' + pwhy :
+      pwhy.indexOf('moveBack') === 0 ? 'passenger.' + pwhy : 'passenger.' + pwhy };
+    const pPatch = {};
+    ['enabled', 'exitMode', 'moveBack', 'saveAllAxes'].forEach((k) => { if (p[k] !== undefined) pPatch[k] = p[k]; });
+    if (Object.keys(pPatch).length) {
+      const cur = current && current.passenger ? current.passenger : loadPassenger(undefined, SINCE);
+      patch.passenger = Object.assign({}, cur, pPatch);
+    }
+  }
   return { patch: patch };
 }
 
@@ -150,18 +202,19 @@ function createEasyExit(opts) {
   let coreWakeAt = null;
   let timer = null;
   let draining = false;
-  let moveActive = false;
-  let move = null;              // { kind, startLogged, startReal } while a move runs
-  let jobSeq = {};              // axis -> { dir, count, status } motor job sequence being summarised
-  let lastRealPositions = null;
+  const moveLog = { driver: null, passenger: null };   // seat -> { kind, startLogged, startReal }
+  const jobSeq = {};           // "<seat>:<axis>" -> { dir, count, status }
+  const lastRealPositions = { driver: null, passenger: null };
   let lastLoggedStatus = null;
+  let lastLoggedPStatus = null;
   let status = { status: 'off', detail: '' };
-  let section = { enabled: false, shadow: true };
+  let pstatus = { status: 'off', detail: '' };
+  let section = { enabled: false, shadow: true, passenger: { enabled: false } };
   let master = false;
   let comfort = false;   // Comfort's easy exit is on, as last read
   let poll = null;
   let nextSave = 1;
-  const saving = {};   // save-position id -> callback
+  const saving = {};   // save-position id -> { cb, seat, allAxes, sec }
   const idleWaiters = [];   // whenIdle's callbacks, called by feed once no move runs
 
   function clearTimer() {
@@ -172,6 +225,7 @@ function createEasyExit(opts) {
     if (!decisionLog) return;
     try { decisionLog.write(text); } catch (e) { /* a log line must never break easy exit */ }
   }
+  function seatEntry(seat, text) { return seat === 'passenger' ? 'passenger: ' + text : text; }
 
   function decisionBuffering(on) {
     if (!decisionLog) return;
@@ -217,10 +271,17 @@ function createEasyExit(opts) {
       saved = loadState(realStateFile, log);
     }
     state = core.init(Object.assign({}, opts.core, { saved: saved }));
-    shadowSt = shadow ? shadowLib.init({ offset: offset, now: now }) : null;
+    shadowSt = shadow ? shadowLib.init({ offset: offset, now: now,
+      seats: { driver: sec.enabled === true, passenger: passengerEnabled(sec) } }) : null;
     if (state.sitting) log('easy exit: restored out (sitting at ' + JSON.stringify(state.sitting) + '); waits for a return event');
+    if (state.passenger && state.passenger.sitting) {
+      log('easy exit: restored passenger out (sitting at ' + JSON.stringify(state.passenger.sitting) + '); waits for a return event');
+    }
     lastLoggedStatus = null;
-    lastRealPositions = null;
+    lastLoggedPStatus = null;
+    lastRealPositions.driver = null;
+    lastRealPositions.passenger = null;
+    if (shadowSt) shadowSt.seats = { driver: sec.enabled === true, passenger: passengerEnabled(sec) };
   }
 
   function posWithOffset(real, off) {
@@ -236,10 +297,12 @@ function createEasyExit(opts) {
     const msg = protocol.parseLine(line);
     if (!msg || msg.type !== 'ev' || msg.key !== protocol.EV.gateway) return null;
     const r = protocol.parseUdsReply(msg.hex);
-    if (!r || r.unit !== protocol.DRIVER_SEAT || !r.uds || r.uds.length < 3) return null;
+    if (!r || !r.uds || r.uds.length < 3) return null;
+    const seat = r.unit === protocol.DRIVER_SEAT ? 'driver' : r.unit === protocol.PASSENGER_SEAT ? 'passenger' : null;
+    if (!seat) return null;
     if (r.uds[0] !== 0x62 || r.uds[1] !== 0xd7 || r.uds[2] !== 0x02) return null;
     const pos = protocol.parsePositions(r.uds);
-    return protocol.AXES.every((a) => pos[a] !== undefined) ? pos : null;
+    return protocol.AXES.every((a) => pos[a] !== undefined) ? { seat: seat, pos: pos } : null;
   }
 
   function dirName(axis, dir) {
@@ -247,23 +310,24 @@ function createEasyExit(opts) {
     return dir === protocol.PLUS ? 'plus' : 'minus';
   }
 
-  function closeJobSeq(seq, axis) {
+  function closeJobSeq(seq, axis, seat) {
     if (seq && seq.count > 1) {
-      decisionEntry('motor job ' + axis + ' ' + dirName(axis, seq.dir) + ' (' + (seq.dir === protocol.PLUS ? '+' : '-') +
+      decisionEntry(seatEntry(seat, 'motor job ' + axis + ' ' + dirName(axis, seq.dir) + ' (' + (seq.dir === protocol.PLUS ? '+' : '-') +
         ') ' + seq.status + ' repeated ' + (seq.count - 1) + ' more time' + (seq.count > 2 ? 's' : '') + ' (' +
-        seq.count + ' sends)');
+        seq.count + ' sends)'));
     }
   }
 
-  // The real position (and, in shadow mode, the virtual one) of one axis for a motor or STOP entry.
-  function axisPos(axis, now) {
+  // The real position (and, in shadow mode, the virtual one) of one seat's axis for a motor or STOP entry.
+  function axisPos(seat, axis, now) {
     let s = '';
-    if (lastRealPositions) {
-      s += ' real ' + lastRealPositions[axis];
+    const realPos = lastRealPositions[seat];
+    if (realPos) {
+      s += ' real ' + realPos[axis];
       if (shadowMode && shadowSt) {
         try {
-          const off = shadowLib.offsetAt(shadowSt, now);
-          const virt = posWithOffset(lastRealPositions, off);
+          const off = shadowLib.offsetAt(shadowSt, now, seat);
+          const virt = posWithOffset(realPos, off);
           if (virt) s += ' virtual ' + virt[axis];
         } catch (e) { /* logging only */ }
       }
@@ -272,26 +336,30 @@ function createEasyExit(opts) {
   }
 
   function logJob(res, statusText, now) {
+    const seat = res.seat || 'driver';
     const ax = res.axis;
-    const seq = jobSeq[ax];
+    const key = seat + ':' + ax;
+    const seq = jobSeq[key];
     if (seq && seq.dir === res.dir && seq.status === statusText) { seq.count++; return; }
-    if (seq) closeJobSeq(seq, ax);
-    decisionEntry('motor job ' + ax + ' ' + dirName(ax, res.dir) + ' (' + (res.dir === protocol.PLUS ? '+' : '-') + ') ' +
-      statusText + ' start' + axisPos(ax, now));
-    jobSeq[ax] = { dir: res.dir, count: 1, status: statusText };
+    if (seq) closeJobSeq(seq, ax, seat);
+    decisionEntry(seatEntry(seat, 'motor job ' + ax + ' ' + dirName(ax, res.dir) + ' (' + (res.dir === protocol.PLUS ? '+' : '-') + ') ' +
+      statusText + ' start' + axisPos(seat, ax, now)));
+    jobSeq[key] = { dir: res.dir, count: 1, status: statusText, seat: seat };
   }
 
   function logStop(res, statusText, now) {
+    const seat = res.seat || 'driver';
     const ax = res.axis;
-    const seq = jobSeq[ax];
-    const at = axisPos(ax, now);
+    const key = seat + ':' + ax;
+    const seq = jobSeq[key];
+    const at = axisPos(seat, ax, now);
     if (seq) {
-      closeJobSeq(seq, ax);
-      decisionEntry('motor job ' + ax + ' ' + dirName(ax, seq.dir) + ' (' + (seq.dir === protocol.PLUS ? '+' : '-') + ') ' +
-        statusText + ' STOP at' + at);
-      delete jobSeq[ax];
+      closeJobSeq(seq, ax, seat);
+      decisionEntry(seatEntry(seat, 'motor job ' + ax + ' ' + dirName(ax, seq.dir) + ' (' + (seq.dir === protocol.PLUS ? '+' : '-') + ') ' +
+        statusText + ' STOP at' + at));
+      delete jobSeq[key];
     } else {
-      decisionEntry('motor STOP ' + ax + ' ' + statusText + ' at' + at);
+      decisionEntry(seatEntry(seat, 'motor STOP ' + ax + ' ' + statusText + ' at' + at));
     }
   }
 
@@ -336,54 +404,77 @@ function createEasyExit(opts) {
     } catch (e) { /* logging only */ }
   }
 
-  function startMoveLog(kind) {
-    moveActive = true;
-    move = { kind: kind || state.moving || 'move', startLogged: false, startReal: null };
+  function startMoveLog(seat, kind) {
+    moveLog[seat] = { kind: kind || 'move', startLogged: false, startReal: null };
     decisionBuffering(true);
   }
 
-  function finishMoveLog(now) {
-    Object.keys(jobSeq).forEach((ax) => { closeJobSeq(jobSeq[ax], ax); delete jobSeq[ax]; });
+  function finishMoveLog(seat, now) {
+    Object.keys(jobSeq).forEach((key) => {
+      if (key.indexOf(seat + ':') !== 0) return;
+      const ax = key.slice(seat.length + 1);
+      closeJobSeq(jobSeq[key], ax, seat);
+      delete jobSeq[key];
+    });
+    const move = moveLog[seat];
     if (move) {
-      if (!move.startLogged) decisionEntry('move ' + move.kind + ' start real position unknown');
-      const real = move.startLogged ? lastRealPositions : null;
+      if (!move.startLogged) decisionEntry(seatEntry(seat, 'move ' + move.kind + ' start real position unknown'));
+      const realPos = lastRealPositions[seat];
+      const real = move.startLogged ? realPos : null;
       let text = 'move ' + move.kind + ' end' + (real ? ' real position ' + JSON.stringify(real) : ' real position unknown');
       if (real && shadowMode && shadowSt) {
         try {
-          const off = shadowLib.offsetAt(shadowSt, now);
+          const off = shadowLib.offsetAt(shadowSt, now, seat);
           const virt = posWithOffset(real, off);
           if (virt) text += ' virtual position ' + JSON.stringify(virt);
         } catch (e) { /* logging only */ }
       }
-      decisionEntry(text);
+      decisionEntry(seatEntry(seat, text));
     }
-    decisionBuffering(false);
-    moveActive = false;
-    move = null;
+    moveLog[seat] = null;
+    decisionBuffering(!!(moveLog.driver || moveLog.passenger));
   }
 
-  function effectiveStatus() {
+  function anyStateMotion(st) {
+    return !!(st && (st.motion || (st.passenger && st.passenger.motion)));
+  }
+
+  function effectiveStatus(seat) {
     if (comfort) return { status: 'comfort', detail: '' };
-    if (!section.enabled) return { status: 'off', detail: '' };
+    const on = seat === 'passenger' ? passengerEnabled(section) : section.enabled === true;
+    if (!on) return { status: 'off', detail: '' };
     if (helper.failing) return { status: 'error', detail: helper.lastError };
-    return status;
+    return seat === 'passenger' ? pstatus : status;
   }
 
-  function logStatus() {
-    const s = effectiveStatus();
+  function logStatus(seat) {
+    const s = effectiveStatus(seat || 'driver');
     const key = s.status + (s.detail ? ': ' + s.detail : '');
-    if (key === lastLoggedStatus) return;
-    lastLoggedStatus = key;
-    decisionEntry('status ' + key);
+    if (seat === 'passenger') {
+      if (key === lastLoggedPStatus) return;
+      lastLoggedPStatus = key;
+      decisionEntry('passenger: status ' + key);
+    } else {
+      if (key === lastLoggedStatus) return;
+      lastLoggedStatus = key;
+      decisionEntry('status ' + key);
+    }
   }
 
   function persist(value, now) {
     try {
       if (shadowMode) {
-        if (!value || !value.sitting) {
-          if (shadowSt) shadowLib.resetOffset(shadowSt, now);
+        if (shadowSt) {
+          if (!value || !value.sitting) shadowLib.resetOffset(shadowSt, now, 'driver');
+          if (!value || !value.passenger || !value.passenger.sitting) shadowLib.resetOffset(shadowSt, now, 'passenger');
         }
-        const off = shadowSt ? shadowLib.offsetAt(shadowSt, now) : { SLV: 0, SHV: 0, LNV: 0, SNV: 0 };
+        const off = shadowSt ? shadowLib.offsetAt(shadowSt, now, 'driver') : { SLV: 0, SHV: 0, LNV: 0, SNV: 0 };
+        if (shadowSt) {
+          const pOff = shadowLib.offsetAt(shadowSt, now, 'passenger');
+          const pOn = passengerEnabled(section);
+          const pMoved = Object.keys(pOff).some((k) => pOff[k] !== 0);
+          if (pOn || pMoved) off.passenger = pOff;
+        }
         settingsLib.save(shadowStateFile, { core: value, offset: off });
         return;
       }
@@ -445,14 +536,19 @@ function createEasyExit(opts) {
     const now = clock.mono();
     input.mono = now;
     input.wall = clock.wall();
-    const wasMoveLog = moveActive;
+    const beforeMoving = { driver: !!state.motion, passenger: !!(state.passenger && state.passenger.motion) };
     const r = core.step(state, input);
     state = r.state;
     const out = r.out;
-    const afterMoving = !!state.motion;
-    const endingMove = wasMoveLog && !afterMoving;
-    if (afterMoving && !wasMoveLog) startMoveLog(state.moving);
-    else if (endingMove) decisionBuffering(true);
+    const afterMoving = { driver: !!state.motion, passenger: !!(state.passenger && state.passenger.motion) };
+    const starting = SEATS.filter((seat) => afterMoving[seat] && !beforeMoving[seat]);
+    const ending = SEATS.filter((seat) => beforeMoving[seat] && !afterMoving[seat]);
+    if (starting.length) {
+      starting.forEach((seat) => {
+        const kind = seat === 'driver' ? state.moving : (state.passenger && state.passenger.moving);
+        startMoveLog(seat, kind);
+      });
+    } else if (ending.length) decisionBuffering(true);
     out.helper.forEach((line) => sendLine(line, now));
     out.log.forEach((l) => {
       log('easy exit: ' + l);
@@ -460,35 +556,43 @@ function createEasyExit(opts) {
     });
     if (out.persist !== undefined) persist(out.persist, now);
     out.saved.forEach((a) => {
-      const cb = saving[a.id];
+      const entry = saving[a.id];
       delete saving[a.id];
-      if (!cb) return;
-      if (!a.ok) { cb(a.why); return; }
-      const off = shadowMode && shadowSt ? shadowLib.offsetAt(shadowSt, now) : null;
+      if (!entry) return;
+      if (!a.ok) { entry.cb(a.why); return; }
+      const off = shadowMode && shadowSt ? shadowLib.offsetAt(shadowSt, now, a.seat || entry.seat) : null;
       const pos = {};
-      (section.saveAllAxes ? AXES : SAVED_AXES).forEach((x) => {
+      (entry.allAxes ? AXES : SAVED_AXES).forEach((x) => {
         pos[x] = off ? a.position[x] - off[x] : a.position[x];
       });
-      log('easy exit: exit position saved: ' + JSON.stringify(pos));
-      cb(null, { exitPosition: pos });
+      const seat = a.seat || entry.seat;
+      log('easy exit: ' + (seat === 'passenger' ? 'passenger exit position saved: ' : 'exit position saved: ') + JSON.stringify(pos));
+      if (seat === 'passenger') {
+        const cur = entry.sec && entry.sec.passenger ? entry.sec.passenger : section.passenger;
+        entry.cb(null, { passenger: Object.assign({}, cur, { exitPosition: pos }) });
+      } else {
+        entry.cb(null, { exitPosition: pos });
+      }
     });
     coreWakeAt = out.wakeAt;
-    const was = JSON.stringify(status);
+    const was = JSON.stringify([status, pstatus]);
     status = out.status;
+    pstatus = out.passengerStatus || { status: 'off', detail: '' };
     if (status.status !== 'starting' && helper.phase === 'starting') helper.markActive();
-    if (JSON.stringify(status) !== was) {
-      logStatus();
+    if (JSON.stringify([status, pstatus]) !== was) {
+      logStatus('driver');
+      logStatus('passenger');
       f.emit('change');
     }
-    if (endingMove) finishMoveLog(now);
+    ending.forEach((seat) => finishMoveLog(seat, now));
     schedule();
-    if (idleWaiters.length && !state.motion) idleWaiters.splice(0).forEach((w) => w());
+    if (idleWaiters.length && !anyStateMotion(state)) idleWaiters.splice(0).forEach((w) => w());
   }
 
-  // Calls cb once no move runs (the core's STOP has been answered), or after STOP_WAIT_MS at most: the helper must
-  // stay up to carry the STOP.
+  // Calls cb once no move runs (either seat's STOP has been answered), or after STOP_WAIT_MS at most: the helper
+  // must stay up to carry the STOP.
   function whenIdle(cb) {
-    if (!state.motion || !helper.child) { cb(); return; }
+    if (!anyStateMotion(state) || !helper.child) { cb(); return; }
     let done = false;
     const once = () => { if (!done) { done = true; clearTimeout(t); cb(); } };
     const t = setTimeout(() => { log('easy exit: the move did not end in time; stopping the helper anyway'); once(); }, STOP_WAIT_MS);
@@ -515,34 +619,36 @@ function createEasyExit(opts) {
     }
     const real = realPositionOf(line);
     if (real) {
-      lastRealPositions = real;
-      if (moveActive && move && !move.startLogged) {
-        let text = 'move ' + move.kind + ' start real position ' + JSON.stringify(real);
+      lastRealPositions[real.seat] = real.pos;
+      const move = moveLog[real.seat];
+      if (move && !move.startLogged) {
+        let text = 'move ' + move.kind + ' start real position ' + JSON.stringify(real.pos);
         if (shadowMode && shadowSt) {
           try {
-            const off = shadowLib.offsetAt(shadowSt, now);
-            const virt = posWithOffset(real, off);
+            const off = shadowLib.offsetAt(shadowSt, now, real.seat);
+            const virt = posWithOffset(real.pos, off);
             if (virt) text += ' virtual position ' + JSON.stringify(virt);
           } catch (e) { /* logging only */ }
         }
-        decisionEntry(text);
+        decisionEntry(seatEntry(real.seat, text));
         move.startLogged = true;
-        move.startReal = real;
+        move.startReal = real.pos;
       }
     }
     const outgoing = shadowMode && shadowSt ? shadowLib.transformLine(shadowSt, line, now) : line;
     feed({ kind: 'line', line: outgoing });
   });
   helper.on('change', () => {
-    logStatus();
+    logStatus('driver');
+    logStatus('passenger');
     f.emit('change');
   });
 
   function settings() { feed({ kind: 'settings', settings: section, master: master }); }
 
-  // The car helper runs while easy exit is on, the master switch is on and Comfort's easy exit is off; a move still
-  // running gets its STOP answered first.
-  function wanted() { return master && section.enabled === true && !comfort; }
+  // The car helper runs while either seat is on, the master switch is on and Comfort's easy exit is off; a move
+  // still running gets its STOP answered first.
+  function wanted() { return master && (section.enabled === true || passengerEnabled(section)) && !comfort; }
   function sync() {
     if (wanted()) helper.start();
     else whenIdle(() => { if (!wanted()) helper.stop(); });
@@ -563,22 +669,23 @@ function createEasyExit(opts) {
   f.name = NAME;
   f.loadSettings = loadSettings;
   // D9: switching ours on is refused while Comfort's easy exit is on (read afresh).
-  // Shadow may be changed only while easy exit is already off and no move is running, and not together with
-  // enabled: true in the same set.
+  // Shadow may be changed only while easy exit is already off for both seats and no move is running, and not
+  // together with enabled or passenger.enabled true in the same set.
   f.parseSet = (msg) => {
-    if (msg.enabled === true) {
+    const wantsOn = msg.enabled === true || (msg.passenger && msg.passenger.enabled === true);
+    if (wantsOn) {
       checkComfort();
       if (comfort) return { error: COMFORT_ON };
     }
-    const parsed = parseSet(msg);
+    const parsed = parseSet(msg, section);
     if (parsed.error) return parsed;
     if (msg.shadow !== undefined) {
       const current = section.shadow !== false;
       const changing = msg.shadow !== current;
       if (changing) {
-        if (msg.enabled === true) return { error: 'shadow can be changed only while easy exit is off, not with enabled true' };
-        if (section.enabled !== false || (state && state.motion)) {
-          return { error: 'shadow can be changed only while easy exit is off and no move is running' };
+        if (wantsOn) return { error: 'shadow can be changed only while easy exit is off, not with enabled true' };
+        if (section.enabled !== false || passengerEnabled(section) || anyStateMotion(state)) {
+          return { error: 'shadow can be changed only while easy exit is off (both seats) and no move is running' };
         }
       }
     }
@@ -587,24 +694,36 @@ function createEasyExit(opts) {
   // The status: the core's, except comfort and off (read here, also while the helper is stopped) and error: the car
   // helper keeps failing (lib/helper.js: three failed runs in a row before the car confirmed its subscriptions, or a
   // missing binary; detail its exit code and last stderr line), which the core can't see
-  // (docs/automations-protocol.md, easyExit.status).
+  // (docs/automations-protocol.md, easyExit.status). The passenger's part is nested.
   f.state = (sec) => {
     let s = status;
     if (comfort) s = { status: 'comfort', detail: '' };
     else if (!sec.enabled) s = { status: 'off', detail: '' };
     else if (helper.failing) s = { status: 'error', detail: helper.lastError };
+    let ps = pstatus;
+    const psec = sec.passenger || {};
+    if (comfort) ps = { status: 'comfort', detail: '' };
+    else if (psec.enabled !== true) ps = { status: 'off', detail: '' };
+    else if (helper.failing) ps = { status: 'error', detail: helper.lastError };
     return { enabled: sec.enabled, status: s.status, detail: s.detail, exitMode: sec.exitMode, moveBack: sec.moveBack,
       saveAllAxes: sec.saveAllAxes, exitPosition: sec.exitPosition, rearBlock: sec.rearBlock,
-      returnIfMoved: sec.returnIfMoved, shadow: sec.shadow !== false };
+      returnIfMoved: sec.returnIfMoved, shadow: sec.shadow !== false,
+      passenger: { enabled: psec.enabled === true, status: ps.status, detail: ps.detail,
+        exitMode: psec.exitMode || 'automatic', moveBack: psec.moveBack || core.DEFAULT_MOVE_BACK,
+        saveAllAxes: psec.saveAllAxes === true, exitPosition: psec.exitPosition || null } };
   };
-  // "Save current position as exit position" (lib/backend.js commands): reads the seat, then cb(null, patch) with
-  // fore-aft and height, or all four axes with saveAllAxes; cb(why) when it can't.
+  // "Save current position as exit position" (lib/backend.js commands): reads the seat (msg.seat: driver, the
+  // default, or passenger), then cb(null, patch) with fore-aft and height, or all four axes with that seat's
+  // saveAllAxes; cb(why) when it can't.
   f.commands = {
-    saveExitPosition: (sec, cb) => {
-      if (!sec.enabled) { cb('easy exit is off'); return; }
+    saveExitPosition: (sec, cb, msg) => {
+      const seat = msg && msg.seat !== undefined ? msg.seat : 'driver';
+      if (SEATS.indexOf(seat) < 0) { cb('unknown seat'); return; }
+      const p = seat === 'passenger' ? sec.passenger : sec;
+      if (!p || p.enabled !== true) { cb(seat === 'passenger' ? 'passenger easy exit is off' : 'easy exit is off'); return; }
       const id = String(nextSave++);
-      saving[id] = cb;
-      feed({ kind: 'save-position', id: id });
+      saving[id] = { cb: cb, seat: seat, allAxes: p.saveAllAxes === true, sec: sec };
+      feed({ kind: 'save-position', id: id, seat: seat });
     },
   };
   f.apply = (sec, prev) => {
@@ -619,9 +738,9 @@ function createEasyExit(opts) {
         clearTimer();
         coreWakeAt = null;
         decisionBuffering(false);
-        moveActive = false;
-        move = null;
-        jobSeq = {};
+        moveLog.driver = null;
+        moveLog.passenger = null;
+        Object.keys(jobSeq).forEach((k) => { delete jobSeq[k]; });
       }
       if (changed && !wantShadow) deleteShadowState();
       shadowMode = wantShadow;
@@ -632,8 +751,10 @@ function createEasyExit(opts) {
         ensureDecisionLog();
         decisionEntry('mode ' + modeName());
       }
+    } else if (shadowSt) {
+      shadowSt.seats = { driver: sec.enabled === true, passenger: passengerEnabled(sec) };
     }
-    if (sec.enabled === true && !logStarted) {
+    if ((sec.enabled === true || passengerEnabled(sec)) && !logStarted) {
       ensureDecisionLog();
       decisionEntry(serviceStartText());
       logStarted = true;
@@ -650,7 +771,7 @@ function createEasyExit(opts) {
     settings();
     sync();
   };
-  // master off or shutdown: the helper stops once a running move's STOP is answered, unless the master switch is
+  // master off or shutdown: the helper stops once a running move's STOPs are answered, unless the master switch is
   // on again by then
   f.stop = (cb) => {
     master = false;

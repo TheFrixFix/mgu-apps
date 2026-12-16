@@ -179,7 +179,8 @@ test('first start: state sent on connect, roller off at medium, socket mode 0666
   const c = t.client();
   await waitFor(() => c.states().length === 1, 'first state');
   assert.deepStrictEqual(c.last(), { version: 1, master: { enabled: true, hookLoaded: true, restartNeeded: false }, rollerRemap: { enabled: false, status: 'off', detail: '', acceleration: 'medium', accelerationApplied: null },
-    easyExit: { enabled: false, status: 'off', detail: '', exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null, rearBlock: true, returnIfMoved: true, shadow: true } });
+    easyExit: { enabled: false, status: 'off', detail: '', exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null, rearBlock: true, returnIfMoved: true, shadow: true,
+      passenger: { enabled: false, status: 'off', detail: '', exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null } } });
   assert.ok(!fs.existsSync(t.b.flag), 'no flag file');
   assert.deepStrictEqual(t.b.helperPids('start'), []);
   assert.ok(!fs.existsSync(t.b.settings), 'defaults are not written until something is set');
@@ -625,7 +626,8 @@ test('easy exit: switched on from the app, the car switches off in P, the fake s
   await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
   const saved = JSON.parse(fs.readFileSync(t.b.settings, 'utf8'));
   assert.deepStrictEqual([saved.version, saved.easyExit], [3, { enabled: true, exitMode: 'automatic', moveBack: 'medium',
-    saveAllAxes: false, exitPosition: null, rearBlock: true, returnIfMoved: true, shadow: false }]);
+    saveAllAxes: false, exitPosition: null, rearBlock: true, returnIfMoved: true, shadow: false,
+    passenger: { enabled: false, exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null } }]);
   await waitFor(() => t.b.car(), 'the fake car writes its state');
   const before = t.b.car().seat.SLV;
   t.b.setCar({ cond: COND_ENDING });
@@ -725,7 +727,8 @@ test('easy exit: settings from before version 3 read as off; off stops the car h
   await t.b.start();
   const c = t.client();
   await waitFor(() => c.states().length === 1, 'first state');
-  assert.deepStrictEqual(c.last().easyExit, { enabled: false, status: 'off', detail: '', exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null, rearBlock: true, returnIfMoved: true, shadow: true });
+  assert.deepStrictEqual(c.last().easyExit, { enabled: false, status: 'off', detail: '', exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null, rearBlock: true, returnIfMoved: true, shadow: true,
+    passenger: { enabled: false, status: 'off', detail: '', exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null } });
   assert.deepStrictEqual(t.b.helperPids('start', t.b.carLog), [], 'no car helper while off');
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
   await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
@@ -782,7 +785,8 @@ test('easy exit: "save current position" from the app stores the fake seat\'s fo
   let c = t.client();
   await waitFor(() => c.states().length === 1, 'first state');
   assert.deepStrictEqual(c.last().easyExit, { enabled: false, status: 'off', detail: '', exitMode: 'automatic',
-    moveBack: 'medium', saveAllAxes: false, exitPosition: null, rearBlock: true, returnIfMoved: true, shadow: true });
+    moveBack: 'medium', saveAllAxes: false, exitPosition: null, rearBlock: true, returnIfMoved: true, shadow: true,
+    passenger: { enabled: false, status: 'off', detail: '', exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null } });
   c.send({ cmd: 'saveExitPosition', id: 1 });
   assert.deepStrictEqual(await c.reply(1), { ok: false, id: 1, error: 'easy exit is off' });
   c.send({ cmd: 'set', id: 2, feature: 'easyExit', enabled: true, exitMode: 'fixed' });
@@ -806,7 +810,8 @@ test('easy exit: "save current position" from the app stores the fake seat\'s fo
   assert.ok(/exitPosition/.test((await c.reply(7)).error), 'the position is only saved from the seat');
   const saved = JSON.parse(fs.readFileSync(t.b.settings, 'utf8')).easyExit;
   assert.deepStrictEqual(saved, { enabled: true, exitMode: 'fixed', moveBack: 'max', saveAllAxes: true, exitPosition: seat,
-    rearBlock: true, returnIfMoved: true, shadow: true });
+    rearBlock: true, returnIfMoved: true, shadow: true,
+    passenger: { enabled: false, exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null } });
 
   // after a restart the settings are back, and the exit goes to the saved position (here: where the seat is now,
   // so the seat module gets no motor job at all)
@@ -819,6 +824,245 @@ test('easy exit: "save current position" from the app stores the fake seat\'s fo
   setTimeout(() => t.b.setCar({ cond: COND_RESIDING }), 240);
   await waitFor(() => c.last().easyExit.status === 'out', 'out', 10000);
   assert.deepStrictEqual(t.b.car().jobs.filter((j) => j.dir !== 0), [], 'already there: no motor job');
+});
+
+// Passenger seat (ticket 17): the process seam, settings and shadow mode across both seats.
+const SEAT_TO = (car, seat) => (seat === 'passenger' ? car.passengerSeat : car.seat);
+
+test('easy exit passenger: nested settings load with the passenger off from a version-3 file and invalid parts fall back safely', async (t) => {
+  const ee = require('../lib/easy-exit');
+  const off = { enabled: false, status: 'off', detail: '', exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null };
+  const s0 = ee.loadSettings(undefined, 3);
+  assert.deepStrictEqual(s0.passenger, { enabled: false, exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null });
+  assert.strictEqual(ee.loadSettings({ enabled: true, passenger: { enabled: true } }, 2).passenger.enabled, false, 'an older file never turns the passenger on');
+  [{ enabled: 'yes' }, 'broken', [], { enabled: true, exitMode: 'sideways', moveBack: 'huge', saveAllAxes: 1, exitPosition: { SLV: 1 } }]
+    .forEach((raw) => {
+      const p = ee.loadSettings({ passenger: raw }, 3).passenger;
+      assert.strictEqual(p.enabled, false, JSON.stringify(raw));
+      assert.ok(['fixed', 'automatic'].indexOf(p.exitMode) >= 0 && ['little', 'medium', 'max'].indexOf(p.moveBack) >= 0, JSON.stringify(raw));
+      assert.strictEqual(typeof p.saveAllAxes, 'boolean');
+    });
+  fs.mkdirSync(path.join(t.dir, 'var'));
+  fs.writeFileSync(t.b.settings, JSON.stringify({ version: 3, master: { enabled: true }, easyExit: { enabled: false, shadow: true } }));
+  await t.b.start();
+  const c = t.client();
+  await waitFor(() => c.states().length === 1, 'first state');
+  assert.strictEqual(c.last().easyExit.passenger.enabled, false);
+  assert.strictEqual(c.last().easyExit.passenger.status, 'off');
+  await t.b.stop();
+  fs.writeFileSync(t.b.settings, JSON.stringify({ version: 3, master: { enabled: true },
+    easyExit: { enabled: false, shadow: true, passenger: { enabled: true, exitMode: 'bogus', moveBack: 5, saveAllAxes: 'yes', exitPosition: { SLV: 1 } } } }));
+  await t.b.start();
+  const c2 = t.client();
+  await waitFor(() => c2.states().length === 1, 'first state invalid');
+  assert.deepStrictEqual(c2.last().easyExit.passenger, Object.assign({}, off, { enabled: false }));
+  assert.deepStrictEqual(t.b.helperPids('start', t.b.carLog), [], 'no helper for an invalid enabled passenger part with the driver off');
+});
+
+test('easy exit passenger: enabled alone runs the helper, unbuckling while occupied and standing exits 0x6E only, a new buckle with the door shut returns; no request goes to 0x6D', async (t) => {
+  await t.b.start();
+  const c = t.client();
+  await waitFor(() => c.states().length === 1, 'first state');
+  c.send({ cmd: 'set', id: 1, feature: 'easyExit', shadow: false });
+  assert.deepStrictEqual(await c.reply(1), { ok: true, id: 1 });
+  c.send({ cmd: 'set', id: 2, feature: 'easyExit', passenger: { enabled: true, exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false } });
+  assert.deepStrictEqual(await c.reply(2), { ok: true, id: 2 });
+  await waitFor(() => c.last().easyExit.passenger.status === 'ready', 'passenger ready');
+  assert.strictEqual(c.last().easyExit.status, 'off', 'the driver is off');
+  await waitFor(() => t.b.car(), 'the fake car writes its state');
+  const saved = JSON.parse(fs.readFileSync(t.b.settings, 'utf8')).easyExit;
+  assert.strictEqual(saved.enabled, false);
+  assert.deepStrictEqual(saved.passenger, { enabled: true, exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null });
+  t.b.setCar({ beltPS: 1, occPS: 3 });
+  await sleep(250);
+  const driverBefore = t.b.car().seat.SLV, psBefore = t.b.car().passengerSeat.SLV;
+  t.b.setCar({ beltPS: 0 });
+  await waitFor(() => c.last().easyExit.passenger.status === 'out', 'passenger out', 10000);
+  await sleep(250);
+  const out = t.b.car().passengerSeat.SLV;
+  assert.ok(Math.abs(out - (psBefore - 200)) <= 10, 'passenger fore-aft ' + psBefore + ' -> ' + out);
+  assert.strictEqual(t.b.car().seat.SLV, driverBefore, 'the driver seat did not move');
+  assert.strictEqual(c.last().easyExit.status, 'off');
+  const st = JSON.parse(fs.readFileSync(t.b.eeState, 'utf8'));
+  assert.strictEqual(st.passenger.sitting.SLV, psBefore);
+  assert.ok(st.passenger.out && st.passenger.out.SLV <= out + 2, 'passenger out persisted');
+  assert.strictEqual(st.sitting, undefined, 'no driver state');
+  t.b.setCar({ doorPS: 1 });
+  await sleep(150);
+  t.b.setCar({ beltPS: 1 });
+  await sleep(300);
+  assert.strictEqual(c.last().easyExit.passenger.status, 'out', 'door open at the buckle: no return');
+  t.b.setCar({ doorPS: 0 });
+  await sleep(150);
+  t.b.setCar({ beltPS: 0 });
+  await sleep(150);
+  t.b.setCar({ beltPS: 1 });
+  await waitFor(() => c.states().some((s) => s.easyExit.passenger.status === 'returning'), 'passenger returning', 5000);
+  await waitFor(() => c.last().easyExit.passenger.status === 'ready', 'passenger ready again', 10000);
+  await sleep(250);
+  assert.ok(Math.abs(t.b.car().passengerSeat.SLV - psBefore) <= 10, 'passenger back: ' + psBefore + ' -> ' + t.b.car().passengerSeat.SLV);
+  // nothing at all was sent to the driver's seat module 0x6D
+  const reqs = t.b.requests();
+  assert.ok(reqs.some((l) => / f26e/.test(l) || / f26e/.test(l.toLowerCase())), 'passenger gateway calls seen');
+  assert.deepStrictEqual(reqs.filter((l) => /f26d/i.test(l)), [], 'no request to 0x6D: ' + reqs.filter((l) => /f26d/i.test(l)));
+  const log = t.b.decisionLog();
+  assert.ok(/signal belt passenger 1 \(buckled\)/.test(log), 'passenger belt signal');
+  assert.ok(/signal passenger occupancy 3/.test(log), 'passenger occupancy signal');
+  assert.ok(/signal door passenger/.test(log), 'passenger door signal');
+  assert.ok(/passenger: motor job SLV rearward \(-\) sent start/.test(log), 'passenger job entry names the seat');
+  assert.ok(/passenger: move exit start real position/.test(log) && /passenger: move exit end real position/.test(log), 'passenger move entries');
+  assert.ok(/passenger: status exiting/.test(log) && /passenger: status out/.test(log), 'passenger status entries');
+});
+
+test('easy exit: with the passenger off nothing at all goes to 0x6E, during a full driver exit and return', async (t) => {
+  await t.b.start();
+  const c = t.client();
+  await waitFor(() => c.states().length === 1, 'first state');
+  c.send({ cmd: 'set', id: 1, feature: 'easyExit', shadow: false });
+  await c.reply(1);
+  c.send({ cmd: 'set', id: 2, feature: 'easyExit', enabled: true });
+  await c.reply(2);
+  await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
+  await waitFor(() => t.b.car(), 'the fake car writes its state');
+  t.b.setCar({ beltDR: 1 });
+  t.b.setCar({ cond: COND_ENDING });
+  setTimeout(() => t.b.setCar({ cond: COND_RESIDING }), 240);
+  await waitFor(() => c.last().easyExit.status === 'out', 'out', 10000);
+  t.b.setCar({ beltDR: 0 });
+  await sleep(300);
+  t.b.setCar({ beltDR: 1 });
+  await waitFor(() => c.states().some((s) => s.easyExit.status === 'returning'), 'returning', 5000);
+  await waitFor(() => c.last().easyExit.status === 'ready', 'ready again', 10000);
+  const reqs = t.b.requests();
+  assert.ok(reqs.some((l) => /f26d/i.test(l)), 'driver gateway calls seen');
+  assert.deepStrictEqual(reqs.filter((l) => /f26e/i.test(l)), [], 'nothing sent to 0x6E with the passenger off');
+  assert.strictEqual(c.last().easyExit.passenger.enabled, false);
+  assert.strictEqual(c.last().easyExit.passenger.status, 'off');
+});
+
+test('easy exit passenger: saveExitPosition with seat passenger saves the passenger seat and its settings; seat driver still works; an unknown seat is refused', async (t) => {
+  await t.b.start();
+  const c = t.client();
+  await waitFor(() => c.states().length === 1, 'first state');
+  c.send({ cmd: 'set', id: 1, feature: 'easyExit', passenger: { enabled: true, exitMode: 'fixed' } });
+  assert.deepStrictEqual(await c.reply(1), { ok: true, id: 1 });
+  await waitFor(() => c.last().easyExit.passenger.status === 'ready', 'passenger ready');
+  await waitFor(() => t.b.car(), 'the fake car writes its state');
+  const car = t.b.car();
+  t.b.setCar({ beltPS: 0, occPS: 3 });
+  await sleep(300);
+  c.send({ cmd: 'saveExitPosition', id: 2, seat: 'passenger' });
+  assert.deepStrictEqual(await c.reply(2), { ok: true, id: 2 });
+  await waitFor(() => c.last().easyExit.passenger.exitPosition, 'passenger exit position in state');
+  assert.deepStrictEqual(c.last().easyExit.passenger.exitPosition, { SLV: car.passengerSeat.SLV, SHV: car.passengerSeat.SHV });
+  assert.strictEqual(c.last().easyExit.exitPosition, null, 'the driver\'s saved position untouched');
+  c.send({ cmd: 'saveExitPosition', id: 3, seat: 'middle' });
+  assert.deepStrictEqual(await c.reply(3), { ok: false, id: 3, error: 'unknown seat' });
+  c.send({ cmd: 'set', id: 4, feature: 'easyExit', passenger: { saveAllAxes: true } });
+  assert.deepStrictEqual(await c.reply(4), { ok: true, id: 4 });
+  c.send({ cmd: 'saveExitPosition', id: 5, seat: 'passenger' });
+  assert.deepStrictEqual(await c.reply(5), { ok: true, id: 5 });
+  await waitFor(() => Object.keys(c.last().easyExit.passenger.exitPosition).length === 4, 'all four passenger axes');
+  assert.deepStrictEqual(c.last().easyExit.passenger.exitPosition, car.passengerSeat);
+  const saved = JSON.parse(fs.readFileSync(t.b.settings, 'utf8')).easyExit.passenger;
+  assert.deepStrictEqual(saved.exitPosition, car.passengerSeat);
+  assert.deepStrictEqual(saved.enabled, true);
+  c.send({ cmd: 'set', id: 6, feature: 'easyExit', passenger: { exitMode: 'sideways' } });
+  assert.strictEqual((await c.reply(6)).error, 'passenger.exitMode must be one of fixed, automatic');
+  c.send({ cmd: 'set', id: 7, feature: 'easyExit', passenger: { exitPosition: { SLV: 1 } } });
+  assert.ok(/exitPosition/.test((await c.reply(7)).error));
+  c.send({ cmd: 'saveExitPosition', id: 8 });
+  assert.deepStrictEqual(await c.reply(8), { ok: false, id: 8, error: 'easy exit is off' }, 'driver save still defaults to driver');
+});
+
+test('easy exit: changing shadow is refused while the passenger seat is on; switching shadow off and on covers both seats in shadow state', async (t) => {
+  await t.b.start();
+  const c = t.client();
+  await waitFor(() => c.states().length === 1, 'first state');
+  c.send({ cmd: 'set', id: 1, feature: 'easyExit', passenger: { enabled: true } });
+  await c.reply(1);
+  await waitFor(() => c.last().easyExit.passenger.status === 'ready', 'passenger ready');
+  c.send({ cmd: 'set', id: 2, feature: 'easyExit', shadow: false });
+  const r = await c.reply(2);
+  assert.strictEqual(r.ok, false);
+  assert.ok(/shadow/.test(r.error) && /off/.test(r.error), r.error);
+  assert.strictEqual(c.last().easyExit.shadow, true);
+  c.send({ cmd: 'set', id: 3, feature: 'easyExit', passenger: { enabled: false } });
+  await c.reply(3);
+  await waitFor(() => c.last().easyExit.passenger.status === 'off', 'passenger off');
+  c.send({ cmd: 'set', id: 4, feature: 'easyExit', shadow: false });
+  assert.deepStrictEqual(await c.reply(4), { ok: true, id: 4 });
+  await waitFor(() => c.last().easyExit.shadow === false, 'shadow false in state');
+});
+
+test('easy exit shadow: both seats move virtually, no motor byte reaches the helper for either address, both virtual offsets persist and restore', async (t) => {
+  await t.b.start();
+  let c = t.client();
+  await waitFor(() => c.states().length === 1, 'first state');
+  c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
+  await c.reply(1);
+  c.send({ cmd: 'set', id: 2, feature: 'easyExit', passenger: { enabled: true } });
+  await c.reply(2);
+  await waitFor(() => c.last().easyExit.status === 'ready' && c.last().easyExit.passenger.status === 'ready', 'both ready');
+  await waitFor(() => t.b.car(), 'the fake car writes its state');
+  const before = t.b.car();
+  t.b.setCar({ beltDR: 1, beltPS: 1, occPS: 3 });
+  await sleep(250);
+  t.b.setCar({ cond: COND_ENDING });
+  setTimeout(() => t.b.setCar({ cond: COND_RESIDING }), 240);
+  await sleep(200);
+  t.b.setCar({ beltPS: 0 });
+  await waitFor(() => c.last().easyExit.status === 'out' && c.last().easyExit.passenger.status === 'out', 'both virtual out', 15000);
+  await waitFor(() => fs.existsSync(t.b.eeShadowState), 'shadow state saved');
+  const st = JSON.parse(fs.readFileSync(t.b.eeShadowState, 'utf8'));
+  assert.ok(st.core.sitting && st.core.out && st.core.passenger && st.core.passenger.sitting && st.core.passenger.out,
+    'both seats in the shadow core state: ' + JSON.stringify(st));
+  assert.ok(Math.abs(st.offset.SLV + 200) <= 10, 'driver virtual offset: ' + JSON.stringify(st.offset));
+  assert.ok(st.offset.passenger && Math.abs(st.offset.passenger.SLV + 200) <= 10, 'passenger virtual offset: ' + JSON.stringify(st.offset));
+  const after = t.b.car();
+  assert.deepStrictEqual([after.seat, after.passengerSeat], [before.seat, before.passengerSeat], 'neither real seat moved');
+  assertShadowHelperLines(t.b.requests());
+  await t.b.stop();
+  t.b.out = '';
+  await t.b.start();
+  c = t.client();
+  await waitFor(() => c.last() && c.last().easyExit.status === 'out' && c.last().easyExit.passenger.status === 'out', 'both out after restart');
+  await sleep(600);
+  assert.deepStrictEqual([t.b.car().seat, t.b.car().passengerSeat], [before.seat, before.passengerSeat], 'still no real movement');
+  assertShadowHelperLines(t.b.requests());
+});
+
+test('easy exit: master off and Comfort on stop both seats and report the reason for both', async (t) => {
+  await t.b.start();
+  const c = t.client();
+  await waitFor(() => c.states().length === 1, 'first state');
+  c.send({ cmd: 'set', id: 1, feature: 'easyExit', shadow: false });
+  await c.reply(1);
+  c.send({ cmd: 'set', id: 2, feature: 'easyExit', enabled: true });
+  await c.reply(2);
+  c.send({ cmd: 'set', id: 3, feature: 'easyExit', passenger: { enabled: true } });
+  await c.reply(3);
+  await waitFor(() => c.last().easyExit.status === 'ready' && c.last().easyExit.passenger.status === 'ready', 'both ready');
+  await waitFor(() => t.b.car(), 'the fake car writes its state');
+  t.b.setCar({ beltDR: 1, beltPS: 1, occPS: 3 });
+  await sleep(250);
+  t.b.setCar({ cond: COND_ENDING }); setTimeout(() => t.b.setCar({ cond: COND_RESIDING }), 240);
+  await sleep(150);
+  t.b.setCar({ beltPS: 0 });
+  await waitFor(() => c.last().easyExit.status === 'exiting' && c.last().easyExit.passenger.status === 'exiting', 'both moving', 6000);
+  await sleep(700);   // the first position reads have come back: both sitting positions are saved
+  c.send({ cmd: 'set', id: 4, feature: 'master', enabled: false });
+  await c.reply(4);
+  await waitFor(() => c.last().easyExit.status === 'master-off' && c.last().easyExit.passenger.status === 'master-off', 'both master-off', 6000);
+  await waitFor(() => (t.b.car().motors || []).length === 0, 'both seats stopped', 4000);
+  assert.deepStrictEqual(t.b.car().motors, [], 'both seats stopped');
+  c.send({ cmd: 'set', id: 5, feature: 'master', enabled: true });
+  await c.reply(5);
+  await waitFor(() => c.last().easyExit.status === 'out' && c.last().easyExit.passenger.status === 'out', 'both out after master back', 6000);
+  t.b.comfort(COMFORT_ON);
+  await waitFor(() => c.last().easyExit.status === 'comfort' && c.last().easyExit.passenger.status === 'comfort', 'both comfort', 5000);
+  t.b.comfort(COMFORT_OFF);
+  await waitFor(() => c.last().easyExit.status === 'out' && c.last().easyExit.passenger.status === 'out', 'both out after comfort off', 5000);
 });
 
 // Comfort's easy exit (ticket 08, D9) and the master switch: the Disabled reasons.
@@ -965,17 +1209,18 @@ const Proto = require('../lib/easy-exit/protocol');
 // Every line the fake seat module received (helper's protocol): only sub lines and exact gateway session/position
 // requests may ever arrive; no motor job and no STOP.
 function assertShadowHelperLines(requests) {
-  const allowed = [
-    Proto.udsRequest(Proto.DRIVER_SEAT, Proto.READ_POSITIONS),
-    Proto.udsRequest(Proto.DRIVER_SEAT, Proto.SESSION_EXTENDED),
-    Proto.udsRequest(Proto.DRIVER_SEAT, Proto.SESSION_DEFAULT),
-  ].map((h) => h.toLowerCase());
+  const allowed = [];
+  [Proto.DRIVER_SEAT, Proto.PASSENGER_SEAT].forEach((unit) => {
+    allowed.push(Proto.udsRequest(unit, Proto.READ_POSITIONS), Proto.udsRequest(unit, Proto.SESSION_EXTENDED),
+      Proto.udsRequest(unit, Proto.SESSION_DEFAULT));
+  });
+  const allowedSet = allowed.map((h) => h.toLowerCase());
   requests.forEach((line) => {
     const w = line.split(' ');
     if (w[0] === 'sub') return;
     assert.strictEqual(w[0], 'call', 'unexpected helper line: ' + line);
     assert.strictEqual(w.slice(2, 6).join(' '), Proto.GATEWAY_CALL, 'not the gateway: ' + line);
-    assert.ok(allowed.indexOf(String(w[6]).toLowerCase()) >= 0, 'helper got a line shadow mode must block: ' + line);
+    assert.ok(allowedSet.indexOf(String(w[6]).toLowerCase()) >= 0, 'helper got a line shadow mode must block: ' + line);
   });
 }
 
@@ -1590,7 +1835,10 @@ test('easy exit shadow allowlist: only canonical sub lines and exact driver-seat
   const motorHex = P.udsRequest(P.DRIVER_SEAT, P.motorJob('SLV', P.MINUS)).toLowerCase();
   const motorUpper = P.callLine(3, P.GATEWAY_CALL, motorHex.toUpperCase(), false);
   assert.strictEqual(S.classify(motorUpper).allow, false, 'odd-case motor frame blocked');
-  const otherUnit = P.callLine(4, P.GATEWAY_CALL, P.udsRequest(0x6e, P.READ_POSITIONS), false);
+  const passengerRead = P.callLine(4, P.GATEWAY_CALL, P.udsRequest(P.PASSENGER_SEAT, P.READ_POSITIONS), false);
+  assert.deepStrictEqual([S.classify(passengerRead).allow, S.classify(passengerRead).kind, S.classify(passengerRead).seat],
+    [true, 'read', 'passenger'], 'the passenger seat is allowed too');
+  const otherUnit = P.callLine(4, P.GATEWAY_CALL, P.udsRequest(0x6f, P.READ_POSITIONS), false);
   assert.deepStrictEqual([S.classify(otherUnit).allow, S.classify(otherUnit).kind], [false, 'unknown'], 'another unit');
   const trailing = P.callLine(5, P.GATEWAY_CALL, P.udsRequest(P.DRIVER_SEAT, P.READ_POSITIONS) + '00', false);
   assert.strictEqual(S.classify(trailing).allow, false, 'trailing bytes');
@@ -1610,6 +1858,12 @@ test('easy exit shadow allowlist: only canonical sub lines and exact driver-seat
   // unknown with an id is answered with error <id> ... (and never passes)
   const st = S.init({ now: 1000 });
   const res = S.send(st, unknownReq, 1000);
+  // a seat that is off lets no gateway call through in shadow mode (only subs); motor jobs/STOPs still go to the
+  // virtual seat, never to the helper
+  const offPass = S.init({ now: 1000, seats: { driver: true, passenger: false } });
+  const rp = S.send(offPass, passengerRead, 1000);
+  assert.deepStrictEqual([rp.allow, rp.action], [false, 'unknown'], 'passenger read blocked while off');
+  assert.ok(/^error 4 .*seat disabled/.test(S.take(offPass, 1000)[0]), 'answered with an error');
   assert.deepStrictEqual([res.allow, res.action], [false, 'unknown']);
   const errs = S.take(st, 1000);
   assert.ok(errs.length === 1 && /^error 8 .*shadow/.test(errs[0]), JSON.stringify(errs));
