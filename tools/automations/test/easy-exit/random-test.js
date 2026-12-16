@@ -6,7 +6,8 @@
 // sleeps, easy exit switched off and on, the master switch and Comfort's easy exit (ticket 08). It runs against the pure core in virtual time (harness.js, sim-car.js),
 // and every invariant is checked after every core step and at the end of the run. A failure prints its seed, the
 // script and the core's last log lines; the same seed replays it. Also the rear-left belt and the rear passenger
-// block setting (ticket 07), and stops arriving while a failed move is still ending (review findings 1-2).
+// block setting (ticket 07), the belt memory that clears only at a switch-on after the car was off (ticket 14), and
+// stops arriving while a failed move is still ending (review findings 1-2).
 //
 //   node test/easy-exit/random-test.js [runs] [first seed]       defaults: 2000 runs, seed 1
 //
@@ -127,6 +128,38 @@ const INVARIANTS = [
         if (j.axis !== 'SLV' || j.dir !== P.MINUS || run.rlHeard === null) continue;
         assert.ok(j.t - run.rlHeard <= REAR_GRACE_MS, 'a rearward fore-aft job (' + r.state.phase + ') at ' + j.t +
           ', the rear-left belt heard buckled at ' + run.rlHeard);
+      }
+    },
+  },
+  {
+    // D32: the rear-left belt heard buckled (1) is remembered until the next switch-on after the car was off (a
+    // condition edge from not-on to ready/driving; a sleep keeps it). With the block on it blocks every exit start
+    // and retry, and it is cleared at nothing else.
+    name: 'the rear-left belt memory blocks the exit and clears only at a switch-on after an off condition',
+    step(run, input, before, r) {
+      // a head-unit sleep resets the core's car readings (every one stale until heard again): model the condition
+      if (run.h.wallShift !== run.rearWallShift) { run.rearWallShift = run.h.wallShift; run.rearCond = null; }
+      const msg = input.kind === 'line' ? P.parseLine(input.line) : null;
+      if (msg && msg.type === 'ev') {
+        const b = P.bytes(msg.hex);
+        if (msg.key === P.EV.belt && b.length >= 7 && (b[4] & 3) === 1) run.rearMemory = true;
+        if (msg.key === P.EV.cond && b.length >= 6) {
+          const on = (c) => c === READY || c === DRIVING;
+          const prev = run.rearCond;
+          if (prev !== null && !on(prev) && on(b[5])) run.rearMemory = false;
+          run.rearCond = b[5];
+        }
+      }
+      assert.strictEqual(r.state.rearBelt, run.rearMemory, 'the remembered rear-left belt changed unexpectedly');
+      if (!run.rearBlock) return;
+      if (run.rearMemory && before.phase !== 'exiting' && r.state.phase === 'exiting') {
+        assert.fail('an exit started while the rear-left belt was remembered');
+      }
+      if (run.rearMemory && r.state.phase === 'exiting') {
+        r.out.helper.forEach((line) => {
+          const job = motorJobOf(line);
+          assert.ok(!job || job.dir === 0, 'a motor job while the rear-left belt was remembered: ' + line);
+        });
       }
     },
   },
@@ -313,7 +346,7 @@ function makeRun(seed) {
     const at = t;
     const kind = pick(['switchOff', 'switchOff', 'switchOn', 'switchOn', 'park', 'park', 'gear', 'speed', 'speed',
       'brake', 'belt', 'belt', 'door', 'door', 'remote', 'standby', 'quiet', 'sleep', 'wakeOff', 'settings', 'rear', 'offRear',
-      'seatSwitch', 'fold', 'failing', 'rearReturn', 'master', 'comfort', 'failStop', 'failStop']);
+      'rearMemory', 'seatSwitch', 'fold', 'failing', 'rearReturn', 'master', 'comfort', 'failStop', 'failStop']);
     let ev = null;
     if (kind === 'switchOff') ev = [[0, { cond: ENDING }], [240, { cond: RESIDING }]];
     else if (kind === 'switchOn') ev = [[0, { cond: READY }], [Math.round(between(100, 800)), { cond: DRIVING }]];
@@ -338,6 +371,14 @@ function makeRun(seed) {
         [buckle + Math.round(between(5000, 12000)), { beltRL: 0 }]];
       t += buckle;
     } else if (kind === 'rear') ev = [[0, { beltRL: pick([0, 0, 1]) }]];
+    else if (kind === 'rearMemory') {
+      // D32: buckled behind the driver during the drive, unbuckled before the switch-off (sometimes buckled again
+      // after it, which the next switch-on still clears)
+      const offAt = Math.round(between(1500, 4500));
+      ev = [[0, { beltRL: 1 }], [Math.round(between(300, offAt - 500)), { beltRL: 0 }],
+        [offAt, { cond: ENDING }], [offAt + 240, { cond: RESIDING }], [offAt + 280, { beltRL: pick([0, 1]) }]];
+      t += offAt + 280;
+    }
     else if (kind === 'door') ev = [[0, { doorDR: pick([0, 1]) }]];
     else if (kind === 'remote') ev = [[0, { remoteStart: rand() < 0.5 }]];
     else if (kind === 'quiet') {
@@ -437,7 +478,7 @@ function makeRun(seed) {
   const run = { h: h, seed: seed, auto: auto, saved: saved, start: car, script: script, end: end, moveFrom: 0,
     moves: [], rearBlock: exit.rearBlock !== false, rlHeard: null, rlShift: 0, rearReturns: 0, jobsSeen: 0, faults: 0, silent: silent,
     notStandingSince: null, disabledSince: null, disabledMoves: 0, stopHeard: null, failingStops: 0,
-    stopsOnPurpose: [] };
+    stopsOnPurpose: [], rearMemory: false, rearCond: null, rearWallShift: 0 };
   run.truth = () => {
     const c = h.car.c;
     // D29: a car the backend has never seen in P stands on the speed alone
@@ -484,6 +525,7 @@ function main() {
   let rearReturns = 0;
   let disabledMoves = 0;
   let failingStops = 0;
+  let rearMemoryBlocks = 0;
   for (let seed = first; seed < first + runs; seed++) {
     let run = null;
     try {
@@ -507,6 +549,7 @@ function main() {
     rearReturns += run.rearReturns;
     disabledMoves += run.disabledMoves;
     failingStops += run.failingStops;
+    rearMemoryBlocks += run.h.logs.filter((l) => /was buckled during the drive: blocked/.test(l)).length;
     blocked += run.h.logs.filter((l) => /rear-left belt .*: blocked/.test(l)).length;
   }
   // the runs must reach the cases that matter, or they prove little
@@ -517,8 +560,9 @@ function main() {
   assert.ok(disabledMoves > runs / 100, 'too few moves stopped by Disabled: ' + disabledMoves);
   assert.ok(failingStops > runs / 100, 'too few stops during a failing move: ' + failingStops);
   assert.ok(rearReturns > runs / 100, 'too few rearward returns meeting a rear passenger: ' + rearReturns);
+  assert.ok(rearMemoryBlocks > runs / 100, 'too few remembered-belt blocks: ' + rearMemoryBlocks);
   console.log('PASSED: ' + runs + ' random runs (seeds ' + first + '-' + (first + runs - 1) + '), ' + INVARIANTS.length +
-    ' invariants, ' + exits + ' exits, ' + returns + ' returns, ' + blocked + ' blocked, ' + rearStops + ' stopped by a rear buckle, ' + rearReturns + ' rearward returns met by one, ' + disabledMoves + ' moves stopped by Disabled, ' + failingStops + ' stops during a failing move, ' + faults + ' faults, ' + ((Date.now() - started) / 1000).toFixed(1) +
+    ' invariants, ' + exits + ' exits, ' + returns + ' returns, ' + blocked + ' blocked (' + rearMemoryBlocks + ' by the remembered belt), ' + rearStops + ' stopped by a rear buckle, ' + rearReturns + ' rearward returns met by one, ' + disabledMoves + ' moves stopped by Disabled, ' + failingStops + ' stops during a failing move, ' + faults + ' faults, ' + ((Date.now() - started) / 1000).toFixed(1) +
     ' s (random, node ' + process.version + ')');
 }
 

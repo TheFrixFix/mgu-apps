@@ -36,7 +36,7 @@ On connect, and to every client after any change (coalesced, at most every 100 m
 | `easyExit.moveBack` | Automatic's amount, persisted: `little`, `medium` (default) or `max`: 100, 200 or 250 counts back (about 2, 4 and 5.5 s) |
 | `easyExit.saveAllAxes` | persisted, default off: "save current position" stores fore-aft and height, or with this on all four axes (backrest and seat tilt too) |
 | `easyExit.exitPosition` | the Fixed exit position, `{"SLV":…, "SHV":…}` (hall counts; with `LNV`, `SNV` when saved with `saveAllAxes`), or `null` while none is saved. Only `saveExitPosition` sets it |
-| `easyExit.rearBlock` | "Disabled with rear passengers", persisted, default on: while the rear-left belt (behind the driver) is heard buckled, the switch-off moves nothing (`blocked`), a buckle during the exit stops the seat, and the return never moves the seat rearward |
+| `easyExit.rearBlock` | "Disabled with rear passengers", persisted, default on: a rear-left belt (behind the driver) heard buckled is remembered until the next switch-on after the car was switched off, so the switch-off moves nothing (`blocked`) even if it is unbuckled by then; a buckle during the exit stops the seat, and the return's rearward hold and stop follow the belt heard buckled now |
 | `easyExit.returnIfMoved` | "Return even if the seat was moved", persisted, default on. Off: a seat moved while out (its position, read as the return is about to start, is neither where the exit left it nor where the driver sat), or moved with the seat switch during the return, stays where it was put, and the sitting position is dropped. A fold for rear access never counts as moved |
 | `easyExit.shadow` | shadow mode, persisted, default **on**: a missing or non-boolean value, an old or broken settings file all count as on; only exactly `false` lets motors run. In shadow mode easy exit runs its whole logic on the car's live signals with every motor command cut off between the core and the car helper, using a virtual seat and its own shadow state file and log. Not shown in the app. Changing it is refused unless easy exit is already off (`enabled` false) and no move runs, and never in a `set` with `enabled: true` |
 
@@ -61,7 +61,7 @@ On connect, and to every client after any change (coalesced, at most every 100 m
 | `starting` | on; the car helper is starting or hasn't confirmed its subscriptions yet | "Starting…" |
 | `error` | on; the car helper keeps failing: three failed runs in a row before the car confirmed its subscriptions, or its binary missing (`detail`: the exit code and its last stderr line). Reported by the backend's shell around the core, over any state the core is in (not over `off` or `comfort`); the helper keeps being restarted with backoff, and the status goes back to the core's once the subscriptions are confirmed | "Not working" |
 | `ready` | on, waiting: switching the car off while it stands in P moves the seat back | "Ready" |
-| `blocked` | on; the last switch-off moved nothing because of `rearBlock` (`detail` `rear passenger`): the rear-left belt was heard buckled. Until the next switch-on or switch-off | "Blocked: rear passenger" |
+| `blocked` | on; the last switch-off moved nothing because of `rearBlock` (`detail` `rear passenger`): the rear-left belt was heard buckled now or remembered from during the drive. Until the next switch-on or switch-off | "Blocked: rear passenger" |
 | `exiting` | the seat is moving back | "Moving out" |
 | `out` | the seat is in its exit position (the sitting position is kept); also after a backend restart or head-unit reboot while out, without moving the seat. `detail` `rear passenger`: the rear-left belt buckled during the exit and stopped it part way (until the return, a switch-on or a switch-off); `returns at the next standstill`: the return went on while driving but a rearward part was left (it runs, without a new return event, when the car stands again with the driver's door shut) | "Out", or "Out, stopped: rear passenger" |
 | `returning` | the seat is moving back to where the driver sat | "Returning" |
@@ -176,16 +176,26 @@ below hold for every feature alike, and a new feature adds its own key and its o
   resent before another axis starts when the module would otherwise stop it by itself (3.0 s); and a round trip is
   measured without the time a request waited behind STOPs. At 1.5 s a move ends short. Auto start/stop keeps the
   condition at driving and never triggers it.
-- **Rear passenger block** (`rearBlock`, on by default): while the rear-left belt (behind the driver; the belts
-  message `0x3530`, byte 4 bits 0-1) is buckled (1) at the switch-off, nothing moves, height neither (`blocked`).
-  Only 1 counts: a rear-left belt not heard since the start or a wake, a belts message with a bad CRC, or any other
-  value (0 unbuckled, 2 no seat fitted) is no rear passenger (spec D30). The rear-left belt buckling during the exit stops the seat at once (STOP); the sitting position is kept, so
-  the return works as after any exit (`out`, detail `rear passenger`). The return never drives fore-aft rearward
-  while the rear-left belt is heard buckled (D31): a buckle during a rearward return drive STOPs it at once (an
-  `urgent` STOP, sent after the answer in flight), the forward and other axes go on, and the rearward rest is held
-  like a return while driving (below): it runs
-  without a new return event once the belt is heard unbuckled, the car stands and the driver's door is shut. A rear passenger who isn't belted can't be seen:
-  the car has no rear occupancy sensor. Off: the rear belt is ignored.
+- **Rear passenger block** (`rearBlock`, on by default): the rear-left belt (behind the driver; the belts
+  message `0x3530`, byte 4 bits 0-1) heard buckled (1) at the switch-off, or remembered from during the drive
+  (spec D32), skips the whole exit: nothing moves, height neither (`blocked`). Only 1 counts: a rear-left belt not
+  heard since the start or a wake, a belts message with a bad CRC, or any other value (0 unbuckled, 2 no seat
+  fitted) is no rear passenger and does not set the memory (spec D30). The memory is set by any belts message heard
+  as 1, whatever the car's condition (so a belt after the switch-off, before any exit, or during a remote start is
+  remembered too: the safe reading, it can only keep the seat still), and is persisted with the saved state
+  (`"rearBelt": true`) so a sleep or a service restart doesn't lose it. It clears only at a switch-on after the
+  car was off: not at a switch-off, a fold, a settings/master/Comfort change, a sleep, or a restart while the car
+  is on (a restart's first condition is no edge). Auto start/stop keeps the condition driving and a remote start
+  keeps it standby, so neither clears it; the driver's switch-on clears it even while the remote-start signal still
+  reads active for a moment (visit 4). With `rearBlock` off the exit runs (the memory is still kept but not used).
+  The rear-left belt buckling during the exit stops the seat at once (STOP); the sitting position is kept, so
+  the return works as after any exit (`out`, detail `rear passenger`). The memory blocks only the exit: the return
+  never drives fore-aft rearward while the rear-left belt is heard buckled now (D31): a buckle during a rearward
+  return drive STOPs it at once (an `urgent` STOP, sent after the answer in flight), the forward and other axes go
+  on, and the rearward rest is held like a return while driving (below): it runs without a new return event once
+  the belt is heard unbuckled, the car stands and the driver's door is shut. A rear passenger who isn't belted
+  can't be seen: the car has no rear occupancy sensor. A front seat fold is not subscribed yet: the captures don't
+  show `0xB51B` `0x801c` arriving after a switch-off, so stopping the exit on a fold (D33) waits for a car visit.
 - **Standing:** the last speed heard under 0.5 km/h and, on an automatic, gear P heard within the last 2 s (the car
   repeats the gear every ~0.5 s; creeping in D never counts). The backend takes the car for an automatic once it
   has seen gear P, and remembers that on disk. A car that has never reported P (a manual, or one that reports gears
@@ -268,12 +278,14 @@ below hold for every feature alike, and a new feature adds its own key and its o
 - **Saved state:** where the driver sat and where the seat ended are saved in `/var/opt/automations/easy-exit.json`
   (atomically: temp file, fsync, rename) when the exit finishes (or stops part way), saved again when a stopped
   return leaves the seat elsewhere, and dropped from it when the return finishes or the sitting position is dropped:
-  about two writes per drive, never periodic, never during a move. The file also keeps `"automatic": true`, written
-  once, when gear P is first seen. A write asked for during a move (a stopped return's new out position as a failed
-  return is tried again, or gear P first seen) waits until no move runs; on a manual car it is deleted when the return
-  finishes. At start the backend reads it: easy exit comes
-  back as `out` and waits for a new return event; restoring never moves the seat. A file that makes no sense is
-  ignored. In shadow mode the core's saved state and the virtual offset are saved together in
+  a few writes per drive, only on changes, never periodic, never during a move. The file also keeps
+  `"automatic": true`, written once, when gear P is first seen, and `"rearBelt": true` while the rear-left belt is
+  remembered (D32), written when it is set and removed when it clears at the switch-on; an older file without it
+  reads as not remembered. A write asked for during a move (a stopped return's new out position as a failed
+  return is tried again, gear P first seen, or the belt memory set or cleared) waits until no move runs; on a manual
+  car it is deleted when the return finishes and no memory is kept. At start the backend reads it: easy exit comes
+  back as `out` and waits for a new return event, and the belt memory and automatic memory are restored; restoring
+  never moves the seat. A file that makes no sense is ignored. In shadow mode the core's saved state and the virtual offset are saved together in
   `easy-exit-shadow.json` instead (above); when the saved state has no sitting position the virtual offset is reset
   to 0 before saving.
 - **Off:** stops a running move (STOP), then the helper.

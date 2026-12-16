@@ -9,8 +9,9 @@ car-tested; the workspace's `.scratch/easy-exit/`): switching the car off while 
 speed under 0.5 km/h; on a car never seen in P, the speed alone; stale readings after a head-unit sleep never count) moves
 the driver's seat back (to the exit position: Automatic, fore-aft back by A little / Medium / Max, or Fixed, a
 position saved from the seat), unless someone is belted in behind the driver ("Disabled with rear passengers", on
-by default; a rear-left buckle during the exit stops the seat, and the return never drives rearward past a rear
-passenger; a rear-left belt not heard is no rear passenger); the
+by default; a rear-left belt heard buckled is remembered until the next switch-on after the car was off and blocks
+the exit even after unbuckling, a rear-left buckle during the exit stops the seat, and the return's rearward hold
+follows the belt heard buckled now; a rear-left belt not heard is no rear passenger); the
 driver's new buckle or switch-on, with the door shut, returns it (never a remote start), and the out state survives
 a restart. The seat switch, a switch-on or losing standing stop the exit, the door opening stops the return, a
 rearward drive waits for the car to stand, and three failed moves in a row put it into Fault until the next
@@ -114,10 +115,11 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
   `init(opts)` and `step(state, input) → { state, out }` (inputs and outputs in its header):
   - `core.js`: the state machine (spec states disabled, idle, exiting, out, returning, fault; disabled by our
     switch, the master switch or Comfort's easy exit, and back once a stopped move's STOP is answered), the saved state
-    restored at `init` (`{ automatic, sitting, out }`), "an automatic" learned the first time gear P is heard and
+    restored at `init` (`{ automatic, rearBelt, sitting, out }`), "an automatic" learned the first time gear P is heard and
     saved at once, the wake check (the wall clock jumping against the monotonic one, which pauses while the head
-    unit sleeps, makes every reading stale), the rear passenger block (`blocked` at a switch-off, a stop during
-    the exit), the interruptions (a switch-on or losing standing stop the exit; the door opening stops the return;
+    unit sleeps, makes every reading stale), the rear passenger block (`blocked` at a switch-off by a belt heard
+    buckled now or a rear-left belt remembered from during the drive, D32; it persists, clears only at a switch-on
+    after the car was off, and blocks only the exit; a stop during the exit), the interruptions (a switch-on or losing standing stop the exit; the door opening stops the return;
     a rearward drive only while standing and no rear passenger, else held for the next standstill; "return even if
     the seat was moved" checked as the return starts), Fault (three failed moves in a row, a try again after each
     where the move could start now, cleared by a switch-on; a stop heard while a failed move is still ending wins
@@ -236,17 +238,18 @@ times against a simulated car (`test/easy-exit/`):
   subscribes to (its header has the timeline);
 - `fixtures/visit2-drive.tsv`: the visit-2 drive: condition, gear, speed (thinned above 2 km/h),
   parking brake and doors (its header has the timeline);
-- `core-test.js`: the tests (84), among them the spec's state machine table as a state x event matrix; the STOP
+- `core-test.js`: the tests (92), among them the spec's state machine table as a state x event matrix; the STOP
   timing tests measure the worst case from a stop event to the module acting on STOP at 290 ms in the sim (bound
   300 ms: one 200 ms round trip for the answer in flight plus the module's 100 ms to act), and the STOP resend test
   uses the 500 ms wait and the 700 ms repeat;
-- `random-test.js`: the 11 safety invariants over seeded random event sequences (2000 runs by default, ~35 s; a failure
+- `random-test.js`: the 12 safety invariants over seeded random event sequences (2000 runs by default, ~40 s; a failure
   prints its seed, the script and the core's log; `node test/easy-exit/random-test.js 1 <seed>` replays it): no
   rearward fore-aft motor job goes out unless the car really stands (checked at every job), the sitting position
   is never overwritten while Out or Returning, no motor job while Fault (cleared only by a switch-on) or while Disabled, a remote start never starts a move (D28), every move ends with
   a STOP or done, a stop during a move is never lost to a try again, nothing is written during a move, after any
   stop on purpose the motors we drive are off within 1 s (4 s when the seat module was silent: its own 3 s stop), no exit starts while the rear-left belt is heard buckled and no rearward fore-aft job of an exit
-  or a return runs more than 0.5 s after its buckle was heard (with the rear passenger block on, as in most runs;
+  or a return runs more than 0.5 s after its buckle was heard, and the remembered belt (D32) blocks the exit while
+  clearing only at a switch-on after an off condition (with the rear passenger block on, as in most runs;
   the script has rearward returns met by a rear buckle, before or during them). Each run picks an exit position too (Automatic at a level, or Fixed to fore-aft and height or all four axes), and
   its script has the seat switch, folds and a seat module that stops answering for a while. A new one goes into its `INVARIANTS` (`{ name, step(run, input, before, r), end(run) }`,
   the header says what `run` holds);

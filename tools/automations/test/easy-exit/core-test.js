@@ -996,7 +996,7 @@ test('restart: a saved state that makes no sense is ignored (Idle, nothing moves
 // --- the rear passenger block (ticket 07) ------------------------------------------------------------------------
 
 test('rear passenger block (on by default): the rear-left belt buckled at the switch-off, nothing moves, height ' +
-  'neither; the app sees blocked: rear passenger; nothing is persisted', () => {
+  'neither; the app sees blocked: rear passenger; the belt memory is persisted, no sitting position', () => {
   const h = standingInP({ settings: { exitMode: 'fixed', exitPosition: { SLV: 32800, SHV: 32400 } },
     car: { car: { cond: DRIVING, gear: P, speedKmh: 0, beltRL: 1 } } });
   switchOffAt(h, 2000);
@@ -1004,7 +1004,8 @@ test('rear passenger block (on by default): the rear-left belt buckled at the sw
   assert.deepStrictEqual(h.car.jobs, [], 'no motor job');
   assert.deepStrictEqual(h.statuses, ['starting', 'ready', 'blocked']);
   assert.strictEqual(h.status, 'blocked: rear passenger');
-  assert.deepStrictEqual(h.persists, []);
+  assert.deepStrictEqual(h.persists.map((p) => p.value), [{ automatic: true, rearBelt: true }], 'the memory only');
+  assert.ok(h.persists.every((p) => !p.value.sitting), 'no sitting position');
 });
 
 test('rear passenger block off in the settings: the rear-left belt buckled at the switch-off, the exit runs', () => {
@@ -1043,11 +1044,12 @@ test('rear passenger block: the rear-left belt buckling during the exit stops th
   assert.strictEqual(h.status, 'ready');
 });
 
-test('rear passenger block: blocked until the next switch-on; unbuckled, the next switch-off exits', () => {
+test('rear passenger block: blocked until the next switch-on; unbuckled before the switch-on, the next switch-off ' +
+  'exits', () => {
   const h = standingInP({ car: { car: { cond: DRIVING, gear: P, speedKmh: 0, beltRL: 1 } } });
   switchOffAt(h, 1000);
-  h.at(4000, () => h.car.set({ cond: READY }, h.t));
-  h.at(4500, () => h.car.set({ cond: DRIVING, beltRL: 0 }, h.t));
+  h.at(4000, () => h.car.set({ cond: READY, beltRL: 0 }, h.t));
+  h.at(4500, () => h.car.set({ cond: DRIVING }, h.t));
   switchOffAt(h, 6000);
   h.run(3000);
   assert.strictEqual(h.status, 'blocked: rear passenger');
@@ -1079,6 +1081,212 @@ test('rear passenger block (D30): only a rear-left belt heard buckled (1) is a r
     assert.ok(h.car.jobs.some((j) => j.axis === 'SLV' && j.dir === 2), 'beltRL ' + v + ': the exit ran');
     assert.strictEqual(h.status, 'out', 'beltRL ' + v);
   });
+});
+
+// --- the rear passenger belt memory (ticket 14, D32) --------------------------------------------------------------
+
+test('rear passenger memory (D32): buckled during the drive, unbuckled before the switch-off: nothing moves (height ' +
+  'neither), the app sees blocked: rear passenger, the memory is persisted, no sitting position', () => {
+  const h = standingInP({ settings: { exitMode: 'fixed', exitPosition: { SLV: 32800, SHV: 32400 } },
+    car: { car: { cond: DRIVING, gear: P, speedKmh: 0 } } });
+  h.run(1000);
+  h.at(1500, () => h.car.set({ beltRL: 1 }, h.t));
+  h.at(2000, () => h.car.set({ beltRL: 0 }, h.t));
+  switchOffAt(h, 3000);
+  h.run(10000);
+  assert.deepStrictEqual(h.car.jobs, [], 'no motor job');
+  assert.deepStrictEqual(h.statuses, ['starting', 'ready', 'blocked']);
+  assert.strictEqual(h.status, 'blocked: rear passenger');
+  assert.strictEqual(h.state.rearBelt, true, 'remembered');
+  assert.deepStrictEqual(h.persists.map((p) => p.value), [{ automatic: true, rearBelt: true }], 'the memory only');
+});
+
+test('rear passenger memory: never buckled during the drive: the exit runs as today; "Disabled with rear ' +
+  'passengers" off: a remembered belt does not block the exit', () => {
+  const h = standingInP();
+  h.run(1000);
+  const before = h.seat();
+  switchOffAt(h, 2000);
+  h.run(10000);
+  assert.ok(Math.abs(h.seat().SLV - (before.SLV - 200)) <= TOLERANCE, 'the exit ran');
+  assert.strictEqual(h.status, 'out');
+  assert.strictEqual(h.state.rearBelt, false);
+  const r = standingInP({ settings: { rearBlock: false } });
+  r.run(1000);
+  r.at(1500, () => r.car.set({ beltRL: 1 }, r.t));
+  r.at(2000, () => r.car.set({ beltRL: 0 }, r.t));
+  const sat = r.seat();
+  switchOffAt(r, 3000);
+  r.run(11000);
+  assert.strictEqual(r.state.rearBelt, true, 'remembered');
+  assert.ok(Math.abs(r.seat().SLV - (sat.SLV - 200)) <= TOLERANCE, 'the exit ran: ' + (sat.SLV - r.seat().SLV));
+  assert.strictEqual(r.status, 'out');
+});
+
+test('rear passenger memory (D32, D30): only a belt heard as exactly 1 sets it: 2, 3 and a belts message with a bad ' +
+  'CRC do not; the exit runs', () => {
+  [2, 3].forEach((v) => {
+    const h = standingInP({ car: { car: { cond: DRIVING, gear: P, speedKmh: 0 } } });
+    h.run(800);
+    h.at(1000, () => h.car.set({ beltRL: v }, h.t));
+    h.at(1400, () => h.car.set({ beltRL: 0 }, h.t));
+    switchOffAt(h, 2000);
+    h.run(10000);
+    assert.strictEqual(h.state.rearBelt, false, 'beltRL ' + v);
+    assert.strictEqual(h.status, 'out', 'beltRL ' + v);
+    assert.ok(h.car.jobs.some((j) => j.axis === 'SLV' && j.dir === 2), 'beltRL ' + v + ': the exit ran');
+  });
+  // rear-left byte 4 low bits 1, but the CRC does not check: not heard
+  const h = standingInP({ car: { quiet: ['belt'], car: { cond: DRIVING, gear: P, speedKmh: 0 } } });
+  h.at(500, () => h.input({ kind: 'line', line: 'ev 0x3530 0x8001 00faf1e0f1f0aa' }));
+  switchOffAt(h, 2000);
+  h.run(10000);
+  assert.strictEqual(h.state.rearBelt, false);
+  assert.strictEqual(h.status, 'out');
+});
+
+test('D32: the memory clears at the next switch-on after the car was switched off, and at nothing else: not the ' +
+  'switch-off, easy exit off/on, the master switch off/on or Comfort\'s easy exit on/off', () => {
+  const h = standingInP();
+  h.run(500);
+  h.at(800, () => h.car.set({ beltRL: 1 }, h.t));
+  h.at(1200, () => h.car.set({ beltRL: 0 }, h.t));
+  h.run(1300);
+  assert.strictEqual(h.state.rearBelt, true);
+  h.settings({ enabled: false });
+  h.settings({ enabled: true });
+  h.master(false);
+  h.master(true);
+  h.comfort(true);
+  h.comfort(false);
+  assert.strictEqual(h.state.rearBelt, true, 'still remembered after all of those');
+  switchOffAt(h, 2000);
+  h.run(3000);
+  assert.strictEqual(h.status, 'blocked: rear passenger');
+  assert.strictEqual(h.state.rearBelt, true, 'the switch-off does not clear it');
+  h.at(4000, () => h.car.set({ cond: READY }, h.t));
+  h.at(4500, () => h.car.set({ cond: DRIVING }, h.t));
+  h.run(5000);
+  assert.strictEqual(h.status, 'ready');
+  assert.strictEqual(h.state.rearBelt, false, 'cleared at the switch-on');
+  assert.deepStrictEqual(h.persists.map((p) => p.value).slice(-1), [{ automatic: true }], 'cleared on disk');
+});
+
+test('D32: the memory survives a sleep and a service restart; a restart while the car is on is no switch-on; a ' +
+  'restart while the car is off still clears at the next switch-on; an older saved state without the field reads as ' +
+  'not remembered', () => {
+  const h = standingInP();
+  h.run(500);
+  h.at(800, () => h.car.set({ beltRL: 1 }, h.t));
+  h.at(1200, () => h.car.set({ beltRL: 0 }, h.t));
+  h.sleep(2000, 3600 * 1000);
+  h.run(5000);
+  assert.strictEqual(h.state.rearBelt, true, 'the memory survived the sleep');
+  switchOffAt(h, 6000);
+  h.run(7000);
+  assert.strictEqual(h.status, 'blocked: rear passenger', 'still blocked after the sleep');
+  const saved = h.persists[h.persists.length - 1].value;
+  assert.strictEqual(saved.rearBelt, true, 'the memory was persisted');
+  const r = new Harness({ core: { saved: saved }, car: { car: { cond: DRIVING, gear: P, speedKmh: 0 } } });
+  r.run(1000);
+  assert.strictEqual(r.state.rearBelt, true, 'a restart while on is no switch-on');
+  assert.deepStrictEqual(r.persists, [], 'nothing written at the restart');
+  switchOffAt(r, 2000);
+  r.run(3000);
+  assert.strictEqual(r.status, 'blocked: rear passenger');
+  r.at(4000, () => r.car.set({ cond: READY }, r.t));
+  r.at(4500, () => r.car.set({ cond: DRIVING }, r.t));
+  r.run(5000);
+  assert.strictEqual(r.state.rearBelt, false, 'cleared at the switch-on');
+  const o = new Harness({ core: { saved: { automatic: true, rearBelt: true } },
+    car: { car: { cond: RESIDING, gear: P, speedKmh: 0 } } });
+  o.run(1000);
+  assert.strictEqual(o.state.rearBelt, true);
+  o.at(1500, () => o.car.set({ cond: READY }, o.t));
+  o.at(2000, () => o.car.set({ cond: DRIVING }, o.t));
+  o.run(2500);
+  assert.strictEqual(o.state.rearBelt, false, 'cleared at the switch-on after booting while off');
+  const old = new Harness({ core: { saved: { automatic: true } }, car: { car: { cond: DRIVING, gear: P, speedKmh: 0 } } });
+  old.run(1000);
+  assert.strictEqual(old.state.rearBelt, false, 'an older state file without rearBelt');
+  assert.strictEqual(old.status, 'ready');
+});
+
+test('D32: auto start/stop (condition driving throughout) does not clear the memory; a remote start (condition ' +
+  'standby with the engine run active) does not either; a belt buckled after the switch-off before any exit, across ' +
+  'a remote start, is remembered until the driver\'s switch-on', () => {
+  const h = standingInP();
+  h.run(500);
+  h.at(800, () => h.car.set({ beltRL: 1 }, h.t));
+  h.at(1200, () => h.car.set({ beltRL: 0 }, h.t));
+  h.at(2000, () => h.car.set({ gear: D }, h.t));
+  h.at(2200, () => h.car.set({ gear: P }, h.t));
+  switchOffAt(h, 3000);
+  h.run(4000);
+  assert.strictEqual(h.status, 'blocked: rear passenger');
+  assert.strictEqual(h.state.rearBelt, true);
+  const r = new Harness({ core: AUTOMATIC, car: { car: { cond: DRIVING, gear: P, speedKmh: 3 } } });
+  switchOffAt(r, 1000);   // not standing: no exit, no trigger for one later
+  r.run(2000);
+  r.at(2200, () => r.car.set({ beltRL: 1 }, r.t));
+  r.at(2600, () => r.car.set({ beltRL: 0 }, r.t));
+  r.at(3000, () => r.car.set({ cond: RESIDING, remoteStart: true }, r.t));
+  r.at(3500, () => r.car.set({ remoteStart: false }, r.t));
+  r.run(4000);
+  assert.strictEqual(r.state.rearBelt, true, 'remembered after the switch-off and across the remote start');
+  assert.deepStrictEqual(r.persists.map((p) => p.value), [{ automatic: true, rearBelt: true }], 'persisted');
+  assert.deepStrictEqual(r.car.jobs, [], 'no exit after the switch-off');
+  r.at(4500, () => r.car.set({ cond: READY, speedKmh: 0 }, r.t));
+  r.at(5000, () => r.car.set({ cond: DRIVING }, r.t));
+  r.run(6000);
+  assert.strictEqual(r.state.rearBelt, false, 'the driver switch-on clears it');
+  switchOffAt(r, 7000);
+  r.run(16000);
+  assert.strictEqual(r.status, 'out', 'then the exit runs');
+  assert.ok(Math.abs(r.seat().SLV - (33000 - 200)) <= TOLERANCE, 'seat out: ' + r.seat().SLV);
+});
+
+test('D32: a front seat fold does not clear the memory, and the memory blocks only the exit: a rearward return ' +
+  'still runs while the remembered belt is unbuckled now (D31 uses the belt value now)', () => {
+  const h = standingInP();
+  h.run(500);
+  h.at(800, () => h.car.set({ beltRL: 1 }, h.t));
+  h.at(1200, () => h.car.set({ beltRL: 0 }, h.t));
+  h.at(1500, () => {
+    h.car.driveTo('SLV', 36500, h.t);     // a fold drives the seat forward by itself
+    h.input({ kind: 'line', line: 'ev 0xb51b 0x801c 0000000f0117fffe' });
+  });
+  h.at(16000, () => h.car.driveTo('SLV', 33000, h.t));
+  switchOffAt(h, 24000);
+  h.run(35000);
+  assert.strictEqual(h.state.rearBelt, true, 'the fold did not clear it');
+  assert.strictEqual(h.status, 'blocked: rear passenger', 'and it still blocks the exit');
+  assert.deepStrictEqual(h.car.jobs, [], 'no motor job of ours');
+  const r = outReady();
+  r.at(13000, () => r.car.seatSwitch('SLV', 1, r.t, 8000));
+  r.at(22000, () => r.car.set({ beltRL: 1 }, r.t));
+  r.at(23000, () => r.car.set({ beltRL: 0 }, r.t));
+  r.at(25000, () => r.car.set({ beltDR: 1 }, r.t));
+  r.run(40000);
+  assert.strictEqual(r.state.rearBelt, true, 'remembered');
+  assert.strictEqual(r.status, 'ready');
+  assert.ok(Math.abs(r.seat().SLV - 33000) <= TOLERANCE, 'returned rearward: ' + r.seat().SLV);
+  assert.ok(jobsSent(r).some((j) => j.t >= 25000 && j.axis === 'SLV' && j.dir === 2), 'a rearward fore-aft job');
+});
+
+test('D27/D32: a rear-left belt heard buckled during the exit sets the memory and stops the exit; the write waits ' +
+  'until no move runs', () => {
+  const h = standingInPBuckled();
+  h.run(500);
+  switchOffAt(h, 1000);
+  h.at(2500, () => h.car.set({ beltRL: 1 }, h.t));
+  h.run(10000);
+  assert.strictEqual(h.status, 'out: rear passenger');
+  assert.strictEqual(h.state.rearBelt, true);
+  assert.strictEqual(h.persists.length, 1, 'one write, after the stopped move ended');
+  assert.ok(h.persists[0].t > 2500, 'not at the buckle while the move ran: ' + h.persists[0].t);
+  assert.strictEqual(h.persists[0].value.rearBelt, true);
+  assert.strictEqual(h.persists[0].value.sitting.SLV, 33000);
 });
 
 // --- exit positions (ticket 05) ----------------------------------------------------------------------------------
