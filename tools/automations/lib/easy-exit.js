@@ -13,9 +13,10 @@
 // place here, sendLine: only sub lines and exact gateway calls to the driver's seat for a position read or either
 // session reach the helper; motor jobs and STOPs are answered by a pure virtual seat, everything else is blocked and
 // logged. Position answers get the virtual offset added before the core sees them. The core's persisted state and
-// the virtual offset live together in easy-exit-shadow.json (never the real easy-exit.json); the shadow log
-// (easy-exit-shadow.log, lib/easy-exit/shadow-log.js) records what would happen. Shadow mode has its own state and
-// its own core initialisation; switching modes re-initialises the core from the right file. Node 8 compatible.
+// the virtual offset live together in easy-exit-shadow.json (never the real easy-exit.json). Both modes write the
+// same decision log (easy-exit.log, lib/easy-exit/decision-log.js); live mode logs what it actually sent without
+// letting logging delay or change the car helper. Shadow mode has its own state and its own core initialisation;
+// switching modes re-initialises the core from the right file. Node 8 compatible.
 'use strict';
 
 const EventEmitter = require('events');
@@ -26,7 +27,7 @@ const settingsLib = require('./settings');
 const core = require('./easy-exit/core');
 const protocol = require('./easy-exit/protocol');
 const shadowLib = require('./easy-exit/shadow');
-const shadowLogLib = require('./easy-exit/shadow-log');
+const decisionLogLib = require('./easy-exit/decision-log');
 
 const NAME = 'easyExit';
 // Settings version 3 (easy exit added): a file from before reads as easy exit off.
@@ -60,7 +61,7 @@ function validPosition(p) {
 function loadSettings(raw, fileVersion) {
   const r = raw && typeof raw === 'object' ? raw : {};
   r.enabled = fileVersion >= SINCE && r.enabled === true;
-  if (EXIT_MODES.indexOf(r.exitMode) < 0) r.exitMode = 'automatic';
+  if (r.exitMode === undefined || EXIT_MODES.indexOf(r.exitMode) < 0) r.exitMode = 'automatic';
   if (MOVE_BACKS.indexOf(r.moveBack) < 0) r.moveBack = core.DEFAULT_MOVE_BACK;
   r.saveAllAxes = r.saveAllAxes === true;
   r.rearBlock = r.rearBlock !== false;
@@ -124,31 +125,33 @@ function loadShadowState(file, log) {
 
 function monoNow() { const t = process.hrtime(); return t[0] * 1000 + Math.floor(t[1] / 1e6); }
 
-// opts: { helper (path), args, env, stateFile, shadowStateFile, shadowLogFile, comfortFile, comfortPollMs, timing,
-//         log, clock: { wall(), mono() } (tests) }
+// opts: { helper (path), args, env, stateFile, shadowStateFile, logFile, version, comfortFile, comfortPollMs,
+//         timing, log, clock: { wall(), mono() } (tests) }
 function createEasyExit(opts) {
   const f = new EventEmitter();
-  const log = opts.log || function () {};
+  const userLog = opts.log || function () {};
+  function log(s) { try { userLog(s); } catch (e) { /* logging must never break easy exit */ } }
   const clock = opts.clock || { wall: () => Date.now(), mono: monoNow };
   const helper = new HelperRunner({ cmd: opts.helper, args: opts.args || [], env: opts.env, log: log, timing: opts.timing,
     stdout: true });
   const realStateFile = opts.stateFile;
   const shadowStateFile = opts.shadowStateFile || path.join(path.dirname(opts.stateFile), 'easy-exit-shadow.json');
-  const shadowLogFile = opts.shadowLogFile || path.join(path.dirname(opts.stateFile), 'easy-exit-shadow.log');
+  const decisionLogFile = opts.logFile || path.join(path.dirname(opts.stateFile), 'easy-exit.log');
+  const serviceVersion = opts.version || '';
   let state = core.init(Object.assign({}, opts.core, { saved: null }));
   let initialized = false;
   let shadowMode = true;
   let shadowSt = null;
-  let shadowLogger = null;
+  let decisionLog = null;
   let signalTracker = null;
   let logStarted = false;
   let helperUp = false;
   let coreWakeAt = null;
   let timer = null;
   let draining = false;
-  let shadowMoving = false;
-  let move = null;              // { kind, startLogged, startReal } while a shadow move runs
-  let jobSeq = {};              // axis -> { dir, count } motor job sequence being summarised
+  let moveActive = false;
+  let move = null;              // { kind, startLogged, startReal } while a move runs
+  let jobSeq = {};              // axis -> { dir, count, status } motor job sequence being summarised
   let lastRealPositions = null;
   let lastLoggedStatus = null;
   let status = { status: 'off', detail: '' };
@@ -164,21 +167,35 @@ function createEasyExit(opts) {
     if (timer) { clearTimeout(timer); timer = null; }
   }
 
-  function shadowEntry(text, now) {
-    if (!shadowMode || !shadowLogger) return;
-    try { shadowLogger.write(text); } catch (e) { /* a log line must never break easy exit */ }
+  function decisionEntry(text) {
+    if (!decisionLog) return;
+    try { decisionLog.write(text); } catch (e) { /* a log line must never break easy exit */ }
   }
 
-  function ensureShadowLog() {
-    if (!shadowLogger) {
-      shadowLogger = new shadowLogLib.ShadowLog({ file: shadowLogFile, now: clock.wall, log: log });
+  function decisionBuffering(on) {
+    if (!decisionLog) return;
+    try { decisionLog.setBuffering(on); } catch (e) { /* a log line must never break easy exit */ }
+  }
+
+  function ensureDecisionLog() {
+    if (!decisionLog) {
+      try { decisionLog = new decisionLogLib.DecisionLog({ file: decisionLogFile, now: clock.wall, log: log }); }
+      catch (e) { decisionLog = null; }
     }
-    if (!signalTracker) signalTracker = new shadowLogLib.SignalTracker();
+    if (!signalTracker) {
+      try { signalTracker = new decisionLogLib.SignalTracker(); }
+      catch (e) { signalTracker = null; }
+    }
+  }
+
+  function modeName() { return shadowMode ? 'shadow' : 'live'; }
+  function serviceStartText() {
+    return 'service start mode ' + modeName() + (serviceVersion ? ' version ' + serviceVersion : '');
   }
 
   function shadowWriteFail(now, e) {
     log('easy exit: cannot write ' + shadowStateFile + ': ' + e.message);
-    shadowEntry('shadow state write failed: ' + e.message, now);
+    decisionEntry('shadow state write failed: ' + e.message);
   }
 
   function deleteShadowState() {
@@ -229,45 +246,58 @@ function createEasyExit(opts) {
     return dir === protocol.PLUS ? 'plus' : 'minus';
   }
 
-  function closeJobSeq(seq, axis, now) {
+  function closeJobSeq(seq, axis) {
     if (seq && seq.count > 1) {
-      shadowEntry('motor job ' + axis + ' ' + dirName(axis, seq.dir) + ' (' + (seq.dir === protocol.PLUS ? '+' : '-') +
-        ') repeated ' + (seq.count - 1) + ' more time' + (seq.count > 2 ? 's' : '') + ' (' + seq.count + ' sends)', now);
+      decisionEntry('motor job ' + axis + ' ' + dirName(axis, seq.dir) + ' (' + (seq.dir === protocol.PLUS ? '+' : '-') +
+        ') ' + seq.status + ' repeated ' + (seq.count - 1) + ' more time' + (seq.count > 2 ? 's' : '') + ' (' +
+        seq.count + ' sends)');
     }
   }
 
-  function logJob(res, now) {
-    const ax = res.axis;
-    const seq = jobSeq[ax];
-    if (seq && seq.dir === res.dir) { seq.count++; return; }
-    if (seq) closeJobSeq(seq, ax, now);
-    const off = shadowLib.offsetAt(shadowSt, now);
-    const virt = posWithOffset(lastRealPositions, off);
-    shadowEntry('motor job ' + ax + ' ' + dirName(ax, res.dir) + ' (' + (res.dir === protocol.PLUS ? '+' : '-') + ') start' +
-      (lastRealPositions ? ' real ' + lastRealPositions[ax] : '') + (virt ? ' virtual ' + virt[ax] : ''), now);
-    jobSeq[ax] = { dir: res.dir, count: 1 };
+  // The real position (and, in shadow mode, the virtual one) of one axis for a motor or STOP entry.
+  function axisPos(axis, now) {
+    let s = '';
+    if (lastRealPositions) {
+      s += ' real ' + lastRealPositions[axis];
+      if (shadowMode && shadowSt) {
+        try {
+          const off = shadowLib.offsetAt(shadowSt, now);
+          const virt = posWithOffset(lastRealPositions, off);
+          if (virt) s += ' virtual ' + virt[axis];
+        } catch (e) { /* logging only */ }
+      }
+    }
+    return s;
   }
 
-  function logStop(res, now) {
+  function logJob(res, statusText, now) {
     const ax = res.axis;
     const seq = jobSeq[ax];
-    const off = shadowLib.offsetAt(shadowSt, now);
-    const virt = posWithOffset(lastRealPositions, off);
-    let at = '';
-    if (lastRealPositions) at += ' real ' + lastRealPositions[ax];
-    if (virt) at += ' virtual ' + virt[ax];
+    if (seq && seq.dir === res.dir && seq.status === statusText) { seq.count++; return; }
+    if (seq) closeJobSeq(seq, ax);
+    decisionEntry('motor job ' + ax + ' ' + dirName(ax, res.dir) + ' (' + (res.dir === protocol.PLUS ? '+' : '-') + ') ' +
+      statusText + ' start' + axisPos(ax, now));
+    jobSeq[ax] = { dir: res.dir, count: 1, status: statusText };
+  }
+
+  function logStop(res, statusText, now) {
+    const ax = res.axis;
+    const seq = jobSeq[ax];
+    const at = axisPos(ax, now);
     if (seq) {
-      closeJobSeq(seq, ax, now);
-      shadowEntry('motor job ' + ax + ' ' + dirName(ax, seq.dir) + ' (' + (seq.dir === protocol.PLUS ? '+' : '-') +
-        ') STOP at' + at, now);
+      closeJobSeq(seq, ax);
+      decisionEntry('motor job ' + ax + ' ' + dirName(ax, seq.dir) + ' (' + (seq.dir === protocol.PLUS ? '+' : '-') + ') ' +
+        statusText + ' STOP at' + at);
       delete jobSeq[ax];
     } else {
-      shadowEntry('motor STOP ' + ax + ' at' + at, now);
+      decisionEntry('motor STOP ' + ax + ' ' + statusText + ' at' + at);
     }
   }
 
   // The ONLY place a line goes to the helper. In shadow mode lib/easy-exit/shadow.js is the allowlist: pass lines go
   // on, job/stop lines are answered by the virtual seat, everything else is blocked, logged and answered with error.
+  // While the helper is down, motor jobs and STOPs are dropped, logged and not synthesised (like live mode). In live
+  // mode the line goes to the helper before anything is logged.
   function sendLine(line, now) {
     if (shadowMode) {
       if (!shadowSt) {
@@ -276,40 +306,58 @@ function createEasyExit(opts) {
       }
       const res = shadowLib.send(shadowSt, line, now, !helperUp);
       if (!res.allow) {
-        if (res.dropped) {
-          log('easy exit: helper not running, dropped: ' + line);
-          return;
-        }
-        if (res.action === 'job') logJob(res, now);
-        else if (res.action === 'stop') logStop(res, now);
-        else {
+        if (res.action === 'job') {
+          if (res.dropped) {
+            log('easy exit: helper not running, dropped: ' + line);
+            logJob(res, 'not sent: helper down', now);
+          } else logJob(res, 'would send', now);
+        } else if (res.action === 'stop') {
+          if (res.dropped) {
+            log('easy exit: helper not running, dropped: ' + line);
+            logStop(res, 'not sent: helper down', now);
+          } else logStop(res, 'would send', now);
+        } else {
           log('easy exit: shadow mode blocked an unknown line: ' + line + ' (' + res.why + ')');
-          shadowEntry('blocked line: ' + line + ' (' + res.why + ')', now);
+          decisionEntry('blocked line: ' + line + ' (' + res.why + ')');
         }
         return;
       }
+      if (!helper.send(line)) log('easy exit: helper not running, dropped: ' + line);
+      return;
     }
-    if (!helper.send(line)) log('easy exit: helper not running, dropped: ' + line);
+    const sent = helper.send(line);
+    if (!sent) log('easy exit: helper not running, dropped: ' + line);
+    try {
+      const c = shadowLib.classify(line);
+      const statusText = sent ? 'sent' : 'not sent: helper down';
+      if (!c.allow && c.kind === 'job') logJob(c, statusText, now);
+      else if (!c.allow && c.kind === 'stop') logStop(c, statusText, now);
+    } catch (e) { /* logging only */ }
   }
 
-  function startMoveLog(kind, now) {
-    shadowMoving = true;
+  function startMoveLog(kind) {
+    moveActive = true;
     move = { kind: kind || state.moving || 'move', startLogged: false, startReal: null };
-    if (shadowLogger) shadowLogger.setBuffering(true);
+    decisionBuffering(true);
   }
 
   function finishMoveLog(now) {
-    Object.keys(jobSeq).forEach((ax) => { closeJobSeq(jobSeq[ax], ax, now); delete jobSeq[ax]; });
+    Object.keys(jobSeq).forEach((ax) => { closeJobSeq(jobSeq[ax], ax); delete jobSeq[ax]; });
     if (move) {
-      if (!move.startLogged) shadowEntry('move ' + move.kind + ' start real position unknown', now);
+      if (!move.startLogged) decisionEntry('move ' + move.kind + ' start real position unknown');
       const real = move.startLogged ? lastRealPositions : null;
-      const off = shadowSt ? shadowLib.offsetAt(shadowSt, now) : null;
-      const virt = posWithOffset(real, off);
-      shadowEntry('move ' + move.kind + ' end' + (real ? ' real position ' + JSON.stringify(real) +
-        (virt ? ' virtual position ' + JSON.stringify(virt) : '') : ' real position unknown'), now);
+      let text = 'move ' + move.kind + ' end' + (real ? ' real position ' + JSON.stringify(real) : ' real position unknown');
+      if (real && shadowMode && shadowSt) {
+        try {
+          const off = shadowLib.offsetAt(shadowSt, now);
+          const virt = posWithOffset(real, off);
+          if (virt) text += ' virtual position ' + JSON.stringify(virt);
+        } catch (e) { /* logging only */ }
+      }
+      decisionEntry(text);
     }
-    if (shadowLogger) shadowLogger.setBuffering(false);
-    shadowMoving = false;
+    decisionBuffering(false);
+    moveActive = false;
     move = null;
   }
 
@@ -320,12 +368,12 @@ function createEasyExit(opts) {
     return status;
   }
 
-  function logStatus(now) {
+  function logStatus() {
     const s = effectiveStatus();
     const key = s.status + (s.detail ? ': ' + s.detail : '');
     if (key === lastLoggedStatus) return;
     lastLoggedStatus = key;
-    shadowEntry('status ' + key, now);
+    decisionEntry('status ' + key);
   }
 
   function persist(value, now) {
@@ -396,20 +444,18 @@ function createEasyExit(opts) {
     const now = clock.mono();
     input.mono = now;
     input.wall = clock.wall();
-    const wasShadowMoving = shadowMoving;
+    const wasMoveLog = moveActive;
     const r = core.step(state, input);
     state = r.state;
     const out = r.out;
     const afterMoving = !!state.motion;
-    const endingMove = shadowMode && wasShadowMoving && !afterMoving;
-    if (shadowMode && shadowSt) {
-      if (afterMoving && !wasShadowMoving) startMoveLog(state.moving, now);
-      else if (endingMove && shadowLogger) shadowLogger.setBuffering(true);
-    }
+    const endingMove = wasMoveLog && !afterMoving;
+    if (afterMoving && !wasMoveLog) startMoveLog(state.moving);
+    else if (endingMove) decisionBuffering(true);
     out.helper.forEach((line) => sendLine(line, now));
     out.log.forEach((l) => {
       log('easy exit: ' + l);
-      if (shadowMode) shadowEntry('core: ' + l, now);
+      decisionEntry('core: ' + l);
     });
     if (out.persist !== undefined) persist(out.persist, now);
     out.saved.forEach((a) => {
@@ -430,7 +476,7 @@ function createEasyExit(opts) {
     status = out.status;
     if (status.status !== 'starting' && helper.phase === 'starting') helper.markActive();
     if (JSON.stringify(status) !== was) {
-      if (shadowMode) logStatus(now);
+      logStatus();
       f.emit('change');
     }
     if (endingMove) finishMoveLog(now);
@@ -457,33 +503,37 @@ function createEasyExit(opts) {
   helper.on('down', () => {
     const now = clock.mono();
     helperUp = false;
-    if (shadowMode && shadowSt) {
-      shadowLib.helperDown(shadowSt, now);
-      shadowEntry('helper down', now);
-    }
+    if (shadowMode && shadowSt) shadowLib.helperDown(shadowSt, now);
+    decisionEntry('helper down');
     feed({ kind: 'helper', up: false });
   });
   helper.on('out', (line) => {
-    if (!shadowMode || !shadowSt) { feed({ kind: 'line', line: line }); return; }
     const now = clock.mono();
-    if (signalTracker) signalTracker.update(line).forEach((s) => shadowEntry(s, now));
+    if (signalTracker) {
+      try { signalTracker.update(line).forEach((s) => decisionEntry(s)); } catch (e) { /* logging only */ }
+    }
     const real = realPositionOf(line);
     if (real) {
       lastRealPositions = real;
-      if (shadowMoving && move && !move.startLogged) {
-        const off = shadowLib.offsetAt(shadowSt, now);
-        const virt = posWithOffset(real, off);
-        shadowEntry('move ' + move.kind + ' start real position ' + JSON.stringify(real) +
-          (virt ? ' virtual position ' + JSON.stringify(virt) : ''), now);
+      if (moveActive && move && !move.startLogged) {
+        let text = 'move ' + move.kind + ' start real position ' + JSON.stringify(real);
+        if (shadowMode && shadowSt) {
+          try {
+            const off = shadowLib.offsetAt(shadowSt, now);
+            const virt = posWithOffset(real, off);
+            if (virt) text += ' virtual position ' + JSON.stringify(virt);
+          } catch (e) { /* logging only */ }
+        }
+        decisionEntry(text);
         move.startLogged = true;
         move.startReal = real;
       }
     }
-    const transformed = shadowLib.transformLine(shadowSt, line, now);
-    feed({ kind: 'line', line: transformed });
+    const outgoing = shadowMode && shadowSt ? shadowLib.transformLine(shadowSt, line, now) : line;
+    feed({ kind: 'line', line: outgoing });
   });
   helper.on('change', () => {
-    if (shadowMode && shadowLogger) logStatus(clock.mono());
+    logStatus();
     f.emit('change');
   });
 
@@ -567,8 +617,8 @@ function createEasyExit(opts) {
       if (!first && changed) {
         clearTimer();
         coreWakeAt = null;
-        if (shadowLogger) shadowLogger.setBuffering(false);
-        shadowMoving = false;
+        decisionBuffering(false);
+        moveActive = false;
         move = null;
         jobSeq = {};
       }
@@ -577,13 +627,14 @@ function createEasyExit(opts) {
       initCore(sec, now);
       initialized = true;
       if (changed) {
-        log('easy exit: shadow mode ' + (shadowMode ? 'on' : 'off'));
-        if (shadowMode && shadowLogger) shadowEntry('shadow mode on', now);
+        log('easy exit: mode ' + modeName());
+        ensureDecisionLog();
+        decisionEntry('mode ' + modeName());
       }
     }
-    if (shadowMode && sec.enabled === true && !logStarted) {
-      ensureShadowLog();
-      shadowEntry('service start', now);
+    if (sec.enabled === true && !logStarted) {
+      ensureDecisionLog();
+      decisionEntry(serviceStartText());
       logStarted = true;
     }
     let feedComfort = false;

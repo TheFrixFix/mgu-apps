@@ -17,11 +17,12 @@
 //   AUTOMATIONS_EASY_EXIT_STATE   easy exit's saved state /var/opt/automations/easy-exit.json
 //   AUTOMATIONS_EASY_EXIT_SHADOW_STATE  shadow mode's saved state (core + virtual offset)
 //                                       /var/opt/automations/easy-exit-shadow.json (beside easy-exit.json)
-//   AUTOMATIONS_EASY_EXIT_SHADOW_LOG    shadow mode's log /var/opt/automations/easy-exit-shadow.log
+//   AUTOMATIONS_EASY_EXIT_LOG     easy exit's decision log (both modes) /var/opt/automations/easy-exit.log
 //   AUTOMATIONS_COMFORT_DATA      Comfort's data file (its easy exit setting) /var/opt/iteriodev-comfort/data.json
 //   AUTOMATIONS_COMFORT_POLL_MS   how often it is read          2000
 'use strict';
 
+const fs = require('fs');
 const path = require('path');
 const Backend = require('./lib/backend').Backend;
 const HookWatcher = require('./lib/hook').HookWatcher;
@@ -30,6 +31,7 @@ const createRollerRemap = require('./lib/roller-remap').createRollerRemap;
 const createEasyExit = require('./lib/easy-exit').createEasyExit;
 
 const env = process.env;
+const easyExitState = env.AUTOMATIONS_EASY_EXIT_STATE || '/var/opt/automations/easy-exit.json';
 const cfg = {
   socket: env.AUTOMATIONS_SOCKET || '/run/automations/ctl.sock',
   settings: env.AUTOMATIONS_SETTINGS || '/var/opt/automations/settings.json',
@@ -39,13 +41,23 @@ const cfg = {
   hookPollMs: parseInt(env.AUTOMATIONS_HOOK_POLL_MS, 10) || 5000,
   timing: env.AUTOMATIONS_TIMING ? JSON.parse(env.AUTOMATIONS_TIMING) : {},
   easyExitHelper: env.AUTOMATIONS_EASY_EXIT_HELPER || path.join(__dirname, 'easy-exit-helper'),
-  easyExitState: env.AUTOMATIONS_EASY_EXIT_STATE || '/var/opt/automations/easy-exit.json',
+  easyExitState: easyExitState,
   easyExitShadowState: env.AUTOMATIONS_EASY_EXIT_SHADOW_STATE ||
-    path.join(path.dirname(env.AUTOMATIONS_EASY_EXIT_STATE || '/var/opt/automations/easy-exit.json'), 'easy-exit-shadow.json'),
-  easyExitShadowLog: env.AUTOMATIONS_EASY_EXIT_SHADOW_LOG || '/var/opt/automations/easy-exit-shadow.log',
+    path.join(path.dirname(easyExitState), 'easy-exit-shadow.json'),
+  easyExitLog: env.AUTOMATIONS_EASY_EXIT_LOG || path.join(path.dirname(easyExitState), 'easy-exit.log'),
   comfortData: env.AUTOMATIONS_COMFORT_DATA || '/var/opt/iteriodev-comfort/data.json',
   comfortPollMs: parseInt(env.AUTOMATIONS_COMFORT_POLL_MS, 10) || 2000,
 };
+
+// The Store keeps the tool in versions/<version>/: cheaply available from there; in a source tree, from component.json.
+function serviceVersion() {
+  const base = path.basename(__dirname);
+  if (path.basename(path.dirname(__dirname)) === 'versions' && /^\d+\.\d+\.\d+/.test(base)) return base;
+  try {
+    const comp = JSON.parse(fs.readFileSync(path.join(__dirname, 'component.json'), 'utf8'));
+    return comp && typeof comp.version === 'string' ? comp.version : '';
+  } catch (e) { return ''; }
+}
 
 function log(s) { process.stderr.write('automations: ' + s + '\n'); }
 
@@ -58,7 +70,7 @@ if (env.AUTOMATIONS_HELPER_SOCKET) helperEnv.ROLLER_REMAP_SOCKET = env.AUTOMATIO
 const features = [
   createRollerRemap({ helper: cfg.helper, env: helperEnv, hook: hook, timing: cfg.timing, log: log }),
   createEasyExit({ helper: cfg.easyExitHelper, env: env, stateFile: cfg.easyExitState,
-    shadowStateFile: cfg.easyExitShadowState, shadowLogFile: cfg.easyExitShadowLog,
+    shadowStateFile: cfg.easyExitShadowState, logFile: cfg.easyExitLog, version: serviceVersion(),
     comfortFile: cfg.comfortData, comfortPollMs: cfg.comfortPollMs, timing: cfg.timing, log: log }),
 ];
 const backend = new Backend({ settingsFile: cfg.settings, flagFile: cfg.flag, hook: hook, features: features, log: log });

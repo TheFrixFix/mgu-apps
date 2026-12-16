@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Easy exit shadow mode: the shadow log file and the car-signal change tracker for it. The log is appended, one
-// ISO wall-clock line per entry, and bounded at 256 KB by rotating to one .1 file. Entries can be buffered while a
-// move runs and flushed when it ends. A failed write never throws (the shell logs the first failure and goes on).
-// Node 8 compatible.
+// Easy exit decision log (both shadow and live modes): the log file and the car-signal change tracker for it. The
+// log is appended, one ISO wall-clock line per entry, and bounded at 256 KB by rotating to one .1 file. Entries can
+// be buffered while a move runs and flushed when it ends. A failed write never throws (the shell logs the first
+// failure and goes on). Node 8 compatible.
 'use strict';
 
 const fs = require('fs');
@@ -18,7 +18,7 @@ function mkdirp(dir) {
   fs.mkdirSync(dir, 0o755);
 }
 
-class ShadowLog {
+class DecisionLog {
   // opts: { file, maxBytes, now (wall ms; tests), log (warn) }
   constructor(opts) {
     this.file = opts.file;
@@ -85,7 +85,7 @@ class ShadowLog {
     } catch (e) {
       if (!this.warned) {
         this.warned = true;
-        try { this.log('easy exit shadow log: cannot write ' + this.file + ': ' + e.message); } catch (e2) { /* never */ }
+        try { this.log('easy exit decision log: cannot write ' + this.file + ': ' + e.message); } catch (e2) { /* never */ }
       }
     }
   }
@@ -145,4 +145,4 @@ class SignalTracker {
   }
 }
 
-module.exports = { ShadowLog: ShadowLog, SignalTracker: SignalTracker, DEFAULT_MAX_BYTES: DEFAULT_MAX_BYTES };
+module.exports = { DecisionLog: DecisionLog, SignalTracker: SignalTracker, DEFAULT_MAX_BYTES: DEFAULT_MAX_BYTES };

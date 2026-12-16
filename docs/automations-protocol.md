@@ -216,22 +216,30 @@ below hold for every feature alike, and a new feature adds its own key and its o
   real helper get the offset added before the core sees them, so real seat movement (the seat switch, a memory
   recall) still shows through; every other helper line passes through unchanged. Anything else from the core
   (malformed lines, another unit, an unknown request, `urgent` except a STOP) never reaches the helper, is logged
-  loudly and, when it has an id, answered with `error <id> …`. A helper restart mid-move abandons the virtual move
-  and restores the last saved state, so nothing is left stuck. `saveExitPosition` saves the real position (offset
-  removed). The core's saved state and the virtual offset live together in
-  `/var/opt/automations/easy-exit-shadow.json` (`AUTOMATIONS_EASY_EXIT_SHADOW_STATE`; default beside
+  loudly and, when it has an id, answered with `error <id> …`. While the helper is down, motor jobs and STOPs are
+  dropped and logged like in live mode (`helper.send` would fail), with no synthesised answer and no virtual
+  movement; a helper restart mid-move is handled by the core exactly as in live mode (no shadow-only recovery).
+  `saveExitPosition` saves the real position (offset removed). The core's saved state and the virtual offset live
+  together in `/var/opt/automations/easy-exit-shadow.json` (`AUTOMATIONS_EASY_EXIT_SHADOW_STATE`; default beside
   `easy-exit.json`), restored at start; the real `easy-exit.json` is never read, written or deleted in shadow mode.
   Changing `shadow` re-initialises the core from the right file, so a virtual `out` can never cause a real return
-  move; going back to real mode deletes the shadow state file. The shadow log
-  `/var/opt/automations/easy-exit-shadow.log` (`AUTOMATIONS_EASY_EXIT_SHADOW_LOG`) is appended, one ISO wall-clock
-  line per entry, bounded at 256 KB by rotating to one `.1` file: service start, every core log line, every status
-  change, changes of the deciding car signals (condition, gear, speed across the 0.5 km/h standing threshold, the
-  driver's and rear-left belts, the driver's door, remote start, parking brake; never periodic repeats), each motor
-  job sequence that would have run (axis, direction, start, STOP, positions; repeated sends summarised), and the
-  real position at the start and end of each virtual move. Entries are buffered during a move and written when it
-  ends; a failed write never breaks or blocks the feature. In real mode the shadow log is not written. The virtual
-  seat knows no end stops or obstructions. To turn shadow mode off, with easy exit off and no move running, `set`
-  `easyExit.shadow` to `false` (never with `enabled: true` in the same `set`), then switch easy exit on.
+  move; going back to real mode deletes the shadow state file. When the core's persisted state no longer has a
+  sitting position (the return finished or it was dropped), the virtual offset is reset to 0 on every axis before
+  saving, once no move runs, so the next exit starts from the real seat. The virtual seat knows no end stops or
+  obstructions. To turn shadow mode off, with easy exit off and no move running, `set` `easyExit.shadow` to `false`
+  (never with `enabled: true` in the same `set`), then switch easy exit on.
+- **Decision log (both modes):** `/var/opt/automations/easy-exit.log` (`AUTOMATIONS_EASY_EXIT_LOG`, default beside
+  `easy-exit.json`) is appended, one ISO wall-clock line per entry, bounded at 256 KB by rotating to one `.1` file.
+  Shadow and live modes write the same entries: `service start` with `mode shadow` or `mode live` and the service
+  version when available; a change of mode (`mode live`, `mode shadow`); every core log line; every status change;
+  changes of the deciding car signals (condition, gear, speed across the 0.5 km/h standing threshold, the driver's
+  and rear-left belts, the driver's door, remote start, parking brake; never periodic repeats); each motor job
+  sequence (axis, direction, start, STOP, positions; repeated sends summarised) with `would send` in shadow mode,
+  `sent` in live mode, or `not sent: helper down` when dropped; and the real position at the start and end of each
+  move. Positions in live mode are the real ones only; shadow mode adds the virtual position. Entries are buffered
+  during a move and nothing is written to disk until it ends. In live mode each line goes to the helper before
+  anything is logged, and every logging call is wrapped: a failed or throwing logger cannot stop or delay a STOP,
+  block the feature or throw into it.
 - **Saved state:** where the driver sat and where the seat ended are saved in `/var/opt/automations/easy-exit.json`
   (atomically: temp file, fsync, rename) when the exit finishes (or stops part way), saved again when a stopped
   return leaves the seat elsewhere, and dropped from it when the return finishes or the sitting position is dropped:
@@ -241,14 +249,17 @@ below hold for every feature alike, and a new feature adds its own key and its o
   finishes. At start the backend reads it: easy exit comes
   back as `out` and waits for a new return event; restoring never moves the seat. A file that makes no sense is
   ignored. In shadow mode the core's saved state and the virtual offset are saved together in
-  `easy-exit-shadow.json` instead (above).
+  `easy-exit-shadow.json` instead (above); when the saved state has no sitting position the virtual offset is reset
+  to 0 before saving.
 - **Off:** stops a running move (STOP), then the helper.
 - **Disabled by the master switch or Comfort's easy exit:** a running move stops at once (STOP), the sitting position
   is kept, and the helper stops once the STOP is answered (3 s at most). Back on (the master switch on, Comfort's
   easy exit off), easy exit is `ready`, or `out` with the kept sitting position, and the next return event returns
   the seat. A flip back before the STOP is answered waits for it, so the sitting position is never lost.
 - **Comfort's easy exit:** while the master switch is on, the backend reads `settings.easyExit` in Comfort's
-  `/var/opt/iteriodev-comfort/data.json` at start and every 2 s. Like Comfort, it counts it as on unless it is
+  `/var/opt/iteriodev-comfort/data.json` at start and every 2 s; when the master switch goes off the poll stops, and
+  when it comes back on the backend reads the file afresh and always feeds the value to the core (also after a
+  re-initialisation). Like Comfort, it counts it as on unless it is
   exactly `false` (a missing or unreadable file, or one that isn't JSON, is on); with no `/var/opt/iteriodev-comfort`
   folder Comfort isn't installed, and it is off. Comfort may stay installed; only its easy exit has to be off
   (Seats app). Details: `tools/automations/README.md`, "Comfort's easy exit".

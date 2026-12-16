@@ -57,7 +57,7 @@ class Backend {
     this.flag = path.join(this.dir, 'var', 'hook-disabled');
     this.eeState = path.join(this.dir, 'var', 'easy-exit.json');
     this.eeShadowState = path.join(this.dir, 'var', 'easy-exit-shadow.json');
-    this.eeShadowLog = path.join(this.dir, 'var', 'easy-exit-shadow.log');
+    this.eeLog = path.join(this.dir, 'var', 'easy-exit.log');
     this.carCtl = path.join(this.dir, 'car-ctl');
     this.carState = path.join(this.dir, 'car-state.json');
     this.carLog = path.join(this.dir, 'car.log');
@@ -66,6 +66,8 @@ class Backend {
     this.proc = opts.proc;
     this.helper = FAKE;
     this.out = '';
+    this.nodeArgs = null;
+    this.carOpts = '';
   }
   mode(m) { fs.writeFileSync(this.modeFile, m); }
   start() {
@@ -74,12 +76,13 @@ class Backend {
       AUTOMATIONS_PROC: this.proc, AUTOMATIONS_HOOK_POLL_MS: '100', AUTOMATIONS_TIMING: TIMING,
       FAKE_HELPER_MODE_FILE: this.modeFile, FAKE_HELPER_LOG: this.helperLog,
       AUTOMATIONS_EASY_EXIT_HELPER: FAKE_CAR, AUTOMATIONS_EASY_EXIT_STATE: this.eeState,
-      AUTOMATIONS_EASY_EXIT_SHADOW_STATE: this.eeShadowState, AUTOMATIONS_EASY_EXIT_SHADOW_LOG: this.eeShadowLog,
+      AUTOMATIONS_EASY_EXIT_SHADOW_STATE: this.eeShadowState, AUTOMATIONS_EASY_EXIT_LOG: this.eeLog,
       AUTOMATIONS_COMFORT_DATA: path.join(this.comfortDir, 'data.json'), AUTOMATIONS_COMFORT_POLL_MS: '100',
       FAKE_CAR_CTL: this.carCtl, FAKE_CAR_STATE: this.carState, FAKE_CAR_LOG: this.carLog,
-      FAKE_CAR_REQUEST_LOG: this.carReqLog,
+      FAKE_CAR_REQUEST_LOG: this.carReqLog, FAKE_CAR_OPTS: this.carOpts,
     });
-    this.p = childProcess.spawn(process.execPath, [path.join(ROOT, 'automations.js')], { env: env, stdio: ['ignore', 'ignore', 'pipe'] });
+    this.p = childProcess.spawn(process.execPath, this.nodeArgs || [path.join(ROOT, 'automations.js')],
+      { env: env, stdio: ['ignore', 'ignore', 'pipe'] });
     this.p.stderr.on('data', (d) => { this.out += d; });
     this.exited = new Promise((r) => this.p.on('exit', (code, sig) => r({ code: code, sig: sig })));
     return waitFor(() => fs.existsSync(this.sock), 'socket appears').then(() => this.accepting());
@@ -115,8 +118,8 @@ class Backend {
   requests() {
     try { return fs.readFileSync(this.carReqLog, 'utf8').split('\n').filter(Boolean); } catch (e) { return []; }
   }
-  shadowLog() {
-    try { return fs.readFileSync(this.eeShadowLog, 'utf8'); } catch (e) { return ''; }
+  decisionLog() {
+    try { return fs.readFileSync(this.eeLog, 'utf8'); } catch (e) { return ''; }
   }
   helperPids(kind, log) {
     let s = '';
@@ -948,7 +951,7 @@ function shadowSwitchOff(t) {
 }
 
 test('easy exit shadow: a full exit and return run the core (exiting, out, returning, ready), no motor job or STOP ' +
-  'reaches the helper, the fake seat does not move, and the shadow log records the move and signals', async (t) => {
+  'reaches the helper, the fake seat does not move, and the decision log records the move and signals', async (t) => {
   await t.b.start();
   const c = t.client();
   await waitFor(() => c.states().length === 1, 'first state');
@@ -960,14 +963,14 @@ test('easy exit shadow: a full exit and return run the core (exiting, out, retur
   shadowSwitchOff(t);
   await waitFor(() => c.last().easyExit.status === 'exiting', 'exiting', 5000);
   await sleep(400);
-  assert.ok(!/status exiting/.test(t.b.shadowLog()), 'entries are buffered during the move');
+  assert.ok(!/status exiting/.test(t.b.decisionLog()), 'entries are buffered during the move');
   await waitFor(() => c.last().easyExit.status === 'out', 'out', 10000);
   assert.ok(!fs.existsSync(t.b.eeState), 'shadow mode never writes the real easy-exit.json');
   await waitFor(() => fs.existsSync(t.b.eeShadowState), 'the shadow state saved');
   const st = JSON.parse(fs.readFileSync(t.b.eeShadowState, 'utf8'));
   assert.ok(st.core && st.core.sitting && st.core.out, 'core state saved with the offset: ' + JSON.stringify(st));
   assert.ok(Math.abs(st.offset.SLV + 200) <= 10, 'virtual offset back 200: ' + st.offset.SLV);
-  await waitFor(() => /move exit end/.test(t.b.shadowLog()), 'the exit log flushed');
+  await waitFor(() => /move exit end/.test(t.b.decisionLog()), 'the exit log flushed');
   t.b.setCar({ beltDR: 0 });
   await sleep(400);
   t.b.setCar({ beltDR: 1 });
@@ -978,9 +981,9 @@ test('easy exit shadow: a full exit and return run the core (exiting, out, retur
   assertShadowHelperLines(t.b.requests());
   const seen = c.states().map((s) => s.easyExit.status).filter((x, i, a) => x !== a[i - 1]);
   ['exiting', 'out', 'returning', 'ready'].forEach((s) => assert.ok(seen.indexOf(s) >= 0, 'saw ' + s + ': ' + seen.join(' ')));
-  await waitFor(() => /move return end/.test(t.b.shadowLog()), 'the return log flushed');
-  const log = t.b.shadowLog();
-  assert.ok(/service start/.test(log), 'service start: ' + log.slice(0, 800));
+  await waitFor(() => /move return end/.test(t.b.decisionLog()), 'the return log flushed');
+  const log = t.b.decisionLog();
+  assert.ok(/service start mode shadow version 0\.2\.0/.test(log), 'service start: ' + log.slice(0, 800));
   assert.ok(/core: switched off while standing: exit/.test(log), 'core log line');
   ['exiting', 'out', 'returning', 'ready'].forEach((s) => assert.ok(new RegExp('status ' + s + '(\\s|$)').test(log), 'status ' + s));
   assert.ok(/signal condition 12 \(ending\)/.test(log), 'condition change');
@@ -991,8 +994,8 @@ test('easy exit shadow: a full exit and return run the core (exiting, out, retur
   assert.ok(/signal remote start/.test(log), 'remote start');
   assert.ok(/signal parking brake/.test(log), 'parking brake');
   assert.ok(/signal speed 0 km\/h \(standing\)/.test(log), 'speed crossing the standing threshold');
-  assert.ok(/motor job SLV rearward \(-\).* start/.test(log), 'job start');
-  assert.ok(/motor job SLV .* STOP at/.test(log), 'STOP');
+  assert.ok(/motor job SLV rearward \(-\) would send start/.test(log), 'job start');
+  assert.ok(/motor job SLV .* would send STOP at/.test(log), 'STOP');
   assert.ok(/move exit start real position \{/.test(log), 'exit start real position');
   assert.ok(/move exit end real position \{/.test(log), 'exit end real position');
   assert.ok(/move return start real position \{/.test(log), 'return start real position');
@@ -1014,10 +1017,10 @@ test('easy exit shadow: an interruption during the exit (switch-on) triggers a S
   await sleep(900);
   t.b.setCar({ cond: 0x08 });   // switched on during the exit: STOP, Out
   await waitFor(() => c.last().easyExit.status === 'out', 'out after the stop', 5000);
-  await waitFor(() => /STOP/.test(t.b.shadowLog()), 'the STOP logged', 3000);
-  const log = t.b.shadowLog();
-  assert.ok(/motor job SLV rearward/.test(log), 'the job that would have run: ' + log);
-  assert.ok(/motor job SLV rearward .* STOP/.test(log), 'its STOP: ' + log);
+  await waitFor(() => /STOP/.test(t.b.decisionLog()), 'the STOP logged', 3000);
+  const log = t.b.decisionLog();
+  assert.ok(/motor job SLV rearward .* would send/.test(log), 'the job that would have run: ' + log);
+  assert.ok(/motor job SLV rearward .* would send STOP/.test(log), 'its STOP: ' + log);
   assert.deepStrictEqual(t.b.car().seat, before, 'the fake seat never moved');
   assertShadowHelperLines(t.b.requests());
 });
@@ -1100,6 +1103,7 @@ test('easy exit: switching shadow off and on keeps the state files separate; a v
   c.send({ cmd: 'set', id: 3, feature: 'easyExit', shadow: false });
   assert.deepStrictEqual(await c.reply(3), { ok: true, id: 3 });
   await waitFor(() => c.last().easyExit.shadow === false, 'real mode');
+  await waitFor(() => / mode live\n/.test(t.b.decisionLog()), 'mode change to live logged');
   assert.ok(!fs.existsSync(t.b.eeShadowState), 'going back to real mode deletes the shadow state file');
   assert.ok(!fs.existsSync(t.b.eeState), 'the virtual out never became a real state');
   c.send({ cmd: 'set', id: 4, feature: 'easyExit', enabled: true });
@@ -1117,6 +1121,7 @@ test('easy exit: switching shadow off and on keeps the state files separate; a v
   c.send({ cmd: 'set', id: 6, feature: 'easyExit', shadow: true });
   assert.deepStrictEqual(await c.reply(6), { ok: true, id: 6 });
   await waitFor(() => c.last().easyExit.shadow === true, 'shadow mode again');
+  await waitFor(() => / mode shadow\n/.test(t.b.decisionLog()), 'mode change back to shadow logged');
   assert.strictEqual(fs.readFileSync(t.b.eeState, 'utf8'), real, 'real easy-exit.json untouched in shadow mode');
   assert.ok(!fs.existsSync(t.b.eeShadowState), 'shadow state still absent (not taken from real)');
   c.send({ cmd: 'set', id: 7, feature: 'easyExit', enabled: true });
@@ -1159,10 +1164,102 @@ test('easy exit shadow: a restart while virtually out restores Out from the shad
   await sleep(300);
   assert.deepStrictEqual(t.b.car().seat, before, 'the return moved only the virtual seat');
   assertShadowHelperLines(t.b.requests());
-  const log = t.b.shadowLog();
+  const log = t.b.decisionLog();
   assert.strictEqual((log.match(/service start/g) || []).length, 2, 'one service start per backend start');
+  assert.strictEqual((log.match(/service start mode shadow version 0\.2\.0/g) || []).length, 2);
   assert.ok(/signal condition|signal gear/.test(log));
 });
+
+test('easy exit live: the decision log records the same entries (mode live, positions real only, sent jobs and ' +
+  'STOPs) and buffers during the move', async (t) => {
+  fs.mkdirSync(path.join(t.dir, 'var'));
+  fs.writeFileSync(t.b.settings, JSON.stringify({ version: 3, master: { enabled: true },
+    easyExit: { enabled: true, shadow: false } }));
+  await t.b.start();
+  const c = t.client();
+  await waitFor(() => c.states().length === 1, 'first state');
+  await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
+  await waitFor(() => t.b.car(), 'the fake car writes its state');
+  const sat = t.b.car().seat;
+  t.b.setCar({ beltDR: 1 });
+  t.b.setCar({ cond: COND_ENDING });
+  setTimeout(() => t.b.setCar({ cond: COND_RESIDING }), 240);
+  await waitFor(() => c.last().easyExit.status === 'exiting', 'exiting', 5000);
+  await sleep(400);
+  assert.ok(!/status exiting/.test(t.b.decisionLog()), 'entries are buffered during a live move');
+  await waitFor(() => c.last().easyExit.status === 'out', 'out', 10000);
+  await waitFor(() => /move exit end/.test(t.b.decisionLog()), 'the live move log flushed');
+  const log = t.b.decisionLog();
+  assert.ok(/service start mode live version 0\.2\.0/.test(log), 'service start says live and version: ' + log.slice(0, 500));
+  assert.ok(/status exiting/.test(log) && /status out/.test(log), 'status changes');
+  assert.ok(/signal condition 12 \(ending\)/.test(log) && /signal gear 3 \(P\)/.test(log), 'signal changes');
+  assert.ok(/core: switched off while standing: exit/.test(log), 'core log line');
+  assert.ok(/motor job SLV rearward \(-\) sent start real \d+/.test(log), 'sent job with real position: ' + log);
+  assert.ok(/motor job SLV .* sent STOP at real \d+/.test(log), 'sent STOP with real position');
+  assert.ok(/move exit start real position \{/.test(log) && /move exit end real position \{/.test(log), 'real positions');
+  assert.ok(!/virtual/.test(log), 'live log has no virtual position');
+  assert.ok(!/would send/.test(log), 'live log says sent, not would send');
+  assert.ok(sat.SLV > 0);
+});
+
+test('easy exit live: a decision logger whose every method throws does not stop or delay a STOP (the seat stops ' +
+  'just as without it)', async (t) => {
+  const dl = path.join(ROOT, 'lib', 'easy-exit', 'decision-log.js');
+  const auto = path.join(ROOT, 'automations.js');
+  const preload = 'const dl=require(' + JSON.stringify(dl) + ');' +
+    "['write','setBuffering','flush','line','append'].forEach(function(k){dl.DecisionLog.prototype[k]=function(){throw new Error(k);};});" +
+    "dl.SignalTracker.prototype.update=function(){throw new Error('update');};" +
+    'require(' + JSON.stringify(auto) + ');';
+  const run = async (throwing) => {
+    const dir = tmpdir();
+    const proc = fakeProc(dir, 'hook');
+    const b = new Backend({ dir: dir, proc: proc });
+    b.mode('ok');
+    b.carOpts = JSON.stringify({ rates: { SLV: [20, 20] } });
+    const clients = [];
+    try {
+      if (throwing) b.nodeArgs = ['-e', preload];
+      fs.mkdirSync(path.join(dir, 'var'));
+      fs.writeFileSync(b.settings, JSON.stringify({ version: 3, master: { enabled: true },
+        easyExit: { enabled: true, shadow: false } }));
+      await b.start();
+      const c = new Client(b.sock);
+      clients.push(c);
+      await waitFor(() => c.last() && c.last().easyExit.status === 'ready', 'ready', 8000);
+      await waitFor(() => b.car(), 'the fake car writes its state');
+      const sat = b.car().seat.SLV;
+      b.setCar({ beltDR: 1 });
+      b.setCar({ cond: COND_ENDING });
+      setTimeout(() => b.setCar({ cond: COND_RESIDING }), 240);
+      await waitFor(() => b.car().seat.SLV < sat - 30, 'the seat moves', 6000);
+      b.setCar({ cond: 0x08 });   // switch-on during the exit: an urgent STOP
+      await waitFor(() => c.last().easyExit.status === 'out', 'out after the stop', 6000);
+      await waitFor(() => b.car().motors.length === 0, 'the seat stops', 3000);
+      await sleep(300);
+      const car = b.car();
+      return { status: c.last().easyExit.status, seat: car.seat.SLV, last: car.jobs[car.jobs.length - 1],
+        motors: car.motors, requests: b.requests() };
+    } finally {
+      clients.forEach((c) => c.c.destroy());
+      if (b.p) {
+        if (b.p.exitCode === null && b.p.signalCode === null) b.p.kill('SIGKILL');
+        await b.exited;
+      }
+      b.helperPids('start').concat(b.helperPids('start', b.carLog)).forEach((pid) => {
+        try { if (alive(pid)) process.kill(pid, 'SIGKILL'); } catch (e) { /* gone */ }
+      });
+      rmrf(dir);
+    }
+  };
+  const normal = await run(false);
+  const throwing = await run(true);
+  assert.strictEqual(throwing.status, normal.status);
+  assert.strictEqual(throwing.status, 'out');
+  assert.deepStrictEqual(throwing.motors, []);
+  assert.strictEqual(throwing.last.dir, 0, 'last job is the STOP');
+  assert.strictEqual(normal.last.dir, 0);
+  assert.ok(Math.abs(throwing.seat - normal.seat) <= 6, 'stopped at the same place: ' + normal.seat + ' vs ' + throwing.seat);
+}, 30000);
 
 test('easy exit: the helper dying mid-exit and mid-return gives the same status sequence in live and shadow mode ' +
   '(the core is left in exiting/returning in both; not patched here)', async (t) => {
@@ -1253,7 +1350,7 @@ test('easy exit shadow: real seat movement still shows through the offset; saveE
   await sleep(300);
   const car = t.b.car();
   assert.ok(Math.abs(car.seat.SLV - realNow.SLV) <= 2, 'real seat stayed where it was moved: ' + realNow.SLV + ' -> ' + car.seat.SLV);
-  const log = t.b.shadowLog();
+  const log = t.b.decisionLog();
   const m = /move return start real position (\{[^}]+\}) virtual position/.exec(log);
   assert.ok(m, 'return start logged: ' + log);
   const startReal = JSON.parse(m[1]);
@@ -1277,9 +1374,9 @@ test('easy exit shadow: real seat movement still shows through the offset; saveE
     next.core.sitting.SLV + ' vs ' + realNow.SLV);
 }, 30000);
 
-test('easy exit shadow: an unwritable shadow log and a directory there never break the feature', async (t) => {
+test('easy exit shadow: an unwritable decision log and a directory there never break the feature', async (t) => {
   fs.mkdirSync(path.join(t.dir, 'var'));
-  fs.mkdirSync(t.b.eeShadowLog);   // the log path is a directory: every write fails
+  fs.mkdirSync(t.b.eeLog);   // the log path is a directory: every write fails
   await t.b.start();
   const c = t.client();
   await waitFor(() => c.states().length === 1, 'first state');
@@ -1293,15 +1390,15 @@ test('easy exit shadow: an unwritable shadow log and a directory there never bre
   assertShadowHelperLines(t.b.requests());
 });
 
-test('easy exit shadow log: changes only, never periodic signals; rotation at 256 KB to one .1; buffered during a ' +
+test('easy exit decision log: changes only, never periodic signals; rotation at 256 KB to one .1; buffered during a ' +
   'move; unwritable paths survive', async (t) => {
-  const shadowLogLib = require('../lib/easy-exit/shadow-log');
-  assert.strictEqual(shadowLogLib.DEFAULT_MAX_BYTES, 256 * 1024);
+  const decisionLogLib = require('../lib/easy-exit/decision-log');
+  assert.strictEqual(decisionLogLib.DEFAULT_MAX_BYTES, 256 * 1024);
   const dir = path.join(t.dir, 'unit');
   fs.mkdirSync(dir);
   const file = path.join(dir, 'x.log');
   let wall = Date.parse('2026-12-15T10:00:00.000Z');
-  const lg = new shadowLogLib.ShadowLog({ file: file, now: () => wall, log: () => {} });
+  const lg = new decisionLogLib.DecisionLog({ file: file, now: () => wall, log: () => {} });
   for (let i = 0; i < 6000; i++) lg.write('line ' + i + ' ' + 'x'.repeat(40));
   const files = fs.readdirSync(dir).filter((f) => /^x\.log/.test(f)).sort();
   assert.deepStrictEqual(files, ['x.log', 'x.log.1'], 'one .1 kept');
@@ -1310,7 +1407,7 @@ test('easy exit shadow log: changes only, never periodic signals; rotation at 25
   assert.ok(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z /.test(first), 'ISO wall-clock time: ' + first);
   // buffering
   const file2 = path.join(dir, 'buf.log');
-  const lg2 = new shadowLogLib.ShadowLog({ file: file2, now: () => wall, log: () => {} });
+  const lg2 = new decisionLogLib.DecisionLog({ file: file2, now: () => wall, log: () => {} });
   lg2.setBuffering(true);
   lg2.write('one');
   lg2.write('two');
@@ -1318,13 +1415,13 @@ test('easy exit shadow log: changes only, never periodic signals; rotation at 25
   lg2.setBuffering(false);
   assert.deepStrictEqual(fs.readFileSync(file2, 'utf8').trim().split('\n').length, 2);
   // a missing folder and a directory as the log path: no throw, feature unaffected
-  const bad = new shadowLogLib.ShadowLog({ file: path.join(dir, 'no', 'such', 'x.log'), log: () => {} });
+  const bad = new decisionLogLib.DecisionLog({ file: path.join(dir, 'no', 'such', 'x.log'), log: () => {} });
   bad.write('x');
-  const dirLog = new shadowLogLib.ShadowLog({ file: dir, log: () => {} });
+  const dirLog = new decisionLogLib.DecisionLog({ file: dir, log: () => {} });
   dirLog.write('x');
   // signal tracker: repeated values (including periodic belts with new alive counters) are not logged, a real
   // change and a crossing of 0.5 km/h are
-  const tr = new shadowLogLib.SignalTracker();
+  const tr = new decisionLogLib.SignalTracker();
   assert.deepStrictEqual(tr.update('ev 0x1531 0x8002 0a0011120a0a02'), ['signal condition 10 (driving)']);
   assert.deepStrictEqual(tr.update('ev 0x1531 0x8002 0a0011120a0a02'), []);
   assert.deepStrictEqual(tr.update('ev 0x1531 0x8002 0c0011120c0c02'), ['signal condition 12 (ending)']);
@@ -1342,9 +1439,9 @@ test('easy exit shadow log: changes only, never periodic signals; rotation at 25
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
   await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
   await sleep(500);
-  const log1 = t.b.shadowLog();
+  const log1 = t.b.decisionLog();
   await sleep(900);
-  const log2 = t.b.shadowLog();
+  const log2 = t.b.decisionLog();
   assert.strictEqual(log2, log1, 'no periodic entries while the car repeats its signals');
   assert.ok((log1.match(/signal gear/g) || []).length <= 1, 'gear logged once: ' + log1);
   assert.ok((log1.match(/signal belt driver/g) || []).length <= 1, 'driver belt logged once');
