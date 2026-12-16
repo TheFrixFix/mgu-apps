@@ -4,7 +4,7 @@ My own apps and tools for the car (BMW M440i, MGU head unit, iDrive 7, firmware 
 
 | Path | What |
 |---|---|
-| `apps/automations/` | **Automations**, the iDrive app: native BMW menus (like Maps on cluster). A master switch, the steering-wheel roller as the volume knob with its volume acceleration (Off / Low / Medium), and the Easy exit page (the driver's seat moves back when the car is switched off and returns when the driver is back) |
+| `apps/automations/` | **Automations**, the iDrive app: native BMW menus (like Maps on cluster). A master switch, the steering-wheel roller as the volume knob with its volume acceleration (Off / Low / Medium), and the Easy exit page (the driver's seat moves back when the car is switched off and returns when the driver is back; the passenger's seat, off by default, follows the passenger's belt) |
 | `tools/automations/` | the Automations backend: a root service that keeps the settings and runs the features |
 | `tools/automations/visit/` | the hand install and uninstall used for the first car test of the roller remap (visit 4), and the two scripts run by hand at that visit. Kept as files; the Store never installs them |
 | `tools/automations/prebuilt/roller-remap-helper`, `easy-exit-helper` | the volume helper and easy exit's car helper, built from `native/automations/` and committed so the Store can install them |
@@ -15,7 +15,7 @@ My own apps and tools for the car (BMW M440i, MGU head unit, iDrive 7, firmware 
 
 Research, car facts and the issue trackers stay in the workspace: `../car-docs/`, `../research/`, `../.scratch/steering-roller-remap/`.
 
-The roller remap was installed by hand once, for its first car test (visit 4), and removed the same day. It was then installed from the Store as below (visit 5). Easy exit (app and service 0.2.0) is tested on the Mac only, not yet on the car.
+The roller remap was installed by hand once, for its first car test (visit 4), and removed the same day. It was then installed from the Store as below (visit 5). Easy exit for the driver's seat passed its parked motion test on the car with service 0.2.1 (visit 7). What 0.2.2 and 0.3.0 add (the rear belt memory, the seat switch signal, the passenger's seat) is tested off the car only.
 
 ## Installing from the mgu-store
 

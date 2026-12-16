@@ -4,8 +4,8 @@
 The root service behind the Automations app (`apps/automations/`). It serves the control socket of
 [`docs/automations-protocol.md`](../../docs/automations-protocol.md) and carries out the **master switch** and its features:
 `rollerRemap`: while on, it runs `roller-remap-helper` (`native/automations/`) as a child process, with the user's
-volume acceleration level (`rollerRemap.acceleration`: off, low, medium (default)); and `easyExit` (not yet
-car-tested; the workspace's `.scratch/easy-exit/`): switching the car off while it stands (gear P heard within 2 s and the last
+volume acceleration level (`rollerRemap.acceleration`: off, low, medium (default)); and `easyExit` (what is
+car-tested: "Status" below; the workspace's `.scratch/easy-exit/`): switching the car off while it stands (gear P heard within 2 s and the last
 speed under 0.5 km/h; on a car never seen in P, the speed alone; stale readings after a head-unit sleep never count) moves
 the driver's seat back (to the exit position: Automatic, fore-aft back by A little / Medium / Max, or Fixed, a
 position saved from the seat), unless someone is belted in behind the driver ("Disabled with rear passengers", on
@@ -78,14 +78,14 @@ move, the sitting position no longer drifts from trip to trip, and log lines fro
 Its stops passed on the car at visit 7 (2026-12-15).
 **0.2.2** makes "Disabled with rear passengers" remember a rear-left belt heard buckled until the next switch-on after
 the car was off, so a passenger who unbuckles before the switch-off still blocks the exit. Not yet tested on a car.
-**On top of 0.2.2** (not released, not yet tested on a car): easy exit recognizes the driver's seat switch from the
+**0.3.0** (not yet tested on a car): easy exit recognizes the driver's seat switch from the
 car's own `0xB512 0x8017` signal (the fore-aft switch and memory button 1 held), stopping any running move at once
 and starting none while it is held; the position-based detection stays as the fallback for the switches, directions
 and memory buttons never captured. A memory 1 press also drops the remembered sitting position from the last return,
-so the next exit takes where the seat really is (not yet tested on a car). This branch also adds the passenger seat
+so the next exit takes where the seat really is. It also adds the passenger seat
 (`easyExit.passenger`, off by default): its own exit on passenger unbuckling, return on a new buckle with the
 passenger door shut, per-seat saved state and rear-belt block, shared gateway link and shadow mode, app row and
-exit-position settings; driving both seats at once is not yet tested on a car.
+exit-position settings. App 0.3.0 needs it.
 
 Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
 
@@ -485,6 +485,7 @@ copied to the unit first.
 Hand-installed once for the first car test (visit 4, 2026-12-13) and removed the same day. Installed from the Store at
 visit 5 (2026-12-14, the roller remap). Easy exit (0.2.0) decided
 right in shadow mode on the car and moved the seat there and back, but stops on purpose came about 3 s late; 0.2.1
-fixes that and passed the parked motion test on the car (visit 7, 2026-12-15). 0.2.2 (the belt memory) is tested off
-the car only. Shadow mode is still the default on a fresh install: real seat motion needs `easyExit.shadow` set to
-`false`; an update keeps the setting.
+fixes that and passed the parked motion test on the car (visit 7, 2026-12-15). 0.2.2 (the belt memory) and
+0.3.0 (the seat switch signal, the memory 1 fix, the passenger seat) are tested off the car only. Shadow mode is
+still the default on a fresh install: real seat motion needs `easyExit.shadow` set to `false`; an update keeps the
+setting.
