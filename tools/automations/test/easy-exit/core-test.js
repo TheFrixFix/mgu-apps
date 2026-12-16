@@ -2540,6 +2540,31 @@ test('passenger: buckling during the exit stops it and returns once it ends with
   assert.strictEqual(h.pstatus.split(':')[0], 'out');
 });
 
+test('passenger: a new buckle while the exit is already stopping for another reason, or is just finishing, still returns the seat; with the door open it stays Out', () => {
+  const home = (h, what) => {
+    assert.strictEqual(h.state.passenger.phase, 'idle', what + ': ' + h.logs.join('\n'));
+    assert.ok(Math.abs(h.seat('passenger').SLV - 33000) <= TOLERANCE, what + ': ' + h.seat('passenger').SLV);
+  };
+  const run = (carState, stop, buckleAt, extra) => {
+    const h = passengerHarness({ carState: carState });
+    h.run(1000);
+    h.at(1500, () => h.car.set({ beltPS: 0 }, h.t));
+    if (stop) h.at(3000, () => h.car.set(stop, h.t));
+    h.at(buckleAt, () => h.car.set(Object.assign({ beltPS: 1 }, extra), h.t));
+    h.run(40000);
+    return h;
+  };
+  for (let dt = 100; dt <= 2000; dt += 100) {
+    home(run({ cond: RESIDING }, { cond: DRIVING }, 3000 + dt), 'switched on, buckled ' + dt + ' ms later');
+    home(run({}, { beltRR: 1 }, 3000 + dt), 'rear-right belt, buckled ' + dt + ' ms later');
+  }
+  // any moment of an undisturbed exit, its last requests included
+  for (let t = 1600; t <= 9000; t += 50) home(run({}, null, t), 'buckled at ' + t);
+  const d = run({ cond: RESIDING }, { cond: DRIVING }, 3300, { doorPS: 1 });
+  assert.strictEqual(d.state.passenger.phase, 'out', 'door open: stays Out');
+  assert.strictEqual(d.state.passenger.sitting.SLV, 33000);
+});
+
 test('passenger: a rearward return waits while driving (no rear-right belt and standing), then finishes at the next standstill', () => {
   const h = passengerHarness();
   h.run(1000);

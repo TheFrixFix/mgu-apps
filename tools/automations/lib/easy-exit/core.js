@@ -953,25 +953,12 @@ function moveDone(s, d, seat, ctx, r) {
     d.returnedDrop = false;
   }
   if (d.sitting && r.from.SLV !== undefined) d.out = Object.assign({}, d.out, r.pos);
-  if (seat === 'passenger' && r.aborted && /passenger buckled/.test(r.why || '')) {
-    // The exit was stopped by the passenger buckling: decide from the belt heard now (A). Buckled: return once the
-    // exit has ended with the passenger door shut. Unbuckled again before it ended: the exit runs again once
-    // standing (pendingExit below, same conditions as any exit), first sitting position kept. Unknown: stay Out.
-    if (signals.passengerBuckled(s.car)) {
-      if (!d.sitting) { d.phase = 'idle'; return; }
-      d.phase = 'out';
-      d.pendingExit = false;
-      save(s);
-      if (d.buckleEdge && signals.doorShut(s.car, 'passenger') && linkReady(s)) {
-        logSeat('passenger', ctx, 'buckled during the exit: return');
-        startReturn(s, 'passenger', ctx);
-      }
-      return;
-    }
-    if (signals.passengerUnbuckled(s.car)) {
-      d.pendingExit = true;
-      logSeat('passenger', ctx, 'unbuckled again during the exit: exit again once standing');
-    }
+  if (seat === 'passenger' && d.phase === 'exiting' && r.aborted && /passenger buckled/.test(r.why || '') &&
+    signals.passengerUnbuckled(s.car)) {
+    // stopped by the passenger buckling, who unbuckled again before it ended: the exit runs again once standing
+    // (same conditions as any exit), first sitting position kept
+    d.pendingExit = true;
+    logSeat('passenger', ctx, 'unbuckled again during the exit: exit again once standing');
   }
   if (d.phase === 'exiting' && failed) {
     if (fault(s, seat, ctx, r.why)) { if (d.sitting) save(s); return; }
@@ -989,6 +976,9 @@ function moveDone(s, d, seat, ctx, r) {
   }
   if (d.phase === 'exiting') d.phase = 'out';
   save(s);
+  // The passenger buckled while the exit ran, whatever ended it (that buckle, a switch-on, a rear buckle, a failure,
+  // or it was just finishing): the new buckle returns the seat as it would while Out (onReturnEvent: the door shut).
+  if (seat === 'passenger' && d.buckleEdge) onReturnEvent(s, ctx, 'passenger', { type: 'buckled' });
 }
 
 // A failed move is tried again only where it could start now (spec D13, D18, D21, D35): the driver's exit while the
