@@ -1,9 +1,9 @@
 {
   "id": "automations",
   "kind": "tool",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "title": "Automations service",
-  "description": "The service behind the Automations app: the steering-wheel roller steps the volume like the center-console knob, with volume acceleration. Needs the roller hook (Automations: roller hook), loaded at the next head-unit start.",
+  "description": "The service behind the Automations app. The steering-wheel roller steps the volume like the center-console knob, with volume acceleration; this needs the roller hook (Automations: roller hook), loaded at the next head-unit start. Easy exit (off until switched on) moves the driver's seat back when the car is switched off and returns it when the driver is back.",
   "optional": true,
   "uninstallable": true,
   "mguHmi": ["ID7"],
@@ -14,7 +14,18 @@
     { "path": "lib/helper.js", "from": "lib/helper.js", "mode": "0644" },
     { "path": "lib/hook.js", "from": "lib/hook.js", "mode": "0644" },
     { "path": "lib/server.js", "from": "lib/server.js", "mode": "0644" },
-    { "path": "roller-remap-helper", "from": "prebuilt/roller-remap-helper", "mode": "0755" }
+    { "path": "lib/backend.js", "from": "lib/backend.js", "mode": "0644" },
+    { "path": "lib/roller-remap.js", "from": "lib/roller-remap.js", "mode": "0644" },
+    { "path": "lib/easy-exit.js", "from": "lib/easy-exit.js", "mode": "0644" },
+    { "path": "lib/easy-exit/core.js", "from": "lib/easy-exit/core.js", "mode": "0644" },
+    { "path": "lib/easy-exit/protocol.js", "from": "lib/easy-exit/protocol.js", "mode": "0644" },
+    { "path": "lib/easy-exit/signals.js", "from": "lib/easy-exit/signals.js", "mode": "0644" },
+    { "path": "lib/easy-exit/link.js", "from": "lib/easy-exit/link.js", "mode": "0644" },
+    { "path": "lib/easy-exit/motion.js", "from": "lib/easy-exit/motion.js", "mode": "0644" },
+    { "path": "lib/easy-exit/shadow.js", "from": "lib/easy-exit/shadow.js", "mode": "0644" },
+    { "path": "lib/easy-exit/decision-log.js", "from": "lib/easy-exit/decision-log.js", "mode": "0644" },
+    { "path": "roller-remap-helper", "from": "prebuilt/roller-remap-helper", "mode": "0755" },
+    { "path": "easy-exit-helper", "from": "prebuilt/easy-exit-helper", "mode": "0755" }
   ],
   "units": [
     { "name": "automations.service", "from": "systemd/automations.service" }
@@ -27,6 +38,6 @@
     { "unit": "automations.service", "target": "multi-user.target" }
   ],
   "recmgr": ["automations"],
-  "crashNames": ["roller-remap-helper"],
+  "crashNames": ["roller-remap-helper", "easy-exit-helper"],
   "restart": ["automations.service"]
 }

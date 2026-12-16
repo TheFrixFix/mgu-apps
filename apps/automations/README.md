@@ -1,16 +1,17 @@
 # Automations (iDrive app)
 
-The iDrive front end of Automations: a native BMW list page (title bar, section header, checkbox row, status line), drawn by the HMI from an RHMI UI description, in the style of "Maps on cluster". It has a master switch and one setting:
+The iDrive front end of Automations: a native BMW list page (title bar, section header, checkbox row, status line), drawn by the HMI from an RHMI UI description, in the style of "Maps on cluster". It has a master switch, the steering wheel's settings, and a second page for easy exit:
 
 - **Automations on**: the master switch. Off stops every automation at once, without uninstalling (the loaded HMI hook then passes everything on, so the car is stock right away; removing the hook in the Store takes it out of the HMI); the features keep their own settings.
 - **Steering wheel → Roller controls volume**: turns the roller-to-volume remap on or off.
 - **Steering wheel → Volume acceleration**: a drop-down, Off / Low / Medium (default): how much a fast roller spin multiplies the volume steps (a slow click is always one step). Medium is the level picked on the car at visit 5 (then called Low); Low is gentler. There is no High (0.1.6, with service 0.1.2).
+- **Easy exit** (0.2.0, with service 0.2.0): opens its own page: the driver's seat moves back when the car is switched off and returns when the driver is back. On/off with a status line, "Disabled with rear passengers", the exit position (Fixed or Automatic) and "Return even if the seat was moved".
 
 It is UI only. The work is done by the backend tool `automations` (`../../tools/automations/`), reached over `/run/automations/ctl.sock` as `../../docs/automations-protocol.md` specifies.
 
 ![preview](docs/preview.png) (an approximation drawn from the UI description, not a car screenshot; regenerate from `docs/preview.svg` with `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --hide-scrollbars --force-device-scale-factor=2 --window-size=960,460 --screenshot="$PWD/docs/preview.png" "file://$PWD/docs/preview.svg"`)
 
-**Status: 0.1.2 was installed from the Store and never opened its page (issue 12: the start hung on proxies the manifest lacked). 0.1.3 fixed that and then failed in the SDK's start on `this._shutdown.bind` (our app had overwritten the SDK's own `_shutdown`; seen in the app's `/tmp` log). 0.1.4 renamed it and got further, then failed when the SDK built its `Provisioning` proxy: the unit copies a SOME/IP interface file into the app only for what `manifest.json` declares. 0.1.5 declares the same proxies as `robertn_waze_cluster` (adds `Provisioning`, `Vehicle`, `EnvironmentalInformation`, `SessionManager`, `HMIContext`); a test checks every proxy the SDK builds at start. 0.1.5 opened and worked on the car (2026-12-14), every control tested. 0.1.6: the levels are Off / Low / Medium (needs service 0.1.2).**
+**Status: 0.1.2 was installed from the Store and never opened its page (issue 12: the start hung on proxies the manifest lacked). 0.1.3 fixed that and then failed in the SDK's start on `this._shutdown.bind` (our app had overwritten the SDK's own `_shutdown`; seen in the app's `/tmp` log). 0.1.4 renamed it and got further, then failed when the SDK built its `Provisioning` proxy: the unit copies a SOME/IP interface file into the app only for what `manifest.json` declares. 0.1.5 declares the same proxies as `robertn_waze_cluster` (adds `Provisioning`, `Vehicle`, `EnvironmentalInformation`, `SessionManager`, `HMIContext`); a test checks every proxy the SDK builds at start. 0.1.5 opened and worked on the car (2026-12-14), every control tested. 0.1.6: the levels are Off / Low / Medium (needs service 0.1.2). 0.2.0: the Easy exit page (needs service 0.2.0); tested on the Mac only, not yet on the car.**
 
 ## Layout
 
@@ -18,12 +19,12 @@ It is UI only. The work is done by the backend tool `automations` (`../../tools/
 |---|---|
 | `mgu-app.json` | source-package manifest: id `luca_automations`, the modules (entry first), the oap-sdk names the unit's link resolves. The Store's listing (`build: unit`, `requires: { automations }`, ID7 only) is this app's entry in the repo's `mgu-repo.json` |
 | `package/` | the OAP package tree: `package.json`, `manifest.json` (SOME/IP proxies), `permissions.json` (joynr ACL), `rhmiData/` |
-| `package/rhmiData/uiDescriptions/ID7/` | `application.xml` (layout, widgets, focus) and `uiDescription.json` (names, texts, initial values) of the one page |
+| `package/rhmiData/uiDescriptions/ID7/` | `application.xml` (layout, widgets, focus) and `uiDescription.json` (names, texts, initial values) of the two pages: the main page (container 1) and the Easy exit page (container 2, parent 1) |
 | `src/main.js` | entry: installs the file log, then starts the app |
 | `src/filelog.js` | the log readable on the car (below) |
 | `src/app.js` | OnlineApp glue: finds the widgets, maps the entry point, checkbox press → `set`, drop-down item → `set … acceleration`, state → widgets |
 | `src/backend_client.js` | socket client, newline JSON, reconnect every 2 s |
-| `src/view.js` | state → `{available, checked, status}` for the master switch and the roller, `{available, selected}` for the acceleration drop-down (pure) |
+| `src/view.js` | state → `{available, checked, status}` for the master switch, the roller and easy exit, `{available, selected}` for the acceleration drop-down, and the exit position rows (`exitPositionView`) (pure) |
 | `tools/build.js` | packs `dist/luca_automations@<v>.src.tgz`; with `--sdk <donor>` also the linked OAP tgz |
 | `tools/vendor/` | `oap_link.js`, `oap_pack.js` vendored unchanged from robertnisipeanu/idrive-apps (GPL-3.0-or-later) |
 | `tools/fakes.js` | fake backend socket and fake oap-sdk/RHMI built from the shipped uiDescription |
@@ -42,6 +43,27 @@ Master switch (first row; its status row shows only while `master.restartNeeded`
 | off, hook still loaded | unticked | (hidden): the hook passes everything on, so the car is stock already. An older backend that still sends `restartNeeded` here gets "Fully off after the next head-unit restart" |
 | off, hook not loaded | unticked | (hidden) |
 
+"Easy exit" (a button row under the master switch) opens the **Easy exit page** (`ST_OnlineApps_AutomationsEasyExit`,
+the layout of the combined Automations UI prototype). Its
+"Driver seat" checkbox switches `easyExit`, its status line says what easy exit is doing:
+
+| Backend (`easyExit.status`) | "Driver seat" | Status line |
+|---|---|---|
+| no connection / no state | greyed, unticked | "Automations service not running" |
+| a backend without `easyExit` (older) | greyed, unticked | "Needs a newer Automations service" |
+| `off` | unticked | (hidden) |
+| `starting` | ticked | "Starting…" |
+| `ready` | ticked | "Ready" |
+| `exiting` | ticked | "Moving out" |
+| `blocked` (`detail` `rear passenger`) | ticked | "Blocked: rear passenger" |
+| `out` | ticked | "Out"; "Out, stopped: rear passenger" with `detail` `rear passenger`; "Out, returns at the next standstill" with that `detail` |
+| `returning` | ticked | "Returning" |
+| `fault` | ticked | "Fault: " and the backend's reason (`detail`), "Fault" without one |
+| `error` | ticked | "Not working" |
+| `comfort` (Comfort's easy exit is on), ours on | ticked | "Disabled: Comfort's easy exit is on" |
+| `comfort`, ours off | unticked | "Comfort's easy exit is on" (switching it on is refused) |
+| master off (`master-off`) | greyed, showing the kept setting | "Automations are off" |
+
 Roller (under "Steering wheel"):
 
 | Backend | Checkbox | Status line |
@@ -54,6 +76,31 @@ Roller (under "Steering wheel"):
 | `error` | ticked | "Not working" (`detail` goes to the log only) |
 | master off (`master-off`) | greyed, showing the kept setting | "Automations are off" |
 
+Under the status line, "Disabled with rear passengers" (a checkbox) shows `easyExit.rearBlock` (on by default) and a
+press sends `{"cmd":"set","id":n,"feature":"easyExit","rearBlock":<the opposite>}`; it is greyed with "Driver seat"
+(master off) and for a backend without `rearBlock` (older).
+
+Under the "Exit position" header (the prototype's rows, without the passenger seat, the column and "Move back to"):
+"Exit position" (a drop-down: Fixed, Automatic) picks `easyExit.exitMode`; "Save current position as exit
+position" (a button) sends `{"cmd":"saveExitPosition","id":n}`, and the line under it says "No exit position saved",
+"Exit position saved: fore-aft and height" / "…: all axes", or "Not saved: <why>" after a refused save; "Save all
+axes" (a checkbox) sends `saveAllAxes`; "Seat moves back" (a drop-down: A little, Medium, Max) picks `moveBack`.
+The oap-sdk's drop-down can't be hidden, so the rows that don't apply are greyed rather than hidden:
+
+| Backend | Exit position | Save current position, its line, Save all axes | Seat moves back |
+|---|---|---|---|
+| no state, a backend without `exitMode` (older), or "Driver seat" greyed (master off) | greyed | greyed, line hidden | greyed |
+| `exitMode` `automatic` | usable | greyed, line hidden | usable, the backend's level |
+| `exitMode` `fixed` | usable | usable, line shown | greyed, the kept level |
+
+Picks and presses send `{"cmd":"set","id":n,"feature":"easyExit","exitMode"|"moveBack"|"saveAllAxes":…}`; a pick on
+a greyed drop-down sends nothing and the backend's value is written back.
+
+Under a "Return" header (the spec's replacement for the prototype's "Move back when" rows), "Return even if the
+seat was moved" (a checkbox) shows `easyExit.returnIfMoved` (on by default) and a press sends
+`{"cmd":"set","id":n,"feature":"easyExit","returnIfMoved":<the opposite>}`; greyed with "Driver seat" (master off)
+and for a backend without `returnIfMoved` (older).
+
 Volume acceleration (a native drop-down, `LT_DropDownMenu_1Row_2Col3070` as in Waze on cluster; items Off, Low, Medium):
 
 | Backend | Drop-down |
@@ -64,7 +111,7 @@ Volume acceleration (a native drop-down, `LT_DropDownMenu_1Row_2Col3070` as in W
 
 Picking an item sends `{"cmd":"set","id":n,"feature":"rollerRemap","acceleration":"off"|"low"|"medium"}`; an item picked while greyed sends nothing and the kept level is written back. The HMI moves the choice itself; the next state push writes the backend's level over it.
 
-A press sends `{"cmd":"set","id":n,"feature":"master"|"rollerRemap","enabled":<opposite of the backend's enabled>}`; a press on a greyed row sends nothing. A refused set (`"master off"`) is logged. The HMI flips the tick itself; the next state push writes the backend's value over it. Showing the page sends `{"cmd":"get"}`.
+A press sends `{"cmd":"set","id":n,"feature":"master"|"rollerRemap"|"easyExit","enabled":<opposite of the backend's enabled>}`; a press on a greyed row sends nothing. A refused set (`"master off"`) is logged. The HMI flips the tick itself; the next state push writes the backend's value over it. Showing either page sends `{"cmd":"get"}`.
 
 ## Start, limits and the log on the car
 
@@ -78,7 +125,7 @@ A press sends `{"cmd":"set","id":n,"feature":"master"|"rollerRemap","enabled":<o
 ```sh
 node tools/test.js                                   # Mac
 docker run --rm -v "$PWD":/app:ro -w /app node:8.16.2-slim node tools/test.js   # car's Node
-node tools/build.js                                  # dist/luca_automations@0.1.6.src.tgz
+node tools/build.js                                  # dist/luca_automations@0.2.0.src.tgz
 node tools/build.js --sdk <donor.tgz>                # also the OAP tgz (donor from the unit)
 ```
 

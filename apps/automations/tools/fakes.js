@@ -5,7 +5,8 @@
  * Test stand-ins.
  *
  * FakeBackend: the Automations backend's control socket, with the master
- * switch (feature sets refused with "master off" while it is off)
+ * switch (feature sets refused with "master off" while it is off), rollerRemap
+ * and easyExit (pushFeature changes any feature's part of the state)
  * (docs/automations-protocol.md). Sends the whole state on connect and after
  * each change; answers get/set; keeps every line received in `received`.
  *
@@ -72,6 +73,26 @@ class FakeBackend extends EventEmitter {
             const r = this.state.rollerRemap;
             this.push({ status: !m.enabled ? 'master-off' : (!r.enabled ? 'off' : (loaded ? 'starting' : 'no-hook')) },
                 { enabled: m.enabled, hookLoaded: loaded, restartNeeded: m.enabled && !loaded });
+        } else if (m.cmd === 'set' && m.feature === 'easyExit') {
+            if (!this.state.master.enabled) {
+                this._send(sock, { ok: false, id: m.id, error: 'master off' });
+                return;
+            }
+            this._send(sock, { ok: true, id: m.id });
+            const patch = {};
+            ['exitMode', 'moveBack', 'saveAllAxes', 'rearBlock', 'returnIfMoved'].forEach((k) => { if (m[k] !== undefined) patch[k] = m[k]; });
+            if (m.enabled !== undefined) Object.assign(patch, { enabled: m.enabled, status: m.enabled ? 'starting' : 'off', detail: '' });
+            this.pushFeature('easyExit', patch);
+        } else if (m.cmd === 'saveExitPosition') {
+            /* the seat as the fake has it: fore-aft and height, all four with saveAllAxes */
+            if (this.refuseSave) {
+                this._send(sock, { ok: false, id: m.id, error: this.refuseSave });
+                return;
+            }
+            this._send(sock, { ok: true, id: m.id });
+            const seat = { SLV: 33000, SHV: 32700, LNV: 32500, SNV: 32700 };
+            const all = this.state.easyExit && this.state.easyExit.saveAllAxes;
+            this.pushFeature('easyExit', { exitPosition: all ? seat : { SLV: seat.SLV, SHV: seat.SHV } });
         } else if (m.cmd === 'set' && m.feature === 'rollerRemap' && !this.state.master.enabled) {
             this._send(sock, { ok: false, id: m.id, error: 'master off' });
         } else if (m.cmd === 'set' && m.feature === 'rollerRemap' && m.acceleration !== undefined) {
@@ -91,10 +112,17 @@ class FakeBackend extends EventEmitter {
         }
     }
 
-    /* Changes rollerRemap and pushes the whole state to every client. */
+    /* Changes rollerRemap (and master) and pushes the whole state to every client. */
     push(roller, master) {
-        this.state = { version: 1, master: Object.assign({}, this.state.master, master),
-            rollerRemap: Object.assign({}, this.state.rollerRemap, roller) };
+        this.state = Object.assign({}, this.state, { version: 1, master: Object.assign({}, this.state.master, master),
+            rollerRemap: Object.assign({}, this.state.rollerRemap, roller) });
+        this.clients.forEach((s) => this._send(s, { state: this.state }));
+    }
+
+    /* Changes one feature's part of the state (e.g. easyExit) and pushes the whole state. */
+    pushFeature(name, patch) {
+        this.state = Object.assign({}, this.state);
+        this.state[name] = Object.assign({}, this.state[name], patch);
         this.clients.forEach((s) => this._send(s, { state: this.state }));
     }
 
@@ -188,6 +216,8 @@ function fakeSdk(ui, appDescription, opts) {
     rhmi.mapped = [];
     rhmi.opened = [];
     rhmi.mapEntryState = (uuid, st) => { rhmi.mapped.push([uuid, st.name]); return Promise.resolve(); };
+    rhmi.openedStates = [];
+    rhmi.openState = (name) => { rhmi.openedStates.push(name); calls.push(`openState ${name}`); return Promise.resolve(); };
     rhmi.openEntryState = (uuid) => { rhmi.opened.push(uuid); calls.push(`openEntryState ${uuid}`); return Promise.resolve(); };
     const entryPoints = appDescription.application.entryPoints.map((d) => ({
         availability: null,

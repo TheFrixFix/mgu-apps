@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "luca_automations",
-  "version": "0.1.6",
+  "version": "0.2.0",
   "tree": "package",
   "modules": [
     "src/main.js",

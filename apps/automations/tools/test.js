@@ -40,9 +40,39 @@ function ok(msg) { passed++; console.log(`ok   ${msg}`); }
 function staticChecks() {
     const c = UI.containers['1'];
     const ids = (XML.match(/<component id="(\d+)" type="(\w+)"/g) || []).map((s) => s.match(/id="(\d+)" type="(\w+)"/).slice(1).join(' '));
-    assert.deepStrictEqual(ids, Object.keys(c.components).map((id) => `${id} ${c.components[id].type}`), 'xml and uiDescription agree');
+    const all = [].concat(...Object.keys(UI.containers).map((k) => Object.keys(UI.containers[k].components)
+        .map((id) => `${id} ${UI.containers[k].components[id].type}`)));
+    assert.deepStrictEqual(ids, all, 'xml and uiDescription agree');
     assert.deepStrictEqual(Object.keys(c.components).map((id) => c.components[id].name),
-        ['autoTitle', 'autoMaster', 'autoMasterStatus', 'autoHeadWheel', 'autoRoller', 'autoRollerStatus', 'autoRollerAccel']);
+        ['autoTitle', 'autoMaster', 'autoMasterStatus', 'autoEasyExit', 'autoHeadWheel', 'autoRoller', 'autoRollerStatus', 'autoRollerAccel']);
+    assert(/id="13" type="button" widget="LT_Button_1Row">\s*<property id="2" value="1"\/>\s*<property id="3" value="3"\/>/.test(XML),
+        '"Easy exit" button on the main page, focusable');
+    const ee = UI.containers['2'];
+    assert.deepStrictEqual([ee.name, ee.properties.ParentState.value], ['ST_OnlineApps_AutomationsEasyExit', 1], 'the Easy exit page, child of the main page');
+    assert(/<container id="2" type="state" widget="LT_State_Wide">\s*<property id="9" value="1"\/>/.test(XML), 'its parent in the layout too');
+    assert.deepStrictEqual(Object.keys(ee.components).map((id) => ee.components[id].name), ['autoEeTitle', 'autoEeOn', 'autoEeStatus',
+        'autoEeRearBlock', 'autoEeHeadPosition', 'autoEeMode', 'autoEeSave', 'autoEeSaved', 'autoEeAllAxes', 'autoEeMoveBack',
+        'autoEeHeadReturn', 'autoEeReturnIfMoved']);
+    assert.deepStrictEqual([ee.components['40'].rows[0].Text.value, ee.components['41'].type, ee.components['41'].rows[0].Text.value,
+        ee.components['41'].rows[0].eParam_RowSelected.value], ['Return', 'checkBox', 'Return even if the seat was moved', true],
+    'the return rows, on by default');
+    assert(/id="40" type="label" widget="LT_Label_Header_1Row">\s*<property id="2" value="1"\/>\s*<property id="3" value="0"\/>/.test(XML), 'the return header unfocusable');
+    assert(/id="41" type="checkBox" widget="LT_CheckBox_1Row">\s*<property id="2" value="1"\/>\s*<property id="3" value="3"\/>/.test(XML), 'the return row focusable');
+    assert.strictEqual(ee.components['31'].rows[0].Text.value, 'Driver seat');
+    assert.deepStrictEqual([ee.components['33'].type, ee.components['33'].rows[0].Text.value, ee.components['33'].rows[0].eParam_RowSelected.value],
+        ['checkBox', 'Disabled with rear passengers', true], 'the rear passenger row, on by default');
+    assert(/id="33" type="checkBox" widget="LT_CheckBox_1Row">\s*<property id="2" value="1"\/>\s*<property id="3" value="3"\/>/.test(XML), 'focusable');
+    const eeTexts = (id) => { const k = ee.components[id]; return k.rows.map((r) => (r.Text || r.ItemText).value); };
+    assert.deepStrictEqual([eeTexts('34'), ee.components['35'].cells.HeaderText.value, eeTexts('35'), eeTexts('36'),
+        eeTexts('38'), ee.components['39'].cells.HeaderText.value, eeTexts('39')],
+        [['Exit position'], 'Exit position', ['Fixed', 'Automatic'], ['Save current position as exit position'],
+            ['Save all axes'], 'Seat moves back', ['A little', 'Medium', 'Max']], 'the exit position rows, as the prototype');
+    assert(/id="34" type="label" widget="LT_Label_Header_1Row">\s*<property id="2" value="1"\/>\s*<property id="3" value="0"\/>/.test(XML), 'its header unfocusable');
+    ['35', '39'].forEach((id) => assert(new RegExp(`id="${id}" type="dropDownMenu" widget="LT_DropDownMenu_1Row_2Col3070">\\s*<property id="2" value="1"\\/>\\s*<property id="3" value="3"\\/>`).test(XML), `drop-down ${id}`));
+    ['en_GB', 'en_US', 'de_DE'].forEach((l) => {
+        const t = JSON.parse(fs.readFileSync(path.join(PKG, `rhmiData/variantGroups/Common/texts/${l}.json`), 'utf8'));
+        assert(t.SID_AUTO_EE_TITLE, `${l}: the Easy exit title`);
+    });
     assert(/id="23" type="dropDownMenu" widget="LT_DropDownMenu_1Row_2Col3070">\s*<property id="2" value="1"\/>\s*<property id="3" value="3"\/>/.test(XML),
         'acceleration: the native drop-down (as in Waze on cluster), visible and focusable');
     const dd = c.components['23'];
@@ -60,7 +90,7 @@ function staticChecks() {
     assert.strictEqual(pkg.name, MANIFEST.id);
     assert.strictEqual(pkg.version, MANIFEST.version);
     manifestChecks(pkg);
-    ok('UI description: master checkbox and its hidden status row first, then header, roller checkbox, status line, "Volume acceleration" drop-down (Off/Low/Medium); entry point "Automations" with icon');
+    ok('UI description: master checkbox and its hidden status row first, the "Easy exit" button (its page: title, "Driver seat", status), then header, roller checkbox, status line, "Volume acceleration" drop-down (Off/Low/Medium); entry point "Automations" with icon');
 }
 
 /* OnlineApp.start() (oap-sdk 4.20.2, the unit's donor) builds these proxies
@@ -379,6 +409,129 @@ async function main() {
     assert.deepStrictEqual([refused.ok, refused.error], [false, 'master off']);
     assert(sdk.logs.some((l) => /master off/.test(l)));
     ok('a feature set while master is off is refused "master off" and logged; the page is unchanged');
+
+    // 10. the Easy exit page
+    const eeButton = sdk.byName.autoEasyExit;
+    const eeOn = sdk.byName.autoEeOn;
+    const eeStatus = sdk.byName.autoEeStatus;
+    be2.push({ enabled: true, status: 'active' }, { enabled: true, hookLoaded: true, restartNeeded: false });
+    await until('older backend: easy exit greyed', () => master.checked() && !eeOn.enabled &&
+        eeStatus.visible && eeStatus.text() === 'Needs a newer Automations service');
+    ok('a backend without easyExit (older): "Driver seat" greyed, "Needs a newer Automations service"');
+    eeButton.press();
+    await until('easy exit page opened', () => sdk.rhmi.openedStates.indexOf('ST_OnlineApps_AutomationsEasyExit') >= 0);
+    ok('"Easy exit" on the main page opens the Easy exit page');
+    be2.pushFeature('easyExit', { enabled: false, status: 'off', detail: '' });
+    await until('easy exit off', () => eeOn.enabled && !eeOn.checked() && !eeStatus.visible);
+    await wait(450);
+    eeOn.press();
+    await until('easyExit set', () => be2.received.some((l) => /"feature":"easyExit"/.test(l)));
+    const eset = JSON.parse(be2.received.filter((l) => /"feature":"easyExit"/.test(l))[0]);
+    assert.deepStrictEqual([eset.cmd, eset.feature, eset.enabled, typeof eset.id], ['set', 'easyExit', true, 'number']);
+    await until('starting', () => eeOn.checked() && eeStatus.visible && eeStatus.text() === 'Starting…');
+    ok(`"Driver seat" sends ${JSON.stringify(eset)}; the pushed state ticks it, "Starting…"`);
+    const eeCases = [['ready', 'Ready'], ['exiting', 'Moving out'], ['out', 'Out'], ['returning', 'Returning'], ['error', 'Not working'],
+        ['blocked', 'Blocked: rear passenger', 'rear passenger'], ['out', 'Out, stopped: rear passenger', 'rear passenger'],
+        ['out', 'Out, returns at the next standstill', 'returns at the next standstill'],
+        ['fault', 'Fault: session: no answer', 'session: no answer'], ['fault', 'Fault', '']];
+    for (const [st, text, detail] of eeCases) {
+        be2.pushFeature('easyExit', { enabled: true, status: st, detail: detail || '' });
+        await until(`easy exit ${st}`, () => eeOn.enabled && eeOn.checked() && eeStatus.visible && eeStatus.text() === text);
+    }
+    ok('easy exit states: ready "Ready", exiting "Moving out", out "Out", returning "Returning", error "Not working", ' +
+        'blocked "Blocked: rear passenger", out after a rear buckle "Out, stopped: rear passenger", out with the rest ' +
+        'held "Out, returns at the next standstill", fault "Fault: <reason>"');
+    be2.pushFeature('easyExit', { enabled: true, status: 'comfort', detail: '' });
+    await until('easy exit comfort, on', () => eeOn.enabled && eeOn.checked() && eeStatus.visible &&
+        eeStatus.text() === 'Disabled: Comfort\'s easy exit is on');
+    be2.pushFeature('easyExit', { enabled: false, status: 'comfort', detail: '' });
+    await until('easy exit comfort, off', () => eeOn.enabled && !eeOn.checked() && eeStatus.visible &&
+        eeStatus.text() === 'Comfort\'s easy exit is on');
+    ok('Comfort\'s easy exit on: "Disabled: Comfort\'s easy exit is on" while ours is on; switched off, the line ' +
+        'still says why switching it on is refused');
+    be2.pushFeature('easyExit', { enabled: true, status: 'ready', detail: '' });
+    be2.pushFeature('easyExit', { status: 'master-off' });
+    be2.push({ status: 'master-off' }, { enabled: false, hookLoaded: true, restartNeeded: false });
+    await until('easy exit master off', () => !eeOn.enabled && eeOn.checked() && eeStatus.text() === 'Automations are off');
+    ok('master off: "Driver seat" greyed with its kept tick, "Automations are off"');
+    const nGet = be2.received.filter((l) => /"cmd":"get"/.test(l)).length;
+    sdk.byName.ST_OnlineApps_AutomationsEasyExit.emit('visible', { visible: true });
+    await until('get on show', () => be2.received.filter((l) => /"cmd":"get"/.test(l)).length === nGet + 1);
+    ok('showing the Easy exit page sends get');
+
+    // 11. the exit position rows (Fixed / Automatic)
+    const eeMode = sdk.byName.autoEeMode;
+    const eeSave = sdk.byName.autoEeSave;
+    const eeSaved = sdk.byName.autoEeSaved;
+    const eeAll = sdk.byName.autoEeAllAxes;
+    const eeBack = sdk.byName.autoEeMoveBack;
+    be2.push({ enabled: true, status: 'active' }, { enabled: true, hookLoaded: true, restartNeeded: false });
+    be2.pushFeature('easyExit', { enabled: true, status: 'ready' });
+    await until('older backend: exit rows greyed', () => eeOn.enabled && !eeMode.enabled && !eeSave.enabled && !eeAll.enabled && !eeBack.enabled);
+    ok('a backend without the exit position settings: its rows are greyed');
+    const eeRear = sdk.byName.autoEeRearBlock;
+    await until('older backend: rear row greyed', () => !eeRear.enabled);
+    be2.pushFeature('easyExit', { rearBlock: true });
+    await until('rear row on', () => eeRear.enabled && eeRear.checked());
+    await wait(450);
+    eeRear.press();
+    await until('rearBlock sent', () => be2.received.some((l) => /"rearBlock":false/.test(l)));
+    const rset = JSON.parse(be2.received.filter((l) => /"rearBlock"/.test(l))[0]);
+    assert.deepStrictEqual([rset.cmd, rset.feature, rset.rearBlock, rset.enabled], ['set', 'easyExit', false, undefined]);
+    await until('rear row off', () => eeRear.enabled && !eeRear.checked());
+    ok(`"Disabled with rear passengers": greyed for a backend without it, ticked when on; a press sends ${JSON.stringify(rset)}`);
+    const eeRet = sdk.byName.autoEeReturnIfMoved;
+    await until('older backend: return row greyed', () => !eeRet.enabled);
+    be2.pushFeature('easyExit', { returnIfMoved: true });
+    await until('return row on', () => eeRet.enabled && eeRet.checked());
+    await wait(450);
+    eeRet.press();
+    await until('returnIfMoved sent', () => be2.received.some((l) => /"returnIfMoved":false/.test(l)));
+    const riset = JSON.parse(be2.received.filter((l) => /"returnIfMoved"/.test(l))[0]);
+    assert.deepStrictEqual([riset.cmd, riset.feature, riset.returnIfMoved, riset.enabled], ['set', 'easyExit', false, undefined]);
+    await until('return row off', () => eeRet.enabled && !eeRet.checked());
+    ok(`"Return even if the seat was moved": greyed for a backend without it, ticked when on; a press sends ${JSON.stringify(riset)}`);
+    be2.pushFeature('easyExit', { exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null });
+    await until('automatic', () => eeMode.enabled && eeMode.shown() === 'Exit position: Automatic' && eeBack.enabled &&
+        eeBack.shown() === 'Seat moves back: Medium' && !eeSave.enabled && !eeAll.enabled && !eeSaved.visible);
+    ok('Automatic: "Seat moves back" usable (Medium shown); Save current position and Save all axes greyed');
+    await wait(450);
+    eeBack.pick(2);
+    await until('moveBack sent', () => be2.received.some((l) => /"moveBack"/.test(l)));
+    const bset = JSON.parse(be2.received.filter((l) => /"moveBack"/.test(l))[0]);
+    assert.deepStrictEqual([bset.cmd, bset.feature, bset.moveBack, bset.enabled], ['set', 'easyExit', 'max', undefined]);
+    await until('Max shown', () => eeBack.shown() === 'Seat moves back: Max');
+    ok(`picking Max sends ${JSON.stringify(bset)}`);
+    await wait(450);
+    eeMode.pick(0);
+    await until('exitMode sent', () => be2.received.some((l) => /"exitMode":"fixed"/.test(l)));
+    await until('fixed', () => eeMode.shown() === 'Exit position: Fixed' && !eeBack.enabled && eeSave.enabled && eeAll.enabled &&
+        eeSaved.visible && eeSaved.text() === 'No exit position saved');
+    ok('Fixed: Save current position and Save all axes usable, "No exit position saved"; Seat moves back greyed');
+    await wait(450);
+    eeSave.press();
+    await until('save sent', () => be2.received.some((l) => /"saveExitPosition"/.test(l)));
+    assert.strictEqual(JSON.parse(be2.received.filter((l) => /"saveExitPosition"/.test(l))[0]).cmd, 'saveExitPosition');
+    await until('saved', () => eeSaved.text() === 'Exit position saved: fore-aft and height');
+    ok('Save current position sends {"cmd":"saveExitPosition"}; the saved position shows "Exit position saved: fore-aft and height"');
+    await wait(450);
+    eeAll.press();
+    await until('saveAllAxes sent', () => be2.received.some((l) => /"saveAllAxes":true/.test(l)));
+    await until('all ticked', () => eeAll.checked());
+    await wait(450);
+    eeSave.press();
+    await until('all saved', () => eeSaved.text() === 'Exit position saved: all axes');
+    ok('Save all axes sends saveAllAxes true; saving then stores all axes');
+    be2.refuseSave = 'the seat is moving';
+    await wait(450);
+    eeSave.press();
+    await until('refused shown', () => eeSaved.text() === 'Not saved: the seat is moving');
+    ok('a refused save shows "Not saved: <why>"');
+    be2.pushFeature('easyExit', { status: 'master-off' });
+    be2.push({ status: 'master-off' }, { enabled: false, hookLoaded: true, restartNeeded: false });
+    await until('rows greyed, master off', () => !eeMode.enabled && !eeSave.enabled && !eeAll.enabled && !eeBack.enabled &&
+        !eeRear.enabled && !eeRet.enabled);
+    ok('master off: every exit position row, "Disabled with rear passengers" and "Return even if the seat was moved" greyed');
 
     // 9. tile tap opens the page; shutdown closes the socket and exits
     const app = sdk.holder.app;

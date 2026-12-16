@@ -7,7 +7,7 @@
 #
 #   $1  seconds with the helper running (default 180)    $2  seconds after it stops (default 90); each at most 600
 #   $3  the helper's acceleration: off (default, exactly the clicks, as on visit 4), low or medium
-#       (native/roller-remap/src/accel.h), e.g. hu 'sh -s 120 30 medium' < …
+#       (native/automations/src/accel.h), e.g. hu 'sh -s 120 30 medium' < …
 #
 # Needs the hand install (install.js) and a head-unit restart since, so the HMI has the hook. Without the hook the
 # helper still runs and the roller stays stock (the line "hook NOT in the HMI" says so).

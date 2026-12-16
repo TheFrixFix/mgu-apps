@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # helper_test: the helper against a fake AudioManager, all on the car's libvsomeip3 (in the build container).
-# Usage (from roller-remap/, via `make test`): test/helper_test.sh BUILD_DIR
+# Usage (from native/automations/, via `make test`): test/helper_test.sh BUILD_DIR
 set -u
 B=${1:-build}
 T=$(mktemp -d /tmp/rr-helper.XXXXXX)

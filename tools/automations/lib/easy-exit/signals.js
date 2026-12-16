@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Easy exit: the car's signals, decoded from the helper's event lines into what the state machine needs. Pure.
+// Layouts from the workspace car-docs/vehicle-signals.md (car-tested). Node 8 compatible.
+//
+// The car part of the core's state: { cond, gear, gearAt, speedKmh, speedAt, brake, beltDR, beltRL, doorDR,
+// remoteStart } (null while unheard; times are the monotonic ms they were heard at). beltRL: the rear-left belt,
+// behind the driver (0 unbuckled, 1 buckled, car-tested on all four seats; 2 no seat fitted).
+//
+// Edges (what the state machine reacts to): switched-off, switched-on (into ready to drive or driving from any
+// other heard condition: a condition first heard as on is no edge; remote: true while the remote start is active
+// or not heard yet, D28), buckled (the driver's belt from heard unbuckled to buckled: a belt first heard buckled is
+// no edge), door-opened (the driver's door heard open, after anything else). Remote start: the car's "remote start active"
+// (statusEngineRunParkFunction, byte 5 of the park functions = 2); the condition stays standby during one.
+'use strict';
+
+const P = require('./protocol');
+
+// VehicleCondition, byte 5 (byte 0 usually repeats it, but a standby sample had 00 there).
+const COND = { READY: 0x08, DRIVING: 0x0a, ENDING: 0x0c, RESIDING: 0x05, STANDBY: 0x03 };
+const GEAR_P = 3;
+const STANDING_KMH = 0.5;
+const GEAR_FRESH_MS = 2000;   // the car repeats the gear every ~0.5-0.7 s (at most 1.05 s seen)
+
+const BELT_BUCKLED = 1;
+const BELT_UNBUCKLED = 0;
+const ALIVE_UNAVAILABLE = 15;
+const REMOTE_START_ACTIVE = 2;
+
+function init() {
+  return { cond: null, gear: null, gearAt: null, speedKmh: null, speedAt: null, brake: null, beltDR: null, beltRL: null,
+    doorDR: null, remoteStart: null };
+}
+
+function isOn(cond) { return cond === COND.READY || cond === COND.DRIVING; }
+
+// The belts message's CRC over bytes 1-6 (workspace car-docs/vehicle-signals.md, from our own probe).
+function crc3530(b) {
+  let c = 0;
+  for (let i = 1; i < b.length; i++) { c ^= b[i]; for (let k = 0; k < 8; k++) c = ((c << 1) & 255) ^ ((c & 128) ? 0x1d : 0); }
+  return c ^ 0x21;
+}
+
+// One event { key, hex } at time now -> the edges it makes: [{ type: 'switched-off' }, ...]. Updates car.
+// Events often arrive twice: everything here is a level, or an edge of one.
+function onEvent(car, ev, now) {
+  const b = P.bytes(ev.hex);
+  const edges = [];
+  if (ev.key === P.EV.cond && b.length >= 6) {
+    const prev = car.cond;
+    car.cond = b[5];
+    // D4/D24: from ready-to-drive or driving to ending or residing; auto start/stop stays driving
+    if ((prev === COND.READY || prev === COND.DRIVING) && (car.cond === COND.ENDING || car.cond === COND.RESIDING)) {
+      edges.push({ type: 'switched-off' });
+    }
+    if (prev !== null && !isOn(prev) && isOn(car.cond)) edges.push({ type: 'switched-on', remote: car.remoteStart !== false });
+  } else if (ev.key === P.EV.gear && b.length >= 1) {
+    car.gear = b[0];
+    car.gearAt = now;
+  } else if (ev.key === P.EV.speed && b.length >= 2) {
+    const raw = (b[0] << 8) | b[1];
+    car.speedKmh = raw === 0xffff ? null : raw / 64;
+    car.speedAt = now;
+  } else if (ev.key === P.EV.brake && b.length >= 1) {
+    car.brake = b[0];
+  } else if (ev.key === P.EV.belt && b.length >= 7) {
+    // a bad CRC or an unavailable alive counter: the belt is unknown
+    const ok = crc3530(b) === b[0] && (b[1] & 15) !== ALIVE_UNAVAILABLE;
+    const prev = car.beltDR;
+    car.beltDR = ok ? b[2] & 3 : null;
+    car.beltRL = ok ? b[4] & 3 : null;
+    if (prev === BELT_UNBUCKLED && car.beltDR === BELT_BUCKLED) edges.push({ type: 'buckled' });
+  } else if (ev.key === P.EV.door && b.length >= 3) {
+    const prev = car.doorDR;
+    car.doorDR = b[2] === 0 ? 'shut' : b[2] === 1 ? 'open' : null;
+    if (prev !== 'open' && car.doorDR === 'open') edges.push({ type: 'door-opened' });
+  } else if (ev.key === P.EV.remote && b.length >= 6) {
+    car.remoteStart = b[5] === REMOTE_START_ACTIVE;
+  }
+  return edges;
+}
+
+// Standing (spec D7, D15, D29): the last speed heard under 0.5 km/h (no age limit: the car sends nothing while it
+// stands, after one final 0), and on an automatic gear P heard within GEAR_FRESH_MS. A car that has never reported
+// P (a manual, or one that reports gears but never P) stands on the speed alone (D29: the parking brake is not
+// used). Unheard means not standing; engine speed is never asked.
+// automatic: the car has ever reported P (the core remembers it).
+function standing(car, now, automatic) {
+  if (car.speedKmh === null || !(car.speedKmh < STANDING_KMH)) return false;
+  if (!automatic) return true;
+  return car.gear === GEAR_P && car.gearAt !== null && now - car.gearAt <= GEAR_FRESH_MS;
+}
+
+// When standing() turns false by itself (the gear P heard last goes stale), or Infinity.
+function staleAt(car, automatic) {
+  return automatic && car.gearAt !== null ? car.gearAt + GEAR_FRESH_MS + 1 : Infinity;
+}
+
+function doorShut(car) { return car.doorDR === 'shut'; }
+
+// Ready to drive or driving, as last heard.
+function switchedOn(car) { return isOn(car.cond); }
+
+// A rear passenger behind the driver (spec D18, D26, D30): the rear-left belt heard buckled (1). Not heard (since
+// the start or a wake, or a bad CRC), unbuckled (0), no seat fitted (2; workspace car-docs/vehicle-signals.md) or the
+// undefined 3 is no rear passenger. One who isn't belted can't be seen (this car has no rear occupancy sensor).
+function rearLeftBuckled(car) { return car.beltRL === BELT_BUCKLED; }
+
+module.exports = { init: init, onEvent: onEvent, standing: standing, staleAt: staleAt, doorShut: doorShut, switchedOn: switchedOn, rearLeftBuckled: rearLeftBuckled, COND: COND, GEAR_P: GEAR_P };
