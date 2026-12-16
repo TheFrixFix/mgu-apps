@@ -2136,6 +2136,181 @@ test('after a sleep or a helper restart the held switch is unknown again: an old
   assert.strictEqual(r.status, 'ready');
 });
 
+// --- memory 1 resets the remembered sitting position (ticket 16) ------------------------------------------------
+
+// A return that lands 3 counts short of the sitting position (the core assumes a coast of 9, the car coasts 6).
+function shortReturn(seatSLV, opts) {
+  const o = opts || {};
+  const car = { coastCounts: 6, quiet: o.quiet || [],
+    car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 0, doorDR: 0 } };
+  if (seatSLV !== undefined) car.seat = { SLV: seatSLV };
+  const h = new Harness({ core: { saved: { automatic: true }, motion: { coastCounts: 9 } }, settings: o.settings, car: car });
+  h.run(1000);
+  switchOffAt(h, 1500);
+  h.run(10000);
+  h.at(12000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(22000);
+  return h;
+}
+
+test('memory 1: a return lands 3 counts short, memory 1 moves the seat 2 counts from the landing: the next exit ' +
+  'takes the new place and the return aims there', () => {
+  const h = shortReturn();
+  assert.strictEqual(h.status, 'ready');
+  assert.strictEqual(h.seat().SLV, 32997, '3 short of 33000: ' + h.seat().SLV);
+  assert.deepStrictEqual(h.state.returned, { sitting: { SLV: 33000 }, pos: { SLV: 32997 } });
+  seatPress(h, 'seatMem1', 23000, 200);
+  h.at(23000, () => h.car.driveTo('SLV', 32995, h.t));       // memory 1, 2 counts from the landing
+  h.run(25000);
+  assert.strictEqual(h.seat().SLV, 32995, 'memory 1 put the seat at 32995: ' + h.seat().SLV);
+  assert.strictEqual(h.state.returned, null, 'the remembered sitting position is dropped');
+  h.at(26000, () => h.car.set({ cond: DRIVING }, h.t));
+  h.run(27000);
+  switchOffAt(h, 27000);
+  h.run(35000);
+  assert.strictEqual(h.status, 'out');
+  assert.strictEqual(h.state.sitting.SLV, 32995, 'the exit takes the seat\'s real position');
+  assert.strictEqual(h.persists[h.persists.length - 1].value.sitting.SLV, 32995, 'and persists it');
+  h.at(36000, () => h.car.set({ beltDR: 0 }, h.t));
+  h.at(37000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(48000);
+  assert.ok(h.logs.some((l) => /move SLV \d+ -> 32995$/.test(l)), 'the return aims at 32995: ' + h.logs.join('\n'));
+  assert.strictEqual(h.status, 'ready');
+});
+
+test('visit 7 M9-M11: sitting 33090, a return lands 33087, memory 1 puts the seat at 33085 twice in a row; the ' +
+  'next returns aim at 33085 both times', () => {
+  const h = shortReturn(33090);
+  assert.strictEqual(h.seat().SLV, 33087, 'M9 ended 3 short: ' + h.seat().SLV);
+  function memory1To33085(t) {
+    seatPress(h, 'seatMem1', t, 200);
+    h.at(t, () => h.car.driveTo('SLV', 33085, h.t));
+  }
+  memory1To33085(23000);
+  h.at(24000, () => h.car.set({ cond: DRIVING }, h.t));
+  h.run(25000);
+  assert.strictEqual(h.seat().SLV, 33085, 'memory 1 put the seat at 33085');
+  switchOffAt(h, 25000);
+  h.run(33000);
+  assert.strictEqual(h.status, 'out');
+  assert.strictEqual(h.state.sitting.SLV, 33085, 'M10 exit sitting');
+  h.at(34000, () => h.car.set({ beltDR: 0 }, h.t));
+  h.at(35000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(46000);
+  assert.strictEqual(h.status, 'ready');
+  near(h, 'SLV', 33085, 'M10 return');
+  memory1To33085(47000);
+  h.at(48000, () => h.car.set({ cond: DRIVING }, h.t));
+  h.run(49000);
+  assert.strictEqual(h.seat().SLV, 33085, 'memory 1 put the seat at 33085 again');
+  switchOffAt(h, 49000);
+  h.run(57000);
+  assert.strictEqual(h.status, 'out');
+  assert.strictEqual(h.state.sitting.SLV, 33085, 'M11 exit sitting');
+  h.at(58000, () => h.car.set({ beltDR: 0 }, h.t));
+  h.at(59000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(70000);
+  assert.strictEqual(h.status, 'ready');
+  const aims = h.logs.filter((l) => /move SLV \d+ -> 33085$/.test(l));
+  assert.strictEqual(aims.length, 2, 'aimed at 33085 both times: ' +
+    h.logs.filter((l) => /move SLV/.test(l)).join('\n'));
+});
+
+test('memory 1 first heard held (no edge) also drops the remembered sitting position', () => {
+  const h = shortReturn(undefined, { quiet: ['seat'] });
+  assert.strictEqual(h.seat().SLV, 32997);
+  assert.ok(h.state.returned, 'remembered after the short return');
+  const seatLine = (mem1) => 'ev 0xb512 0x8017 00' + '0000000000000000' + (mem1 ? '01' : '00') + '0101010101';
+  h.at(23000, () => h.car.driveTo('SLV', 32995, h.t));
+  h.at(23000, () => h.input({ kind: 'line', line: seatLine(true) }));
+  h.run(23500);
+  assert.strictEqual(h.state.returned, null, 'dropped when first heard held');
+  h.at(23600, () => h.input({ kind: 'line', line: seatLine(false) }));
+  h.at(24000, () => h.car.set({ cond: DRIVING }, h.t));
+  h.run(25000);
+  switchOffAt(h, 25000);
+  h.run(33000);
+  assert.strictEqual(h.status, 'out');
+  assert.strictEqual(h.state.sitting.SLV, 32995, 'the next exit takes 32995');
+});
+
+test('a memory 1 press during an exit keeps that exit\'s true sitting position (after its first read) and drops ' +
+  'the memory for later exits', () => {
+  const h = shortReturn();
+  assert.strictEqual(h.seat().SLV, 32997);
+  assert.ok(h.state.returned, 'remembered after the short return');
+  h.at(23000, () => h.car.set({ cond: DRIVING }, h.t));
+  h.run(25000);
+  switchOffAt(h, 25000);
+  seatPress(h, 'seatMem1', 27000, 200);       // mid-exit, after the first read (the move starts ~25.4 s)
+  h.run(34000);
+  assert.ok(h.logs.some((l) => /the seat switch: stop/.test(l)), h.logs.join('\n'));
+  assert.strictEqual(h.status, 'out');
+  assert.strictEqual(h.state.sitting.SLV, 33000, 'the exit kept the true sitting position');
+  assert.strictEqual(h.persists[h.persists.length - 1].value.sitting.SLV, 33000, 'and persisted it');
+  assert.strictEqual(h.state.returned, null, 'but the memory is dropped for later exits');
+});
+
+test('a fore-aft switch press without seat movement does not drop the remembered sitting position', () => {
+  const h = shortReturn();
+  assert.strictEqual(h.seat().SLV, 32997);
+  seatPress(h, 'seatFA', 23000, 200);
+  h.run(24000);
+  assert.strictEqual(h.seat().SLV, 32997, 'the seat stayed at the landing');
+  assert.ok(h.state.returned, 'still remembered');
+  h.at(24000, () => h.car.set({ cond: DRIVING }, h.t));
+  h.run(25000);
+  switchOffAt(h, 25000);
+  h.run(33000);
+  assert.strictEqual(h.status, 'out');
+  assert.strictEqual(h.state.sitting.SLV, 33000, 'the original sitting position is kept');
+  assert.strictEqual(h.persists[h.persists.length - 1].value.sitting.SLV, 33000, 'and persisted');
+});
+
+test('a memory 1 press during a return drops any remembered sitting position and never sets one (returnIfMoved ' +
+  'on and off)', () => {
+  [true, false].forEach((on) => {
+    const h = shortReturn(undefined, { settings: { returnIfMoved: on } });
+    assert.strictEqual(h.seat().SLV, 32997);
+    assert.ok(h.state.returned, String(on) + ': remembered before the press');
+    h.at(23000, () => h.car.set({ cond: DRIVING }, h.t));
+    h.run(25000);
+    switchOffAt(h, 25000);
+    h.run(33000);
+    assert.strictEqual(h.status, 'out', String(on));
+    h.at(34000, () => h.car.set({ beltDR: 0 }, h.t));
+    h.at(35000, () => h.car.set({ beltDR: 1 }, h.t));
+    seatPress(h, 'seatMem1', 36500, 200);     // mid-return
+    h.run(48000);
+    assert.ok(h.logs.some((l) => /the seat switch: stop/.test(l)), String(on) + ': ' + h.logs.join('\n'));
+    assert.strictEqual(h.state.returned, null, String(on) + ': no remembered sitting position after the press');
+    assert.strictEqual(h.status, on ? 'out' : 'ready', String(on));
+  });
+});
+
+test('a memory 1 press after a return\'s motors were confirmed stopped, while the session closes, leaves no ' +
+  'remembered sitting position', () => {
+  const h = shortReturn();
+  assert.strictEqual(h.seat().SLV, 32997);
+  assert.ok(h.state.returned, 'remembered after the first short return');
+  h.at(23000, () => h.car.set({ cond: DRIVING }, h.t));
+  h.run(25000);
+  switchOffAt(h, 25000);
+  h.run(33000);
+  h.at(34000, () => h.car.set({ beltDR: 0 }, h.t));
+  h.at(35000, () => h.car.set({ beltDR: 1 }, h.t));
+  let t = 35000;
+  while (t < 50000 && !(h.state.motion && h.state.motion.phase === 'close')) h.run(t += 10);
+  assert.ok(h.state.motion && h.state.motion.phase === 'close', 'the session is closing: ' + h.logs.join('\n'));
+  const at = h.t;
+  h.car.set({ seatMem1: true }, h.t);
+  h.at(at + 300, (hh) => hh.car.set({ seatMem1: false }, hh.t));
+  h.run(60000);
+  assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+  assert.strictEqual(h.state.sitting, null);
+  assert.strictEqual(h.state.returned, null, 'no remembered sitting position');
+});
+
 let passed = 0;
 let failed = 0;
 const only = process.argv[2];

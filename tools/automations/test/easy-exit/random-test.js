@@ -296,10 +296,12 @@ const INVARIANTS = [
   },
   {
     // The sitting position remembered across trips changes only when a return finishes, and is the
-    // true sitting position that return was going to, with where the seat really stopped
+    // true sitting position that return was going to, with where the seat really stopped (a memory 1 press drops
+    // it, checked by its own invariant below)
     name: 'the sitting memory is set only by a finished return',
     step(run, input, before, r) {
       if (JSON.stringify(r.state.returned) === JSON.stringify(before.returned)) return;
+      if (r.state.returned === null) return;
       assert.strictEqual(before.phase, 'returning', 'sitting memory changed outside a return: ' + before.phase);
       assert.ok(before.sitting, 'a sitting position to remember');
       assert.ok(r.state.returned && r.state.returned.sitting && r.state.returned.pos, 'both remembered positions');
@@ -308,6 +310,24 @@ const INVARIANTS = [
         'the stopped position covers the sitting axes');
       assert.strictEqual(r.state.phase, 'idle', 'set by a return that finished');
       assert.strictEqual(r.state.sitting, null, 'set as the sitting position is used up');
+    },
+  },
+  {
+    // ticket 16: memory 1 held drops the remembered sitting position; during an exit it waits until that exit ends so
+    // the exit's own sitting position still uses it
+    name: 'memory 1 drops the remembered sitting position (at once, or at the end of an exit)',
+    step(run, input, before, r) {
+      const msg = input.kind === 'line' ? P.parseLine(input.line) : null;
+      const b = msg && msg.type === 'ev' && msg.key === P.EV.seat ? P.bytes(msg.hex) : null;
+      const mem1 = !!(b && b.length >= 15 && b[9] === 0x01);
+      if (mem1) {
+        if (before.motion && before.moving === 'exit' && !before.sitting) run.memDropPending = true;
+        else assert.strictEqual(r.state.returned, null, 'the remembered sitting position was not dropped on memory 1');
+      }
+      if (run.memDropPending && before.motion && before.moving === 'exit' && !r.state.motion) {
+        assert.strictEqual(r.state.returned, null, 'the remembered sitting position was not dropped after the exit');
+        run.memDropPending = false;
+      }
     },
   },
 ];
@@ -529,7 +549,8 @@ function makeRun(seed) {
     moves: [], rearBlock: exit.rearBlock !== false, rlHeard: null, rlShift: 0, rearReturns: 0, jobsSeen: 0, faults: 0, silent: silent,
     notStandingSince: null, disabledSince: null, disabledMoves: 0, stopHeard: null, failingStops: 0,
     stopsOnPurpose: [], rearMemory: false, rearCond: null, rearWallShift: 0,
-    seatFA: null, seatMem1: null, seatWallShift: 0, seatPressed: false, seatPressAt: null, seatPresses: 0 };
+    seatFA: null, seatMem1: null, seatWallShift: 0, seatPressed: false, seatPressAt: null, seatPresses: 0,
+    memDropPending: false };
   run.truth = () => {
     const c = h.car.c;
     // D29: a car the backend has never seen in P stands on the speed alone

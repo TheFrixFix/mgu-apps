@@ -50,8 +50,12 @@
 // that rest like the driver's door opening, even while driving and as a held level: Out keeps the sitting
 // position (Idle drops it with "Return even if the seat was moved" off) until the next return event. A press after
 // a return's motors were confirmed stopped, while only the session is being closed, ends as a finished return
-// (Idle, sitting position dropped) in both settings, without remembering it in `returned`. A failed move is tried again
-// at once, where it could start now (a stop heard while it was failing ends it instead); three in a row put it into
+// (Idle, sitting position dropped) in both settings, without remembering it in `returned`. Memory 1 heard held
+// (also first heard held) drops the remembered sitting position from the last return so the next exit takes the
+// seat's real position; during an exit whose sitting position has not been read yet the drop waits until that exit
+// ends, so the exit's own sitting position still uses it, and a press during a return never leaves it set.
+// A failed move is tried again at once, where it could start now (a stop heard while it was failing ends it
+// instead); three in a row put it into
 // Fault until the next switch-on (D25). A rear-left belt heard buckled also blocks the exit until the next
 // switch-on after the car was switched off (D32); the return's rearward check keeps to the belt's value now (D31).
 // Persisted (D27, D15, D32): { automatic, rearBelt, sitting, out } when the exit finishes (or stops, or ends in
@@ -139,6 +143,7 @@ function init(opts) {
     sitting: saved.sitting,  // where the driver sat, kept from the exit until the return
     returned: null,          // the last return that finished: { sitting: the true sitting position it returned to,
                              // pos: where the seat really stopped }; not persisted
+    returnedDrop: false,     // memory 1 was heard held during an exit: its `returned` is dropped once that exit ends
     out: saved.out,          // where the exit left the seat
     blocked: '',             // why the last switch-off moved nothing or its exit stopped (the rear passenger
                              // block), until the next switch-off, a switch-on or the return
@@ -246,6 +251,20 @@ function seatSwitchCheck(s, ctx) {
   }
 }
 
+// Ticket 16: memory 1 moves the seat without easy exit, so the last return's remembered sitting position is stale.
+// Drop it; during an exit that has not read its sitting position yet the drop waits for the exit's end (moveDone),
+// where the old memory still applies to that exit (the press came after its first read).
+function memory1Held(s, ctx) {
+  if (!s.returned) return;
+  if (s.motion && s.moving === 'exit' && !s.sitting) {
+    s.returnedDrop = true;
+    return;
+  }
+  ctx.log('memory 1 pressed: the remembered sitting position is dropped');
+  s.returned = null;
+  s.returnedDrop = false;
+}
+
 // The standing check while a move runs (D13, D17): the exit stops when the car no longer stands; the return goes
 // on, but never rearward (motion.js holds the rearward fore-aft drive and STOPs it if it runs).
 function guard(s, ctx) {
@@ -330,6 +349,7 @@ function onLine(s, ctx, line) {
       ctx.log('the rear-left belt was heard buckled: remembered until the next switch-on');
       save(s);
     }
+    if (msg.key === P.EV.seat && s.car.seatMem1 === true) memory1Held(s, ctx);
     guard(s, ctx);
     edges.forEach((e) => onEdge(s, ctx, e));
     rearCheck(s, ctx);
@@ -603,6 +623,11 @@ function moveDone(s, ctx, r) {
       const t = s.exitTargets[a];
       if (t && t.by !== undefined && r.from[a] !== undefined) s.exitTargets[a] = { to: r.from[a] + t.by };
     });
+  }
+  // ticket 16: memory 1 heard during this exit, deferred so its own sitting position above still used `returned`
+  if (s.returnedDrop) {
+    s.returned = null;
+    s.returnedDrop = false;
   }
   if (s.sitting && r.from.SLV !== undefined) s.out = Object.assign({}, s.out, r.pos);
   if (s.phase === 'exiting' && failed) {
