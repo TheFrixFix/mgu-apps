@@ -544,7 +544,7 @@ function moveDone(s, ctx, r) {
       // Out -> Idle (D14, D22): moved while out, "return even if the seat was moved" off
       ctx.log('the seat was moved while out, "return even if the seat was moved" off: stays');
       dropSitting(s, ctx);
-    } else if (r.switched && r.ok) {
+    } else if (r.switched && r.ok && !r.held.length) {
       // The switch came after the motors were confirmed stopped, while only the session was being closed: the
       // return has finished, so it ends Idle with the sitting position dropped in both settings (Out would let the
       // next switch-on move the seat over the driver's own adjustment). It is not remembered for drift (the driver

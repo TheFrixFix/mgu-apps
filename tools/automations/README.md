@@ -266,7 +266,7 @@ times against a simulated car (`test/easy-exit/`):
   subscribes to (its header has the timeline);
 - `fixtures/visit2-drive.tsv`: the visit-2 drive: condition, gear, speed (thinned above 2 km/h),
   parking brake and doors (its header has the timeline);
-- `core-test.js`: the tests (105), among them the spec's state machine table as a state x event matrix and the seat
+- `core-test.js`: the tests (106), among them the spec's state machine table as a state x event matrix and the seat
   switch signal tests (taps, held in/against the drive direction, memory 1, held at move starts, a press cancelling
   the rest of a return, the last phase of a return, failing moves, never-captured values, optional subscription,
   sleep/helper restart); the STOP

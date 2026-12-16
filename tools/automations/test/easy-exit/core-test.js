@@ -2033,6 +2033,26 @@ test('a press in the last phase of a return, after its motors were confirmed sto
   });
 });
 
+test('a press while the session closes after a return whose rearward rest was held: not a finished return, Out with ' +
+  'the sitting position kept and nothing resumed', () => {
+  const h = outReady();
+  // the seat moved forward while out, so the return needs a rearward drive, which waits while the car rolls
+  h.at(15000, () => h.car.seatSwitch('SLV', 1, h.t, 9000));
+  h.at(25000, () => h.car.set({ cond: READY }, h.t));
+  h.at(25050, () => h.car.set({ gear: D, speedKmh: 8 }, h.t));
+  let t = 25050;
+  while (t < 30000 && !(h.state.motion && h.state.motion.phase === 'close')) h.run(t += 10);
+  assert.ok(h.state.motion && h.state.motion.phase === 'close', 'the session is closing: ' + h.logs.join('\n'));
+  assert.strictEqual(h.state.motion.axes.SLV.held, true, 'the rearward rest is held');
+  h.car.set({ seatFA: true }, h.t);
+  h.at(t + 300, () => h.car.set({ seatFA: false }, h.t));
+  h.at(35000, () => h.car.set({ gear: P, speedKmh: 0 }, h.t));
+  h.run(50000);
+  assert.strictEqual(h.status, 'out', h.logs.join('\n'));
+  assert.strictEqual(h.state.sitting.SLV, 33000, 'sitting kept');
+  assert.ok(jobsSent(h).every((j) => j.t < 25000), 'nothing moved: ' + JSON.stringify(jobsSent(h)));
+});
+
 test('a press of the switch signal during a failing move stops it without a retry or a Fault count, nothing learned', () => {
   const h = standingInP();
   switchOffAt(h, 1000);
