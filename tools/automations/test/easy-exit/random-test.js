@@ -203,8 +203,37 @@ const INVARIANTS = [
       assert.ok(r.out.persist === undefined || !r.state.motion, 'a write while the ' + r.state.moving + ' runs');
     },
   },
+  {
+    // Every stop on purpose (the move aborted: switch-on, door, rear buckle, not standing, Disabled, seat switch):
+    // the motor is off within 9 s. The bound covers the module's own 3 s stop when it was silent, and a fold the
+    // seat switch starts as the move stops (360 counts fore-aft forward is about 7.9 s at 45.5 counts/s; a STOP
+    // does not override it).
+    name: 'the motor is off within 9 s of any stop on purpose',
+    step(run, input, before, r) {
+      const now = run.h.t;
+      const abortedNow = r.state.motion && r.state.motion.aborted;
+      if (abortedNow && (!before.motion || !before.motion.aborted)) {
+        run.stopsOnPurpose.push({ t: now, off: run.h.car.motorsAt(now).length === 0 });
+      }
+      const on = run.h.car.motorsAt(now).length > 0;
+      run.stopsOnPurpose.forEach((s) => {
+        if (!s.off && !on) s.off = true;
+        if (!s.off && now - s.t > STOP_OFF_MS) {
+          assert.fail('a motor still runs ' + (now - s.t) + ' ms after the stop on purpose at ' + s.t);
+        }
+      });
+    },
+    end(run) {
+      run.stopsOnPurpose.forEach((s) => {
+        if (!s.off && run.h.car.motorsAt(run.h.t).length) {
+          assert.fail('a motor still runs at the end after the stop on purpose at ' + s.t);
+        }
+      });
+    },
+  },
 ];
 const REAR_GRACE_MS = 500;
+const STOP_OFF_MS = 9000;
 
 // What a car line says that stops the running move on purpose (before: the core's state as the line arrives), or null.
 function stopEvent(run, input, before) {
@@ -398,7 +427,8 @@ function makeRun(seed) {
 
   const run = { h: h, seed: seed, auto: auto, saved: saved, start: car, script: script, end: end, moveFrom: 0,
     moves: [], rearBlock: exit.rearBlock !== false, rlHeard: null, rlShift: 0, rearReturns: 0, jobsSeen: 0, faults: 0, silent: silent,
-    notStandingSince: null, disabledSince: null, disabledMoves: 0, stopHeard: null, failingStops: 0 };
+    notStandingSince: null, disabledSince: null, disabledMoves: 0, stopHeard: null, failingStops: 0,
+    stopsOnPurpose: [] };
   run.truth = () => {
     const c = h.car.c;
     // D29: a car the backend has never seen in P stands on the speed alone
