@@ -10,7 +10,9 @@
 // it still moves), has a deadline for its motors and one for the whole move (every phase: a request answered
 // "response pending" again and again), and closes the session. A fore-aft axis that stops making progress at its
 // end stop is done (spec D23); too little progress without standing still, or movement against the drive, is the
-// seat switch (aborted, no further motor job).
+// seat switch (aborted, no further motor job). The car's own seat switch signal (0xb512 0x8017, decoded in
+// signals.js) stops a move through seatSwitch(); the position checks here remain the fallback for the switches,
+// directions and memory buttons never captured and for when the signal is absent.
 // Node 8 compatible. Car numbers: the workspace's car-docs/seat-module.md.
 //
 // The gateway carries one request at a time and drops a request sent while one is unanswered (car-tested at visit
@@ -27,6 +29,7 @@
 //   tick(m, link, ctx) -> null | result
 //   abort(m, link, ctx, why)        stop now; the result follows as for any move (aborted), in every phase: also
 //                                   after the move has failed or its motors have stopped
+//   seatSwitch(m, link, ctx, why)   the seat switch: stop as abort() does, with switched set (no learning, no failure)
 //   holdRearward(m, link, ctx)      no rearward fore-aft drive for the rest of the move (STOP if it runs)
 //   wakeAt(m) -> ms | Infinity
 //   ctx.mayRearward() is asked before every rearward fore-aft job: false holds the axis
@@ -442,11 +445,12 @@ function learn(m, ctx) {
   });
 }
 
-// The seat switch (spec D13, D21): no switch signal reaches the head unit on this car, so it shows only as motion
-// we didn't command, in the position reads: an axis we don't drive (yet) leaving where it was, or a driven axis
-// going back against its drive. A short tap can also leave too little progress for the time the motor has run;
-// stalled() catches that, and only calls it the end stop when the seat really stood still (never moved against the
-// drive). A switch pressed the way we drive an axis can't be told from our own drive.
+// The seat switch from positions (spec D13, D21), the fallback for switches, directions and memory buttons the car's
+// own 0xb512 0x8017 signal was never captured for (core.js handles the signal itself): motion we didn't command, in
+// the position reads: an axis we don't drive (yet) leaving where it was, or a driven axis going back against its
+// drive. A short tap can also leave too little progress for the time the motor has run; stalled() catches that, and
+// only calls it the end stop when the seat really stood still (never moved against the drive). By positions alone a
+// switch pressed the way we drive an axis can't be told from our own drive (the signal covers the fore-aft switch).
 function switched(m, positions) {
   const c = cfg(m);
   if (!c.switchCounts) return null;
@@ -633,6 +637,15 @@ function expire(m, link, ctx) {
   return result(m);
 }
 
+// The seat switch seen from the car's signal: stop at once as abort() does, with switched set, so nothing is
+// learned from it and the core's result is the same as the position-detected seat switch (also after a failed
+// move's STOPs: abort marks it aborted, so no retry and no Fault count).
+function seatSwitch(m, link, ctx, why) {
+  if (m.aborted) return;
+  m.switched = true;
+  abort(m, link, ctx, why || 'seat switch');
+}
+
 // A stop on purpose wins in every phase, also over a move that has already failed or is past its last STOP: the
 // result says aborted, so it is never tried again. Motors still to stop get their STOP (a failed move has sent them).
 function abort(m, link, ctx, why) {
@@ -665,4 +678,4 @@ function wakeAt(m) {
   return w;
 }
 
-module.exports = { start: start, onAnswer: onAnswer, tick: tick, abort: abort, holdRearward: holdRearward, wakeAt: wakeAt, DEFAULTS: DEFAULTS };
+module.exports = { start: start, onAnswer: onAnswer, tick: tick, abort: abort, seatSwitch: seatSwitch, holdRearward: holdRearward, wakeAt: wakeAt, DEFAULTS: DEFAULTS };

@@ -1030,6 +1030,8 @@ test('easy exit shadow: a full exit and return run the core (exiting, out, retur
   assert.ok(/signal remote start/.test(log), 'remote start');
   assert.ok(/signal parking brake/.test(log), 'parking brake');
   assert.ok(/signal speed 0 km\/h \(standing\)/.test(log), 'speed crossing the standing threshold');
+  assert.ok(/signal seat fore-aft switch released/.test(log) && /signal seat memory 1 released/.test(log),
+    'seat switches');
   assert.ok(/motor job SLV rearward \(-\) would send start/.test(log), 'job start');
   assert.ok(/motor job SLV .* would send STOP at/.test(log), 'STOP');
   assert.ok(/move exit start real position \{/.test(log), 'exit start real position');
@@ -1468,6 +1470,16 @@ test('easy exit decision log: changes only, never periodic signals; rotation at 
   assert.deepStrictEqual(tr.update('ev 0xb519 0x8008 0200'), ['signal speed 8 km/h (rolling)']);
   assert.deepStrictEqual(tr.update('ev 0xb519 0x8008 0280'), [], 'no log while still rolling');
   assert.deepStrictEqual(tr.update('ev 0xb519 0x8008 0000'), ['signal speed 0 km/h (standing)']);
+  const seatIdle = '000000000000000000000101010101';
+  const seatMid = '0000000000000000';
+  const seatTail = '0101010101';
+  assert.deepStrictEqual(tr.update('ev 0xb512 0x8017 ' + seatIdle),
+    ['signal seat fore-aft switch released', 'signal seat memory 1 released']);
+  assert.deepStrictEqual(tr.update('ev 0xb512 0x8017 ' + seatIdle), [], 'no change');
+  assert.deepStrictEqual(tr.update('ev 0xb512 0x8017 02' + seatMid + '00' + seatTail), ['signal seat fore-aft switch held']);
+  assert.deepStrictEqual(tr.update('ev 0xb512 0x8017 00' + seatMid + '00' + seatTail), ['signal seat fore-aft switch released']);
+  assert.deepStrictEqual(tr.update('ev 0xb512 0x8017 00' + seatMid + '01' + seatTail), ['signal seat memory 1 held']);
+  assert.deepStrictEqual(tr.update('ev 0xb512 0x8017 00' + seatMid + '00' + seatTail), ['signal seat memory 1 released']);
   // periodic gear/belt repeats in the process test: an idle standing car appends nothing to the log
   await t.b.start();
   const c = t.client();

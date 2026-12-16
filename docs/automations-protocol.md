@@ -156,7 +156,19 @@ below hold for every feature alike, and a new feature adds its own key and its o
   progress without standing still (less than 30 % of the expected progress), or any clear movement back against the
   drive, is the seat switch: STOP, the move ends as `seat switch` (out, never tried again), no further motor job,
   even a brief 200-400 ms tap, or the switch held the way we drove (the seat still moves after three answered
-  STOPs). A drive that stands still at the end stop is still done, not a fault. Moves are
+  STOPs); these position checks remain as the fallback for switches, directions and memory buttons the car's own
+  signal was never captured for. The seat switch signal itself (`0xb512 0x8017`, not yet tested on a car) stops any
+  running move at once as the seat switch in every phase, with one abort, STOP for the running axes, `switched` in
+  the result, no further motor job, no retry, no Fault count and nothing learned; a switch heard held when a move
+  would start (the exit, the return, a retry) starts nothing and keeps the state and any sitting position, so no
+  motor job goes out while it is held. A press while the rearward rest of a return waits (D17) cancels that rest
+  like the driver's door opening, also while still driving and as a held level (including first heard held):
+  nothing moves while held or after release, Out keeps the sitting position (or drops it to Idle with
+  `returnIfMoved` off) until the next return event. A press after a return's motors were confirmed stopped, while
+  only the session is being closed, ends as a finished return (Idle, sitting position dropped) in both settings,
+  without remembering it in the cross-trip sitting memory; a press before the motors are confirmed stopped leaves
+  the return stopped in Out (`returnIfMoved` on) or Idle (off) as above. A drive that stands still at the end stop
+  is still done, not a fault. Moves are
   steered by position, at most two motors at once (three stall the backrest), with speed and coast learned per axis
   and direction; every move ends with a STOP on each axis it ran, waits for position reads to confirm each stopped
   axis stands still (STOP again if it still moves; the move ends only once it stands still or with a clear failure),
@@ -213,12 +225,25 @@ below hold for every feature alike, and a new feature adds its own key and its o
   not heard yet, or a belts message with a bad CRC, counts as not buckled / not shut.
 - **Interruptions:** the exit stops at once (STOP) and leaves the feature `out` with the sitting position kept when
   the car is switched on, stops standing (out of P, a speed, a gear P gone stale) or the seat switch is used. The
-  return stops (`out`) when the driver's door opens, until the next return event. The seat switch sends no signal
-  on this car: it shows as seat motion the backend didn't command (in its position reads during a move: an axis it
-  doesn't drive leaving its place, a driven axis going back 4 counts or more, or too little progress for the time
-  the motor has run without standing still at the end of its rails); it stops any move as the seat switch (STOP, no
-  further motor job, whatever the driver does next), and during the return leaves the feature `out` (`returnIfMoved`
-  on) or drops the sitting position (off). The return goes on while the car
+  return stops (`out`) when the driver's door opens, until the next return event. The seat switch is read from the
+  car's own signal `0xb512 0x8017` (not yet tested on a car; `StatusSeatAdjustmentDR`, 15 bytes, only byte 0 = `02`
+  fore-aft held / `00` released and byte 9 = `01` memory 1 held / `00` released were ever captured; any other
+  value is unknown, never guessed; a short payload is ignored) and, as the fallback for the switches, directions
+  and memory buttons never captured or when the signal is absent, from seat motion the backend didn't command (in
+  its position reads during a move: an axis it doesn't drive leaving its place, a driven axis going back 4 counts
+  or more, or too little progress for the time the motor has run without standing still at the end of its rails).
+  Either stops any move as the seat switch (STOP, no further motor job, whatever the driver does next; the result
+  is `switched`, nothing is learned and a failed move is not retried or counted towards Fault), also when the
+  switch is held in or against our drive direction or the seat is standing still, and during the return leaves the
+  feature `out` (`returnIfMoved` on) or drops the sitting position (off); after the motors were confirmed stopped
+  (only closing the session left) it ends as a finished return (Idle, sitting position dropped) in both settings,
+  without remembering it for drift. A switch heard held when a move would start starts nothing: the exit stays
+  `ready`, the return stays `out` with the sitting position kept, and a failed move is not retried; the next proper
+  switch-off or return event works once the switch is released. A press while the rearward rest of a return waits
+  (D17) cancels that rest like the driver's door opening, also while still driving and as a held level (also first
+  heard held): `resume` is cleared, nothing moves while held or after release, and the next return event is needed;
+  Out keeps the sitting position (`returnIfMoved` on) or drops it to Idle (off). After a head-unit sleep or a helper
+  restart the held state is unknown again. The return goes on while the car
   pulls away, but a rearward fore-aft drive needs the car standing and, with `rearBlock` on, the rear-left belt
   not heard buckled, checked before every motor job: otherwise that drive is held (STOP if it runs) and runs, without
   a new return event, the next time both hold with the driver's door shut (`out`, detail `returns at the next
@@ -232,8 +257,10 @@ below hold for every feature alike, and a new feature adds its own key and its o
   new position counts. A return that failed, was stopped or found the seat moved does not set it.
 - **Faults:** a move that fails (no answer, a refusal, a stalled motor other than fore-aft, a deadline) is tried
   again at once, the exit to the same place, where it could start now: the exit while the car stands, isn't
-  switched on and no rear passenger is heard; the return with the driver's door shut. A stop heard while a failed
-  move is still ending (its STOPs and the session's close unanswered) wins: no try again; three failures in a row put easy exit into `fault` (`detail` the last
+  switched on, no rear passenger is heard and no seat switch is held; the return with the driver's door shut and no
+  seat switch held. A stop heard while a failed move is still ending (a switch-on, a rear buckle, the door opening,
+  or a seat switch press, its STOPs and the session's close unanswered) wins: no try again, no Fault count for the
+  seat switch; three failures in a row put easy exit into `fault` (`detail` the last
   reason): no automatic move until the next switch-on, which only clears it (to `out` if a sitting position is
   kept; the return waits for the next return event). A move that finishes starts the count over. Switching easy
   exit off and on clears it too.
@@ -264,7 +291,8 @@ below hold for every feature alike, and a new feature adds its own key and its o
   Shadow and live modes write the same entries: `service start` with `mode shadow` or `mode live` and the service
   version when available; a change of mode (`mode live`, `mode shadow`); every core log line; every status change;
   changes of the deciding car signals (condition, gear, speed across the 0.5 km/h standing threshold, the driver's
-  and rear-left belts, the driver's door, remote start, parking brake; never periodic repeats); each motor job
+  and rear-left belts, the driver's door, remote start, parking brake, the driver's seat fore-aft switch and
+  memory 1; never periodic repeats); each motor job
   sequence (axis, direction, start, STOP, positions; repeated sends summarised) with `would send` in shadow mode,
   `sent` in live mode, or `not sent: helper down` when dropped; and the real position at the start and end of each
   move. Positions in live mode are the real ones only; shadow mode adds the virtual position. Entries are buffered
@@ -345,7 +373,10 @@ Every request has a decimal id, repeated in its answer; answers may come in any 
 - **What the core subscribes to:** `0x1531 1 1 2 0x8002` (VehicleCondition), `0x1536 1 1 4 0x8004` (gear),
   `0xb519 1 1 1 0x8008 0x803e` (speed, parking brake), `0x3530 1 1 1 0x8001` (belts: the driver's in byte 2,
   bits 0-1; CRC in byte 0), `0x5530 1 1 1 0x8001` (doors: the driver's in byte 2, 1 open, 0 shut),
-  `0xb538 1 1 1 0x8016` (park functions: byte 5 = 2 while a remote start is active), `0xf8a6 128 1 1 0x8001` (the
-  gateway's answers).
+  `0xb538 1 1 1 0x8016` (park functions: byte 5 = 2 while a remote start is active),
+  `0xb512 1 1 1 0x8017` (**optional**; driver's seat switches: byte 0 = `02` fore-aft held, byte 9 = `01` memory 1
+  held, `00` released, 15 bytes; any other value is unknown, not a press; refused or never answered, easy exit still
+  becomes ready and works with the position fallback, logging a refusal; not yet tested on a car),
+  `0xf8a6 128 1 1 0x8001` (the gateway's answers).
 - Close to `hmictl serve`'s lines (the workspace bench speaks those), plus request ids and `urgent`.
 - The process ending counts as every request failing; the backend restarts it with backoff and subscribes again.
