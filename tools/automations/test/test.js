@@ -669,6 +669,42 @@ test('easy exit: "Disabled with rear passengers" is on by default: the rear-left
   assert.strictEqual((await c.reply(3)).error, 'rearBlock must be true or false');
 });
 
+test('easy exit: a rear-left belt buckled during the drive then unbuckled is persisted, survives a backend restart ' +
+  'and blocks the switch-off (blocked: rear passenger); the next switch-on after the off clears it', async (t) => {
+  await t.b.start();
+  let c = t.client();
+  await waitFor(() => c.states().length === 1, 'first state');
+  c.send({ cmd: 'set', id: 0, feature: 'easyExit', shadow: false });
+  assert.deepStrictEqual(await c.reply(0), { ok: true, id: 0 });
+  c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
+  assert.deepStrictEqual(await c.reply(1), { ok: true, id: 1 });
+  await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
+  await waitFor(() => t.b.car(), 'the fake car writes its state');
+  t.b.setCar({ beltRL: 1 });
+  await sleep(300);
+  t.b.setCar({ beltRL: 0 });
+  await sleep(300);
+  const saved = () => { try { return JSON.parse(fs.readFileSync(t.b.eeState, 'utf8')); } catch (e) { return {}; } };
+  await waitFor(() => saved().rearBelt === true, 'the memory saved');
+  await t.b.stop();
+  t.b.out = '';
+  await t.b.start();
+  c = t.client();
+  await waitFor(() => c.last() && c.last().easyExit.status === 'ready', 'ready after the restart');
+  await sleep(500);
+  assert.strictEqual(saved().rearBelt, true, 'a restart while the car is on does not clear it');
+  t.b.setCar({ cond: COND_ENDING });
+  await sleep(240);
+  t.b.setCar({ cond: COND_RESIDING });
+  await waitFor(() => c.last().easyExit.status === 'blocked', 'blocked', 5000);
+  assert.strictEqual(c.last().easyExit.detail, 'rear passenger');
+  assert.deepStrictEqual(t.b.car().jobs, [], 'no motor job');
+  assert.strictEqual(saved().rearBelt, true, 'the switch-off does not clear it');
+  t.b.setCar({ cond: 0x08 });
+  await waitFor(() => saved().rearBelt === undefined, 'the memory cleared on disk');
+  await waitFor(() => c.last().easyExit.status === 'ready', 'ready after the switch-on');
+});
+
 test('easy exit: "Return even if the seat was moved" is on by default; set off from the app, persisted; a bad ' +
   'value is refused', async (t) => {
   await t.b.start();

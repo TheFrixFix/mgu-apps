@@ -43,11 +43,13 @@
 // seat switch stop the return; a rearward drive needs the car standing and no rear passenger, at every motor job,
 // and a return holds it otherwise and finishes it at the next standstill. A failed move is tried again at once, where
 // it could start now (a stop heard while it was failing ends it instead); three in a row put it into Fault until the
-// next switch-on (D25).
-// Persisted (D27, D15): { automatic, sitting, out } when the exit finishes (or stops, or ends in Fault), and when a
-// stopped return leaves the seat elsewhere (the new out position); { automatic } (or null on a manual) when the
-// return finishes or the sitting position is dropped; { automatic: true } once, when gear P is first seen. Never
-// during a move: a write asked for while one runs (or as a failed move's try again starts) waits until it has ended.
+// next switch-on (D25). A rear-left belt heard buckled also blocks the exit until the next switch-on after the car
+// was switched off (D32); the return's rearward check keeps to the belt's value now (D31).
+// Persisted (D27, D15, D32): { automatic, rearBelt, sitting, out } when the exit finishes (or stops, or ends in
+// Fault), and when a stopped return leaves the seat elsewhere (the new out position); { automatic, rearBelt } when
+// the rear-left belt memory is set or cleared; { automatic } (or null on a manual) when the return finishes or the
+// sitting position is dropped; { automatic: true } once, when gear P is first seen. Never during a move: a write
+// asked for while one runs (or as a failed move's try again starts) waits until it has ended.
 'use strict';
 
 const P = require('./protocol');
@@ -79,11 +81,13 @@ function validPosition(p) {
     (typeof p[a] === 'number' && p[a] % 1 === 0 && p[a] >= 8192 && p[a] <= 57344));
 }
 
-// The saved state: { automatic: true } once gear P has been seen (D15), plus { sitting, out } while Out.
+// The saved state: { automatic: true } once gear P has been seen (D15), { rearBelt: true } while the rear-left belt is
+// remembered (D32), plus { sitting, out } while Out. An older file without rearBelt reads as not remembered.
 function restored(saved) {
-  const r = { automatic: false, sitting: null, out: null };
+  const r = { automatic: false, rearBelt: false, sitting: null, out: null };
   if (!saved || typeof saved !== 'object') return r;
   r.automatic = saved.automatic === true;
+  r.rearBelt = saved.rearBelt === true;
   if (validPosition(saved.sitting) && saved.sitting.SLV !== undefined) {
     r.sitting = saved.sitting;
     r.out = validPosition(saved.out) ? saved.out : null;
@@ -97,6 +101,7 @@ function save(s) { s.savePending = true; }
 function toSave(s) {
   const v = {};
   if (s.automatic) v.automatic = true;
+  if (s.rearBelt) v.rearBelt = true;
   if (s.sitting) { v.sitting = s.sitting; v.out = s.out; }
   return Object.keys(v).length ? v : null;
 }
@@ -128,6 +133,8 @@ function init(opts) {
     out: saved.out,          // where the exit left the seat
     blocked: '',             // why the last switch-off moved nothing or its exit stopped (the rear passenger
                              // block), until the next switch-off, a switch-on or the return
+    rearBelt: saved.rearBelt, // the rear-left belt was heard buckled (D32): blocks the exit until the next switch-on
+                              // after the car was switched off; persisted
     automatic: saved.automatic,       // gear P has ever been seen: an automatic (D15)
     automaticSaved: saved.automatic,  // ... and that is on disk
     savePending: false,               // a write asked for, held until no move runs (D27)
@@ -196,10 +203,11 @@ function resume(s, ctx) {
 }
 
 // A rearward fore-aft drive is allowed only while the car stands and, with "Disabled with rear passengers" on, the
-// rear-left belt isn't heard buckled (spec D30, D31: "no rearward move unless standing and not rear-blocked"). The return
-// holds a rearward drive otherwise, and finishes it when both hold again.
+// rear-left belt isn't heard buckled now (spec D30, D31: "no rearward move unless standing and not rear-blocked").
+// The remembered belt blocks only the exit (D32), not a rearward return. The return holds a rearward drive
+// otherwise, and finishes it when both hold again.
 function mayRearward(s, ctx) {
-  return isStanding(s, ctx) && !rearBlocked(s);
+  return isStanding(s, ctx) && !rearBlockedNow(s);
 }
 
 function isStanding(s, ctx) { return signals.standing(s.car, ctx.now, s.automatic); }
@@ -279,6 +287,14 @@ function onLine(s, ctx, line) {
   if (msg.type === 'ev') {
     const edges = signals.onEvent(s.car, msg, ctx.now);
     if (s.car.gear === signals.GEAR_P && !s.automatic) { s.automatic = true; ctx.log('gear P seen: an automatic'); }
+    // D32: only a belts message heard as exactly 1 sets the memory, whatever the car's condition (it can only keep
+    // the seat still; a belt after the switch-off or during a remote start is remembered but cleared at the next
+    // switch-on after the off state).
+    if (msg.key === P.EV.belt && signals.rearLeftBuckled(s.car) && !s.rearBelt) {
+      s.rearBelt = true;
+      ctx.log('the rear-left belt was heard buckled: remembered until the next switch-on');
+      save(s);
+    }
     guard(s, ctx);
     edges.forEach((e) => onEdge(s, ctx, e));
     rearCheck(s, ctx);
@@ -333,6 +349,15 @@ function answers(s, ctx, list) {
 
 function onEdge(s, ctx, e) {
   if (e.type === 'switched-on' || e.type === 'switched-off') s.blocked = '';
+  // D32: the rear-left belt memory clears at a switch-on after the car was off, and at nothing else. A service
+  // restart while the car is on hears its first condition as on (no edge), so it is no switch-on. Auto start/stop
+  // keeps the condition driving and a remote start keeps it standby (no edge); the driver's switch-on clears it
+  // even while the remote-start signal still reads active for a moment (visit 4).
+  if (e.type === 'switched-on' && s.rearBelt) {
+    s.rearBelt = false;
+    ctx.log('switched on: the rear passenger memory is cleared');
+    save(s);
+  }
   if (e.type === 'switched-on' && s.phase === 'fault') {
     // Fault -> Idle, or Out (D25): this switch-on only clears it; the return waits for the next event
     ctx.log('switched on: the fault is cleared');
@@ -363,7 +388,8 @@ function onEdge(s, ctx, e) {
   if (!signals.standing(s.car, ctx.now, s.automatic)) { ctx.log('switched off, not standing: no exit'); return; }
   if (rearBlocked(s)) {
     s.blocked = REAR_PASSENGER;
-    ctx.log('switched off while standing, the rear-left belt buckled: blocked, no exit');
+    ctx.log('switched off while standing, the rear-left belt ' +
+      (signals.rearLeftBuckled(s.car) ? 'buckled' : 'was buckled during the drive') + ': blocked, no exit');
     return;
   }
   const targets = exitTargets(s.settings);
@@ -381,8 +407,10 @@ function startExit(s, ctx) {
 
 // "Disabled with rear passengers" (D18, D26): on unless the setting says off.
 function rearBlock(settings) { return settings.rearBlock !== false; }
-// ... and a rear passenger heard (D30)
-function rearBlocked(s) { return rearBlock(s.settings) && signals.rearLeftBuckled(s.car); }
+// ... and a rear passenger heard now (D30): the rearward return and the running exit's stop use this.
+function rearBlockedNow(s) { return rearBlock(s.settings) && signals.rearLeftBuckled(s.car); }
+// The exit's block (D32): heard now, or remembered from during the drive.
+function rearBlocked(s) { return rearBlockedNow(s) || (rearBlock(s.settings) && s.rearBelt); }
 
 // Where the exit goes: { axis: { by } | { to, noForward } }, or null (Fixed, nothing saved).
 function exitTargets(settings) {
