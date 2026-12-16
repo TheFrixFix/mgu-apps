@@ -6,8 +6,9 @@
 //   const car = new SimCar(opts)
 //   car.input(line, t)      a request line from the backend at time t (ms)
 //   car.quiet(keys, on)     stops / resumes sending these signals (['gear', ...]); their values still change
-//   car.set(patch, t)       the car changes: { cond, gear, speedKmh, brake, beltDR, beltRL, doorDR, remoteStart }
-//                           (belts 0 unbuckled, 1 buckled; doorDR 0 shut, 1 open; remoteStart true/false)
+//   car.set(patch, t)       the car changes: { cond, gear, speedKmh, brake, beltDR, beltRL, doorDR, remoteStart,
+//                           seatFA, seatMem1 } (belts 0 unbuckled, 1 buckled; doorDR 0 shut, 1 open; remoteStart
+//                           true/false; seatFA / seatMem1 true = the fore-aft switch / memory 1 held in 0xb512 0x8017)
 //   car.sleep(t)            the head unit sleeps: nothing more is sent, signal events not yet delivered are lost
 //                           (values still change with set())
 //   car.wake(t)             it wakes: every subscribed signal is sent again, as the car's services come back
@@ -33,8 +34,9 @@
 // opts.quiet: signals the car does not send by itself (a recording replayed beside it sends them): ['cond', ...].
 // The seat switch and the seat's own fold move: the module drives an axis without a job from us, and a job or
 // STOP for that axis does nothing until it ends (the switch overrides a diagnostic job). When the switch is
-// released, a later motor job from us drives the seat again. No signal reaches the head unit (workspace notes: the
-// seat-switch status event sends nothing on this car); only the positions show it.
+// released, a later motor job from us drives the seat again. `seatSwitch()` moves the seat without sending the car's
+// own switch signal (0xb512 0x8017), so position-based fallback tests keep exercising the fallback; set({ seatFA,
+// seatMem1 }) sends the captured signal (byte 0 02/00, byte 9 01/00) on subscribe and on change.
 //   car.seatSwitch(axis, dir, t, ms)   the driver holds the switch: axis driven in dir (1 plus, 2 minus) for ms
 //   car.driveTo(axis, to, t) -> end    the module drives axis to `to` by itself (a fold and its return): the time
 //                                      it gets there
@@ -66,11 +68,14 @@ const DEFAULTS = {
                         // this many ms, for pendingForMs: a module that never finishes
   pendingForMs: 120000,
   gatewayQueue: false,  // true: old queueing (a request waits for the earlier answer); default: drop while unanswered
-  car: { cond: 0x0a, gear: 3, speedKmh: 0, brake: 1, beltDR: 0, beltRL: 0, doorDR: 0, remoteStart: false },
+  refuseSubs: [],       // services whose sub answers `error <id> subscription refused (0x07)`, e.g. ['0xb512']
+  silentSubs: [],       // services whose sub is never answered and sends no values, e.g. ['0xb512']
+  car: { cond: 0x0a, gear: 3, speedKmh: 0, brake: 1, beltDR: 0, beltRL: 0, doorDR: 0, remoteStart: false,
+    seatFA: false, seatMem1: false },
 };
 
 const SUB_KEYS = { '0x1531': ['cond'], '0x1536': ['gear'], '0xb519': ['speed', 'brake'], '0x3530': ['belt'],
-  '0x5530': ['door'], '0xb538': ['remote'], '0xf8a6': [] };
+  '0x5530': ['door'], '0xb538': ['remote'], '0xb512': ['seat'], '0xf8a6': [] };
 // signals the car repeats: key -> the option with its period
 const PERIODIC = { gear: 'gearEveryMs', belt: 'beltEveryMs', door: 'doorEveryMs' };
 
@@ -127,6 +132,11 @@ class SimCar {
     }
     if (key === 'door') this.ev(t, 'door', '0108' + P.hexN(this.c.doorDR, 2) + '00030300000000ffffffff00');
     if (key === 'remote') this.ev(t, 'remote', '0101010' + (this.c.remoteStart ? '20002' : '10001') + '020f');
+    if (key === 'seat') {
+      // StatusSeatAdjustmentDR: byte 0 = 02 fore-aft switch held, byte 9 = 01 memory 1 held; bytes 1-8 00, bytes
+      // 10-14 01 as captured (workspace car-docs/vehicle-signals.md, visit 7)
+      this.ev(t, 'seat', (this.c.seatFA ? '02' : '00') + '0000000000000000' + (this.c.seatMem1 ? '01' : '00') + '0101010101');
+    }
   }
 
   // Stops (on) or resumes (off) sending these signals: ['gear', ...]. Their values still change with set().
@@ -145,7 +155,7 @@ class SimCar {
 
   wake(t) {
     this.asleep = false;
-    const order = { cond: 0, gear: 30, door: 60, remote: 160, belt: 200, brake: 280, speed: 280 };
+    const order = { cond: 0, gear: 30, door: 60, remote: 160, belt: 200, seat: 220, brake: 280, speed: 280 };
     Object.keys(order).forEach((k) => {
       if (!this.subs[k]) return;
       if (PERIODIC[k]) this.next[k] = t + order[k];
@@ -168,6 +178,7 @@ class SimCar {
     if (changed('beltDR') || changed('beltRL')) { this.sendSignal(t, 'belt'); this.repeat(t, 'belt'); }
     if (changed('doorDR')) { this.sendSignal(t, 'door'); this.repeat(t, 'door'); }
     if (changed('remoteStart')) this.sendSignal(t, 'remote');
+    if (changed('seatFA') || changed('seatMem1')) this.sendSignal(t, 'seat');
     if (changed('speedKmh')) {
       this.sendSignal(t, 'speed');                 // the first value at once; the final 0 too
       this.next.speed = this.c.speedKmh > 0 && this.subs.speed ? t + this.o.speedEveryMs : Infinity;
@@ -280,7 +291,11 @@ class SimCar {
     const w = String(line).trim().split(/\s+/);
     const id = w[1];
     if (w[0] === 'sub') {
-      const keys = SUB_KEYS[w[2]] || [];
+      const svc = String(w[2]).toLowerCase();
+      const listed = (list) => (list || []).some((x) => String(x).toLowerCase() === svc);
+      if (listed(this.o.refuseSubs)) { this.emit(t + 1, 'error ' + id + ' subscription refused (0x07)'); return; }
+      if (listed(this.o.silentSubs)) return;
+      const keys = SUB_KEYS[svc] || SUB_KEYS[w[2]] || [];
       this.emit(t + 1, 'ok ' + id);
       keys.forEach((k) => {
         this.subs[k] = true;

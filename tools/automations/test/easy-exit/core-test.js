@@ -1765,6 +1765,263 @@ test('sitting position: 20 exits and returns in a row with a coast that makes ea
   }
 });
 
+// --- the seat switch signal (ticket 15, 0xb512 0x8017) ---------------------------------------------------------
+
+// The fore-aft switch / memory 1 held in the car's own signal for ms (0: left held), and optionally released again.
+function seatPress(h, field, t, ms) {
+  const on = {}; on[field] = true;
+  h.at(t, () => h.car.set(on, h.t));
+  if (ms) {
+    const off = {}; off[field] = false;
+    h.at(t + ms, () => h.car.set(off, h.t));
+  }
+}
+
+test('M5: a tap of the fore-aft switch signal during the rearward exit stops at once (STOP within a gateway round ' +
+  'trip), as the seat switch: Out, sitting position kept, no further job, nothing learned', () => {
+  [{ at: 1500, ms: 200 }, { at: 1700, ms: 10 }, { at: 1800, ms: 200 }, { at: 2200, ms: 400 }].forEach((c) => {
+    const h = standingInP();
+    switchOffAt(h, 1000);
+    seatPress(h, 'seatFA', c.at, c.ms);
+    h.run(15000);
+    const sent = h.sent.filter((x) => x.t >= c.at && / urgent$/.test(x.line))[0];
+    assert.ok(sent && sent.t - c.at <= 200, JSON.stringify(c) + ': STOP goes out within one round trip (' +
+      (sent && sent.t - c.at) + ' ms)');
+    const stop = stopAfter(h, c.at);
+    assert.ok(stop && stop.t - c.at <= 300, JSON.stringify(c) + ': the module gets STOP within a round trip (' +
+      (stop && stop.t - c.at) + ' ms)');
+    assert.strictEqual(h.status, 'out', JSON.stringify(c) + ': ' + h.logs.join('\n'));
+    assert.ok(h.logs.some((l) => /the seat switch: stop/.test(l)), JSON.stringify(c) + ': ' + h.logs.join('\n'));
+    assert.ok(!h.logs.some((l) => /end stop|failed/.test(l)), JSON.stringify(c) + ': ' + h.logs.join('\n'));
+    assert.ok(jobsSent(h).every((j) => j.t <= c.at), JSON.stringify(c) + ': no motor job after the press: ' +
+      JSON.stringify(jobsSent(h)));
+    assert.strictEqual(h.persists.length, 1, JSON.stringify(c));
+    assert.strictEqual(h.persists[0].value.sitting.SLV, 33000, JSON.stringify(c) + ': sitting kept');
+    assert.deepStrictEqual(h.state.learned, {}, JSON.stringify(c) + ': nothing learned');
+    assertMotorsStopped(h);
+  });
+});
+
+test('M6: the switch signal held during the exit, in or against the drive direction and with the seat frozen, is ' +
+  'the seat switch, never the end stop; a press already released has ended the move too', () => {
+  [{ what: 'seat frozen, held', rates: { SLV: [0, 0] }, at: 1700, ms: 2000 },
+    { what: 'seat frozen, tapped', rates: { SLV: [0, 0] }, at: 1700, ms: 10 },
+    { what: 'held rearward with the drive', at: 1600, ms: 2500, dir: Proto.MINUS },
+    { what: 'held forward against the drive', at: 1600, ms: 2500, dir: Proto.PLUS }].forEach((c) => {
+    const car = { car: { cond: DRIVING, gear: P, speedKmh: 0 } };
+    if (c.rates) car.rates = c.rates;
+    const h = new Harness({ core: AUTOMATIC, car: car });
+    switchOffAt(h, 1000);
+    h.at(c.at, () => {
+      if (c.dir) h.car.seatSwitch('SLV', c.dir, h.t, c.ms);
+      h.car.set({ seatFA: true }, h.t);
+    });
+    h.at(c.at + c.ms, () => h.car.set({ seatFA: false }, h.t));
+    h.run(15000);
+    assert.strictEqual(h.status, 'out', c.what + ': ' + h.logs.join('\n'));
+    assert.ok(h.logs.some((l) => /the seat switch: stop/.test(l)), c.what + ': ' + h.logs.join('\n'));
+    assert.ok(!h.logs.some((l) => /end stop/.test(l)), c.what + ': ' + h.logs.join('\n'));
+    assert.strictEqual(h.persists[0].value.sitting.SLV, 33000, c.what + ': sitting kept');
+    assert.ok(jobsSent(h).every((j) => j.t <= c.at), c.what + ': no job after the press');
+    assertMotorsStopped(h);
+  });
+});
+
+test('memory 1 signal during the exit ends it as the seat switch: STOP at once, Out, sitting position kept, no retry', () => {
+  const h = standingInP();
+  switchOffAt(h, 1000);
+  seatPress(h, 'seatMem1', 1800, 200);
+  h.run(15000);
+  const stop = stopAfter(h, 1800);
+  assert.ok(stop && stop.t - 1800 <= 300, 'STOP at once (' + (stop && stop.t - 1800) + ' ms)');
+  assert.strictEqual(h.status, 'out', h.logs.join('\n'));
+  assert.ok(h.logs.some((l) => /the seat switch: stop/.test(l)), h.logs.join('\n'));
+  assert.ok(jobsSent(h).every((j) => j.t <= 1800), 'no motor job after the press');
+  assert.strictEqual(h.persists[0].value.sitting.SLV, 33000, 'sitting kept');
+  assert.strictEqual(tries(h).length, 1, 'no retry');
+  assertMotorsStopped(h);
+});
+
+test('seat switch signal during the return, "Return even if the seat was moved" on (default): STOP at once, Out, ' +
+  'sitting position kept; the next buckle returns it there (fore-aft switch and memory 1)', () => {
+  ['seatFA', 'seatMem1'].forEach((field) => {
+    const h = outReady();
+    h.at(25000, () => h.car.set({ beltDR: 1 }, h.t));
+    seatPress(h, field, 26500, 600);
+    h.run(30000);
+    const stop = stopAfter(h, 26500);
+    assert.ok(stop && stop.t - 26500 <= 300, field + ': STOP at once (' + (stop && stop.t - 26500) + ' ms)');
+    assert.ok(h.logs.some((l) => /the seat switch: stop/.test(l)), field + ': ' + h.logs.join('\n'));
+    assert.ok(jobsSent(h).every((j) => j.t < 26500), field + ': no motor job after the press');
+    assert.strictEqual(h.status, 'out', field);
+    assert.strictEqual(h.state.sitting.SLV, 33000, field + ': sitting kept');
+    h.at(31000, () => h.car.set({ beltDR: 0 }, h.t));
+    h.at(32000, () => h.car.set({ beltDR: 1 }, h.t));
+    h.run(45000);
+    assert.ok(Math.abs(h.seat().SLV - 33000) <= TOLERANCE, field + ': returned to 33000: ' + h.seat().SLV);
+    assert.strictEqual(h.status, 'ready', field);
+  });
+});
+
+test('seat switch signal during the return, "Return even if the seat was moved" off: the seat stops and stays, the ' +
+  'sitting position is dropped (Idle), fore-aft switch and memory 1', () => {
+  ['seatFA', 'seatMem1'].forEach((field) => {
+    const h = outReady({ settings: { returnIfMoved: false } });
+    h.at(25000, () => h.car.set({ beltDR: 1 }, h.t));
+    seatPress(h, field, 26500, 600);
+    h.at(31000, () => h.car.set({ beltDR: 0 }, h.t));
+    h.at(32000, () => h.car.set({ beltDR: 1 }, h.t));
+    h.run(45000);
+    assert.ok(h.logs.some((l) => /the seat switch: stop/.test(l)), field + ': ' + h.logs.join('\n'));
+    assert.ok(h.car.jobs.filter((j) => j.dir !== 0).every((j) => j.t < 27500), field + ': nothing returns after it');
+    assert.strictEqual(h.status, 'ready', field);
+    assert.ok(h.seat().SLV < 33000 - 20, field + ': stays where it stopped: ' + h.seat().SLV);
+    assert.deepStrictEqual(h.persists.map((p) => p.value), [h.persists[0].value, { automatic: true }], field + ': dropped');
+  });
+});
+
+test('a switch held when a move would start starts nothing: no exit, no return, no resumed return (D17), and after ' +
+  'release the next proper switch-off / return event works (fore-aft switch and memory 1)', () => {
+  ['seatFA', 'seatMem1'].forEach((field) => {
+    const on = {}; on[field] = true;
+    const off = {}; off[field] = false;
+
+    // the exit at the switch-off
+    const exitCar = { cond: DRIVING, gear: P, speedKmh: 0 };
+    exitCar[field] = true;
+    const e = standingInP({ car: { car: exitCar } });
+    switchOffAt(e, 1000);
+    e.run(4000);
+    assert.deepStrictEqual(e.car.jobs, [], field + ': no exit job while held');
+    assert.strictEqual(e.status, 'ready', field + ': no exit while held');
+    assert.ok(e.logs.some((l) => /seat switch held: no exit/.test(l)), field + ': ' + e.logs.join('\n'));
+    e.at(4200, () => e.car.set(off, e.t));
+    e.at(4300, () => e.car.set({ cond: READY }, e.t));
+    e.at(4400, () => e.car.set({ cond: DRIVING }, e.t));
+    switchOffAt(e, 5000);
+    e.run(15000);
+    assert.strictEqual(e.status, 'out', field + ': exit after release and a new switch-off');
+    near(e, 'SLV', 32800, field + ' exit');
+
+    // the return at the buckle
+    const r = outReady();
+    r.at(24000, () => r.car.set(on, r.t));
+    r.at(25000, () => r.car.set({ beltDR: 1 }, r.t));
+    r.run(30000);
+    assert.ok(jobsSent(r).every((j) => j.t < 24000), field + ': no return job while held');
+    assert.strictEqual(r.status, 'out', field + ': no return while held');
+    assert.strictEqual(r.state.sitting.SLV, 33000, field + ': sitting kept');
+    r.at(31000, () => r.car.set(off, r.t));
+    r.run(31500);
+    assert.ok(jobsSent(r).every((j) => j.t < 24000), field + ': release alone does not return');
+    r.at(32000, () => r.car.set({ beltDR: 0 }, r.t));
+    r.at(33000, () => r.car.set({ beltDR: 1 }, r.t));
+    r.run(45000);
+    assert.ok(Math.abs(r.seat().SLV - 33000) <= TOLERANCE, field + ': returns on the next buckle: ' + r.seat().SLV);
+
+    // the resumed rest of a return (D17): the seat moved forward while out, the return starts while driving, then
+    // stands still with the switch held: the rest waits, and runs once released (no new return event)
+    const s = outReady();
+    s.at(15000, () => s.car.seatSwitch('SLV', 1, s.t, 9000));
+    s.at(25000, () => s.car.set({ cond: READY }, s.t));
+    s.at(25300, () => s.car.set({ gear: D }, s.t));
+    s.at(25600, () => s.car.set({ speedKmh: 8 }, s.t));
+    s.at(30000, () => s.car.set(on, s.t));
+    s.at(40000, () => s.car.set({ gear: P, speedKmh: 0 }, s.t));
+    s.run(50000);
+    assert.ok(jobsSent(s).every((j) => j.t < 25000), field + ': no return job nor resumed rest while held');
+    assert.strictEqual(s.status, 'out: returns at the next standstill', field + ': ' + s.status);
+    assert.strictEqual(s.state.sitting.SLV, 33000, field + ': sitting kept for the rest');
+    s.at(51000, () => s.car.set(off, s.t));
+    s.run(70000);
+    assert.ok(Math.abs(s.seat().SLV - 33000) <= TOLERANCE, field + ': the rest runs after release: ' + s.seat().SLV);
+    assert.strictEqual(s.status, 'ready', field);
+  });
+});
+
+test('a press of the switch signal during a failing move stops it without a retry or a Fault count, nothing learned', () => {
+  const h = standingInP();
+  switchOffAt(h, 1000);
+  h.at(2000, () => { h.car.o.silentGateway = true; });
+  seatPress(h, 'seatFA', 6000, 200);
+  h.at(30000, () => { h.car.o.silentGateway = false; });
+  h.run(45000);
+  assert.ok(h.logs.some((l) => /the seat switch: stop/.test(l)), h.logs.join('\n'));
+  assert.deepStrictEqual(tries(h).filter((t) => t > 6000), [], 'no try after the press: ' + tries(h));
+  assert.strictEqual(h.status, 'out', h.logs.join('\n'));
+  assert.strictEqual(h.state.failures, 0, 'not counted towards Fault');
+  assert.ok(!h.statuses.some((x) => /fault/.test(x)), h.statuses.join(' '));
+  assert.strictEqual(h.state.sitting.SLV, 33000, 'sitting kept');
+  assert.deepStrictEqual(h.state.learned, {}, 'nothing learned');
+});
+
+test('the seat switch signal decodes only byte 0 = 02 and byte 9 = 01 as presses; other values, bytes 1-8, bytes ' +
+  '10-14 and short payloads are no press', () => {
+  const mid = '0000000000000000';
+  const tail = '0101010101';
+  ['01' + mid + '00' + tail, '03' + mid + '00' + tail, '04' + mid + '00' + tail,
+    '00' + mid + '02' + tail,
+    '00' + '0102030405060708' + '00' + tail,
+    '00' + mid + '00' + '0202020202',
+    '00' + mid + '00' + '0000000000',
+    '00000000'].forEach((hex) => {
+    const h = standingInP();
+    switchOffAt(h, 1000);
+    h.at(1800, () => h.input({ kind: 'line', line: 'ev 0xb512 0x8017 ' + hex }));
+    h.run(15000);
+    assert.ok(!h.logs.some((l) => /the seat switch/.test(l)), hex + ': ' + h.logs.join('\n'));
+    assert.strictEqual(h.status, 'out', hex);
+    near(h, 'SLV', 32800, hex);
+  });
+});
+
+test('the seat switch subscription is optional: refused or never answered, easy exit still becomes ready and the ' +
+  'position fallback catches a tap; when the signal is quiet the fallback still works', () => {
+  [{ what: 'refused', car: { refuseSubs: ['0xb512'] } },
+    { what: 'never answered', car: { silentSubs: ['0xb512'] } },
+    { what: 'quiet', car: { quiet: ['seat'] } }].forEach((c) => {
+    const h = standingInP({ car: Object.assign({ car: { cond: DRIVING, gear: P, speedKmh: 0 } }, c.car) });
+    h.run(1000);
+    assert.deepStrictEqual(h.statuses, ['starting', 'ready'], c.what + ': ' + h.logs.join('\n'));
+    assert.strictEqual(h.status, 'ready', c.what);
+    assert.ok(h.logs.some((l) => /the seat subscription is optional/.test(l)), c.what + ': ' + h.logs.join('\n'));
+    if (c.what === 'refused') assert.ok(h.logs.some((l) => /subscribe seat.*subscription refused/.test(l)), h.logs.join('\n'));
+    switchOffAt(h, 1000);
+    h.at(2500, () => h.car.seatSwitch('SLV', 1, h.t, 1500));
+    h.run(15000);
+    assert.strictEqual(h.status, 'out', c.what + ': ' + h.logs.join('\n'));
+    assert.ok(h.logs.some((l) => /seat switch/.test(l)), c.what + ': the fallback caught it: ' + h.logs.join('\n'));
+    assert.ok(!h.logs.some((l) => /end stop/.test(l)), c.what + ': ' + h.logs.join('\n'));
+    assert.strictEqual(h.persists[0].value.sitting.SLV, 33000, c.what + ': sitting kept');
+  });
+});
+
+test('after a sleep or a helper restart the held switch is unknown again: an old held does not block forever', () => {
+  // sleep, with the signal quiet after the wake (no fresh seat event)
+  const h = outReady();
+  h.at(22000, () => h.car.set({ seatFA: true }, h.t));
+  h.run(23000);
+  h.car.quiet(['seat'], true);
+  h.at(23500, () => h.car.set({ seatFA: false }, h.t));
+  h.sleep(24000, 3600 * 1000);
+  h.at(24000 + 1000 + 500, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(50000);
+  assert.ok(Math.abs(h.seat().SLV - 33000) <= TOLERANCE, 'returned after the sleep: ' + h.seat().SLV);
+  assert.strictEqual(h.status, 'ready');
+  // helper going down and coming up with the signal still quiet
+  const r = outReady();
+  r.at(22000, () => r.car.set({ seatMem1: true }, r.t));
+  r.run(23000);
+  r.car.quiet(['seat'], true);
+  r.input({ kind: 'helper', up: false });
+  r.input({ kind: 'helper', up: true });
+  r.at(23500, () => r.car.set({ seatMem1: false }, r.t));
+  r.at(25000, () => r.car.set({ beltDR: 1 }, r.t));
+  r.run(40000);
+  assert.ok(Math.abs(r.seat().SLV - 33000) <= TOLERANCE, 'returned after the helper restart: ' + r.seat().SLV);
+  assert.strictEqual(r.status, 'ready');
+});
+
 let passed = 0;
 let failed = 0;
 const only = process.argv[2];

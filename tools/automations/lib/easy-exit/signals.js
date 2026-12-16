@@ -3,14 +3,18 @@
 // Layouts from the workspace car-docs/vehicle-signals.md (car-tested). Node 8 compatible.
 //
 // The car part of the core's state: { cond, gear, gearAt, speedKmh, speedAt, brake, beltDR, beltRL, doorDR,
-// remoteStart } (null while unheard; times are the monotonic ms they were heard at). beltRL: the rear-left belt,
-// behind the driver (0 unbuckled, 1 buckled, car-tested on all four seats; 2 no seat fitted).
+// remoteStart, seatFA, seatMem1 } (null while unheard; times are the monotonic ms they were heard at). beltRL: the
+// rear-left belt, behind the driver (0 unbuckled, 1 buckled, car-tested on all four seats; 2 no seat fitted).
+// seatFA / seatMem1: the driver's seat fore-aft switch and memory button 1 from 0xb512 0x8017 (true held, false
+// released, null while unheard; see the comment in onEvent for what was ever captured).
 //
 // Edges (what the state machine reacts to): switched-off, switched-on (into ready to drive or driving from any
 // other heard condition: a condition first heard as on is no edge; remote: true while the remote start is active
 // or not heard yet, D28), buckled (the driver's belt from heard unbuckled to buckled: a belt first heard buckled is
-// no edge), door-opened (the driver's door heard open, after anything else). Remote start: the car's "remote start active"
-// (statusEngineRunParkFunction, byte 5 of the park functions = 2); the condition stays standby during one.
+// no edge), door-opened (the driver's door heard open, after anything else), seat-fa-pressed and
+// seat-memory1-pressed (heard released to held; a first-heard held value is no edge, but the held level counts).
+// Remote start: the car's "remote start active" (statusEngineRunParkFunction, byte 5 of the park functions = 2);
+// the condition stays standby during one.
 'use strict';
 
 const P = require('./protocol');
@@ -28,7 +32,7 @@ const REMOTE_START_ACTIVE = 2;
 
 function init() {
   return { cond: null, gear: null, gearAt: null, speedKmh: null, speedAt: null, brake: null, beltDR: null, beltRL: null,
-    doorDR: null, remoteStart: null };
+    doorDR: null, remoteStart: null, seatFA: null, seatMem1: null };
 }
 
 function isOn(cond) { return cond === COND.READY || cond === COND.DRIVING; }
@@ -75,6 +79,17 @@ function onEvent(car, ev, now) {
     if (prev !== 'open' && car.doorDR === 'open') edges.push({ type: 'door-opened' });
   } else if (ev.key === P.EV.remote && b.length >= 6) {
     car.remoteStart = b[5] === REMOTE_START_ACTIVE;
+  } else if (ev.key === P.EV.seat && b.length >= 15) {
+    // StatusSeatAdjustmentDR (workspace car-docs/vehicle-signals.md, visit 7): only byte 0 = 02 (fore-aft switch
+    // held; 00 released) and byte 9 = 01 (memory 1 held; 00 released) were ever seen. Direction, every other
+    // switch or memory button, every other value and bytes 10-14 (always 01; "touched" offline only) were never
+    // captured: only those two values are a press, and any other value is unknown, not guessed.
+    const prevFA = car.seatFA;
+    const prevMem1 = car.seatMem1;
+    car.seatFA = b[0] === 0x02 ? true : b[0] === 0x00 ? false : null;
+    car.seatMem1 = b[9] === 0x01 ? true : b[9] === 0x00 ? false : null;
+    if (prevFA === false && car.seatFA === true) edges.push({ type: 'seat-fa-pressed' });
+    if (prevMem1 === false && car.seatMem1 === true) edges.push({ type: 'seat-memory1-pressed' });
   }
   return edges;
 }
@@ -105,4 +120,8 @@ function switchedOn(car) { return isOn(car.cond); }
 // undefined 3 is no rear passenger. One who isn't belted can't be seen (this car has no rear occupancy sensor).
 function rearLeftBuckled(car) { return car.beltRL === BELT_BUCKLED; }
 
-module.exports = { init: init, onEvent: onEvent, standing: standing, staleAt: staleAt, doorShut: doorShut, switchedOn: switchedOn, rearLeftBuckled: rearLeftBuckled, COND: COND, GEAR_P: GEAR_P };
+// The driver's seat switch heard held now: the fore-aft switch or memory 1 (0xb512 0x8017), a level (also when
+// first heard held).
+function seatHeld(car) { return car.seatFA === true || car.seatMem1 === true; }
+
+module.exports = { init: init, onEvent: onEvent, standing: standing, staleAt: staleAt, doorShut: doorShut, switchedOn: switchedOn, rearLeftBuckled: rearLeftBuckled, seatHeld: seatHeld, COND: COND, GEAR_P: GEAR_P };

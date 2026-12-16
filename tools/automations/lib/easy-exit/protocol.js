@@ -8,8 +8,9 @@
 // framing). Nothing here comes from Comfort.
 'use strict';
 
-// The SOME/IP signals the core subscribes to: [id, the sub line's arguments after the id].
-// Car-tested on this car (workspace car-docs/vehicle-signals.md, seat-module.md).
+// The SOME/IP signals the core subscribes to: [id, the sub line's arguments after the id, optional].
+// Car-tested on this car (workspace car-docs/vehicle-signals.md, seat-module.md). Optional subscriptions do not
+// hold easy exit in `starting` while unanswered or refused: without them the position fallback still works.
 const SUBS = [
   ['cond', '0x1531 1 1 2 0x8002'],          // VehicleCondition: condition = byte 5
   ['gear', '0x1536 1 1 4 0x8004'],          // statusGearSelectionDrive: 3 = P
@@ -17,6 +18,7 @@ const SUBS = [
   ['belts', '0x3530 1 1 1 0x8001'],         // belts and occupancy: driver's belt in byte 2, CRC in byte 0
   ['doors', '0x5530 1 1 1 0x8001'],         // doors: driver's door in byte 2 (1 open, 0 shut)
   ['remote', '0xb538 1 1 1 0x8016'],        // park functions: byte 5 = 2 while a remote start is active
+  ['seat', '0xb512 1 1 1 0x8017', true],    // driver's seat switches (StatusSeatAdjustmentDR): optional
   ['gateway', '0xf8a6 128 1 1 0x8001'],     // TASU diagnostic gateway: the seat module's answers
 ];
 
@@ -28,6 +30,7 @@ const EV = {
   belt: '0x3530 0x8001',
   door: '0x5530 0x8001',
   remote: '0xb538 0x8016',
+  seat: '0xb512 0x8017',
   gateway: '0xf8a6 0x8001',
 };
 

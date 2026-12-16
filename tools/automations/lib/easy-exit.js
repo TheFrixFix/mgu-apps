@@ -45,7 +45,8 @@ const COMFORT_ON = 'Comfort\'s easy exit is on';
 //   rearBlock     bool, default on: "Disabled with rear passengers" (D18, D26): the rear-left belt buckled skips the
 //                 exit, and a buckle during it stops it
 //   returnIfMoved bool, default on: "Return even if the seat was moved" (D14, D22): off, a seat moved while out (or
-//                 by the seat switch during the return) stays where it was put
+//                 by the seat switch during the return) stays where it was put; the seat switch is the car's own
+//                 0xb512 0x8017 signal or the position fallback (lib/easy-exit/signals.js, motion.js)
 //   shadow        bool, default ON: true keeps every motor command away from the real car and logs what easy exit
 //                 would do; only exactly false lets motors run (missing, non-boolean, old or broken files mean true)
 const EXIT_MODES = ['fixed', 'automatic'];
