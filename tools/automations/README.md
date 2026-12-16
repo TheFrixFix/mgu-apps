@@ -21,8 +21,7 @@ easy exit is on** (below); either of the last two stops a running move at once a
 **Shadow mode is on by default** (`easyExit.shadow`: true unless exactly `false`): easy exit's core runs on the
 car's live signals, but every motor command is cut off at one allowlist between the core and the car helper, and a
 virtual seat with an offset from the real seat plus a decision log (written in both modes, `easy-exit.log`) show
-what it would have done. It stays on by default until
-the parked motion test has passed on the car. To turn it off, with easy exit already off (`enabled: false`) and no
+what it would have done. To turn it off, with easy exit already off (`enabled: false`) and no
 move running, `set` `easyExit.shadow` to `false` (not in the same `set` as `enabled: true`); only exactly `false`
 lets motors run. The virtual seat knows no end stops or obstructions: it is a test aid, not a safety model.
 
@@ -34,7 +33,9 @@ needs it.
 **0.2.1** fixes what easy exit's first real moves on a car showed: a stop on purpose now stops the seat right away
 (it was sent beside an unanswered request, which the car's gateway drops), a brief tap of the seat switch ends the
 move, the sitting position no longer drifts from trip to trip, and log lines from around a sleep are no longer lost.
-Not yet tested on a car.
+Its stops passed on the car at visit 7 (2026-12-15).
+**0.2.2** makes "Disabled with rear passengers" remember a rear-left belt heard buckled until the next switch-on after
+the car was off, so a passenger who unbuckles before the switch-off still blocks the exit. Not yet tested on a car.
 
 Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
 
@@ -355,5 +356,6 @@ copied to the unit first.
 Hand-installed once for the first car test (visit 4, 2026-12-13) and removed the same day. Installed from the Store at
 visit 5 (2026-12-14, the roller remap). Easy exit (0.2.0) decided
 right in shadow mode on the car and moved the seat there and back, but stops on purpose came about 3 s late; 0.2.1
-fixes that and is bench-tested only. It stays in shadow mode by default until the parked motion test has passed; only
-then is `easyExit.shadow` set to `false` for real seat motion.
+fixes that and passed the parked motion test on the car (visit 7, 2026-12-15). 0.2.2 (the belt memory) is tested off
+the car only. Shadow mode is still the default on a fresh install: real seat motion needs `easyExit.shadow` set to
+`false`; an update keeps the setting.
