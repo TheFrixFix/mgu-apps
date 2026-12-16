@@ -14,18 +14,22 @@
  * whenever the roller checkbox is.
  *
  * Easy exit: an "Easy exit" row under the master switch opens the Easy exit
- * page (container 2, ST_OnlineApps_AutomationsEasyExit): its "Driver seat"
- * checkbox switches easyExit, and a status line under it says what easy exit
- * is doing (Ready, Moving out, Out, Blocked: rear passenger, Fault: <why>,
- * Disabled: Comfort's easy exit is on, ...). Under it,
- * "Disabled with rear passengers" sends rearBlock. Under an "Exit position" header:
- * the "Exit position" drop-down (Fixed, Automatic) sends exitMode; in Fixed,
- * "Save current position as exit position" sends {"cmd":"saveExitPosition"}
- * and the line under it says what is saved (or why a save was refused), and
- * "Save all axes" sends saveAllAxes; in Automatic, "Seat moves back" (A little,
- * Medium, Max) sends moveBack. The rows that don't apply to the chosen mode
- * are greyed (the oap-sdk's drop-down can't be hidden). Under a "Return"
- * header, "Return even if the seat was moved" sends returnIfMoved.
+ * page (container 2, ST_OnlineApps_AutomationsEasyExit): "Driver seat" and
+ * "Passenger seat" checkboxes, each with a status line under it (Ready,
+ * Moving out, Out, Blocked: rear passenger, Fault: <why>, Disabled: Comfort's
+ * easy exit is on, ...; the passenger row is greyed for an older backend
+ * without easyExit.passenger). "Driver seat" switches easyExit; "Passenger
+ * seat" sends {"cmd":"set","feature":"easyExit","passenger":{"enabled":...}}.
+ * Under them, "Disabled with rear passengers" sends rearBlock. Under an
+ * "Exit position" header (and a "Passenger exit position" header for the
+ * second seat): each seat's "Exit position" drop-down (Fixed, Automatic)
+ * sends its exitMode; in Fixed, "Save current position as exit position"
+ * sends {"cmd":"saveExitPosition","seat":"driver"|"passenger"} and the line
+ * under it says what is saved (or why a save was refused), and "Save all
+ * axes" sends its saveAllAxes; in Automatic, "Seat moves back" (A little,
+ * Medium, Max) sends its moveBack. The rows that don't apply to the chosen
+ * mode are greyed (the oap-sdk's drop-down can't be hidden). Under a
+ * "Return" header, "Return even if the seat was moved" sends returnIfMoved.
  *
  * Master switch: the first row, "Automations on", with its own status row
  * shown only while a head-unit restart is needed. While it is off the
@@ -42,7 +46,7 @@ const OnlineApp = require('oap-sdk/src/core/OnlineApp.js');
 const logging = require('oap-sdk/src/logging/logging');
 const { BackendClient } = require('./backend_client.js');
 const filelog = require('./filelog.js');
-const { rollerView, masterView, accelView, easyExitView, rearBlockView, returnIfMovedView, exitPositionView, ACCEL_LEVELS, EXIT_MODES, MOVE_BACKS } = require('./view.js');
+const { rollerView, masterView, accelView, easyExitView, passengerEasyExitView, rearBlockView, returnIfMovedView, exitPositionView, ACCEL_LEVELS, EXIT_MODES, MOVE_BACKS } = require('./view.js');
 
 const logger = logging.getSDKLogger();
 
@@ -63,6 +67,14 @@ const EE_ALL_NAME = 'autoEeAllAxes';
 const EE_REAR_NAME = 'autoEeRearBlock';
 const EE_BACK_NAME = 'autoEeMoveBack';
 const EE_RETURN_NAME = 'autoEeReturnIfMoved';
+const EE_PASS_NAME = 'autoEePassenger';
+const EE_PASS_STATUS_NAME = 'autoEePassengerStatus';
+const EE_PASS_HEAD_NAME = 'autoEeHeadPassengerPosition';
+const EE_PASS_MODE_NAME = 'autoEePassengerMode';
+const EE_PASS_SAVE_NAME = 'autoEePassengerSave';
+const EE_PASS_SAVED_NAME = 'autoEePassengerSaved';
+const EE_PASS_ALL_NAME = 'autoEePassengerAllAxes';
+const EE_PASS_BACK_NAME = 'autoEePassengerBack';
 const FEATURE = 'rollerRemap';
 const PRESS_DEDUPE_MS = 400;
 /* Start reasons that mean the user is looking: the tap (or command) that
@@ -84,7 +96,9 @@ class AutomationsApp extends OnlineApp {
         this._lastPress = {};
         this._rhmiReady = false;
         this._saveId = null;
+        this._saveSeat = 'driver';
         this._saveError = '';
+        this._passengerSaveError = '';
         this._client.on('reply', (msg) => this._onReply(msg));
         /* not _shutdown: oap-sdk 4.20.2's OnlineApp has a _shutdown method of its own, which start() binds */
         this._shutdownPromise = null;
@@ -149,20 +163,23 @@ class AutomationsApp extends OnlineApp {
         this._eeState = rhmi.getByName(EE_STATE_NAME);
         const names = [MASTER_NAME, MASTER_STATUS_NAME, ROLLER_NAME, STATUS_NAME, ACCEL_NAME, EE_BUTTON_NAME, EE_NAME,
             EE_STATUS_NAME, EE_MODE_NAME, EE_SAVE_NAME, EE_SAVED_NAME, EE_ALL_NAME, EE_BACK_NAME, EE_REAR_NAME,
-            EE_RETURN_NAME];
+            EE_RETURN_NAME, EE_PASS_NAME, EE_PASS_STATUS_NAME, EE_PASS_HEAD_NAME, EE_PASS_MODE_NAME, EE_PASS_SAVE_NAME,
+            EE_PASS_SAVED_NAME, EE_PASS_ALL_NAME, EE_PASS_BACK_NAME];
         names.forEach((name) => { this._components[name] = rhmi.getByName(name); });
         if (!this._state || !this._eeState || names.some((name) => !this._components[name])) {
             return Promise.reject(new Error('uiDescription lacks the Automations page'));
         }
-        /* checkbox name -> [feature, view] */
+        /* checkbox name -> [feature, view, optional sender] */
         const boxes = {};
         boxes[MASTER_NAME] = ['master', masterView];
         boxes[ROLLER_NAME] = [FEATURE, rollerView];
         boxes[EE_NAME] = ['easyExit', easyExitView];
+        boxes[EE_PASS_NAME] = ['easyExit', passengerEasyExitView,
+            (view) => this._client.setEasyExit({ passenger: { enabled: !view.checked } })];
         const byId = {};
         Object.keys(boxes).forEach((name) => {
             const comp = this._components[name];
-            comp.on('action', () => this._onPress(name, boxes[name][0], boxes[name][1]));
+            comp.on('action', () => this._onPress(name, boxes[name][0], boxes[name][1], boxes[name][2]));
             try {
                 byId[Number(comp.getId())] = name;
             } catch (e) {
@@ -173,16 +190,22 @@ class AutomationsApp extends OnlineApp {
          * then decides what it shows */
         this._components[ACCEL_NAME].on('action', (ev) => this._onAccel(ev && ev.row));
         this._components[EE_MODE_NAME].on('action', (ev) => this._onPick(EE_MODE_NAME, ev && ev.row, EXIT_MODES, 'exitMode',
-            (v) => v.mode.available));
+            (v) => v.mode.available, 'driver'));
         this._components[EE_BACK_NAME].on('action', (ev) => this._onPick(EE_BACK_NAME, ev && ev.row, MOVE_BACKS, 'moveBack',
-            (v) => v.moveBack.available));
+            (v) => v.moveBack.available, 'driver'));
+        this._components[EE_PASS_MODE_NAME].on('action', (ev) => this._onPick(EE_PASS_MODE_NAME, ev && ev.row, EXIT_MODES, 'exitMode',
+            (v) => v.mode.available, 'passenger'));
+        this._components[EE_PASS_BACK_NAME].on('action', (ev) => this._onPick(EE_PASS_BACK_NAME, ev && ev.row, MOVE_BACKS, 'moveBack',
+            (v) => v.moveBack.available, 'passenger'));
         /* buttons and the Save all axes checkbox: name -> what a press does */
         const buttons = {};
         buttons[EE_BUTTON_NAME] = () => this._openEasyExit();
-        buttons[EE_SAVE_NAME] = () => this._onSave();
-        buttons[EE_ALL_NAME] = () => this._onAllAxes();
+        buttons[EE_SAVE_NAME] = () => this._onSave('driver');
+        buttons[EE_ALL_NAME] = () => this._onAllAxes(EE_ALL_NAME, 'driver');
         buttons[EE_REAR_NAME] = () => this._onRearBlock();
         buttons[EE_RETURN_NAME] = () => this._onReturnIfMoved();
+        buttons[EE_PASS_SAVE_NAME] = () => this._onSave('passenger');
+        buttons[EE_PASS_ALL_NAME] = () => this._onAllAxes(EE_PASS_ALL_NAME, 'passenger');
         const buttonById = {};
         Object.keys(buttons).forEach((name) => {
             this._components[name].on('action', buttons[name]);
@@ -199,7 +222,7 @@ class AutomationsApp extends OnlineApp {
             }
             const name = byId[Number(ev.sourceId)];
             if (name) {
-                this._onPress(name, boxes[name][0], boxes[name][1]);
+                this._onPress(name, boxes[name][0], boxes[name][1], boxes[name][2]);
             } else if (buttonById[Number(ev.sourceId)]) {
                 buttonById[Number(ev.sourceId)]();
             }
@@ -263,7 +286,7 @@ class AutomationsApp extends OnlineApp {
             .catch((err) => logger.warn(`openEntryState failed: ${err && err.message}`));
     }
 
-    _onPress(name, feature, viewOf) {
+    _onPress(name, feature, viewOf, sender) {
         const now = Date.now();
         if (now - (this._lastPress[name] || 0) < PRESS_DEDUPE_MS) {
             return;
@@ -277,8 +300,8 @@ class AutomationsApp extends OnlineApp {
             this._render();
             return;
         }
-        const id = this._client.set(feature, !view.checked);
-        logger.info(`set ${feature} ${!view.checked} (id ${id})`);
+        const id = sender ? sender(view) : this._client.set(feature, !view.checked);
+        logger.info(`${name} set ${feature} ${!view.checked} (id ${id})`);
     }
 
     _onAccel(row) {
@@ -309,36 +332,40 @@ class AutomationsApp extends OnlineApp {
         return true;
     }
 
-    /* An exit position drop-down's item picked: set easyExit's field to it. */
-    _onPick(name, row, values, field, usable) {
+    /* An exit position drop-down's item picked: set that seat's easyExit field to it. */
+    _onPick(name, row, values, field, usable, seat) {
         if (!this._fresh(name)) {
             return;
         }
         delete this._written[`${name}:selected`];
         const value = values[Number(row)];
-        if (!usable(exitPositionView(this._client.state, this._saveError)) || !value) {
+        const which = seat === 'passenger' ? 'passenger' : 'driver';
+        const err = which === 'passenger' ? this._passengerSaveError : this._saveError;
+        if (!usable(exitPositionView(this._client.state, err, which)) || !value) {
             logger.info(`${name} item ${row} picked while unavailable or unknown; ignored`);
             this._render();
             return;
         }
         const fields = {};
         fields[field] = value;
-        const id = this._client.setEasyExit(fields);
-        logger.info(`set easyExit ${field} ${value} (id ${id})`);
+        const id = this._client.setEasyExit(which === 'passenger' ? { passenger: fields } : fields);
+        logger.info(`set easyExit ${which === 'passenger' ? 'passenger ' : ''}${field} ${value} (id ${id})`);
     }
 
-    _onAllAxes() {
-        if (!this._fresh(EE_ALL_NAME)) {
+    _onAllAxes(name, seat) {
+        if (!this._fresh(name)) {
             return;
         }
-        delete this._written[`${EE_ALL_NAME}:checked`];
-        const view = exitPositionView(this._client.state, this._saveError).allAxes;
+        delete this._written[`${name}:checked`];
+        const which = seat === 'passenger' ? 'passenger' : 'driver';
+        const err = which === 'passenger' ? this._passengerSaveError : this._saveError;
+        const view = exitPositionView(this._client.state, err, which).allAxes;
         if (!view.available) {
             this._render();
             return;
         }
-        const id = this._client.setEasyExit({ saveAllAxes: !view.checked });
-        logger.info(`set easyExit saveAllAxes ${!view.checked} (id ${id})`);
+        const id = this._client.setEasyExit(which === 'passenger' ? { passenger: { saveAllAxes: !view.checked } } : { saveAllAxes: !view.checked });
+        logger.info(`set easyExit ${which === 'passenger' ? 'passenger ' : ''}saveAllAxes ${!view.checked} (id ${id})`);
     }
 
     _onRearBlock() {
@@ -369,13 +396,18 @@ class AutomationsApp extends OnlineApp {
         logger.info(`set easyExit returnIfMoved ${!view.checked} (id ${id})`);
     }
 
-    _onSave() {
-        if (!this._fresh(EE_SAVE_NAME) || !exitPositionView(this._client.state, this._saveError).save.available) {
+    _onSave(seat) {
+        const which = seat === 'passenger' ? 'passenger' : 'driver';
+        const name = which === 'passenger' ? EE_PASS_SAVE_NAME : EE_SAVE_NAME;
+        const err = which === 'passenger' ? this._passengerSaveError : this._saveError;
+        if (!this._fresh(name) || !exitPositionView(this._client.state, err, which).save.available) {
             return;
         }
-        this._saveError = '';
-        this._saveId = this._client.saveExitPosition();
-        logger.info(`saveExitPosition (id ${this._saveId})`);
+        if (which === 'passenger') this._passengerSaveError = '';
+        else this._saveError = '';
+        this._saveSeat = which;
+        this._saveId = this._client.saveExitPosition(which);
+        logger.info(`saveExitPosition ${which} (id ${this._saveId})`);
         this._render();
     }
 
@@ -384,7 +416,9 @@ class AutomationsApp extends OnlineApp {
             return;
         }
         this._saveId = null;
-        this._saveError = msg.ok ? '' : String(msg.error || 'refused');
+        const why = msg.ok ? '' : String(msg.error || 'refused');
+        if (this._saveSeat === 'passenger') this._passengerSaveError = why;
+        else this._saveError = why;
         this._render();
     }
 
@@ -397,6 +431,7 @@ class AutomationsApp extends OnlineApp {
         this._renderBox(ROLLER_NAME, STATUS_NAME, rollerView(state));
         this._renderAccel(accelView(state));
         this._renderBox(EE_NAME, EE_STATUS_NAME, easyExitView(state));
+        this._renderBox(EE_PASS_NAME, EE_PASS_STATUS_NAME, passengerEasyExitView(state));
         const rear = rearBlockView(state);
         const rearBox = this._components[EE_REAR_NAME];
         this._renderEnabled(EE_REAR_NAME, rear.available);
@@ -405,7 +440,7 @@ class AutomationsApp extends OnlineApp {
         const retBox = this._components[EE_RETURN_NAME];
         this._renderEnabled(EE_RETURN_NAME, ret.available);
         this._write(`${EE_RETURN_NAME}:checked`, ret.checked, (v) => retBox.setValue(0, 'eParam_RowSelected', v, 'Bool'));
-        const ep = exitPositionView(state, this._saveError);
+        const ep = exitPositionView(state, this._saveError, 'driver');
         this._renderDropDown(EE_MODE_NAME, ep.mode);
         this._renderDropDown(EE_BACK_NAME, ep.moveBack);
         this._renderEnabled(EE_SAVE_NAME, ep.save.available);
@@ -415,6 +450,16 @@ class AutomationsApp extends OnlineApp {
         const all = this._components[EE_ALL_NAME];
         this._renderEnabled(EE_ALL_NAME, ep.allAxes.available);
         this._write(`${EE_ALL_NAME}:checked`, ep.allAxes.checked, (v) => all.setValue(0, 'eParam_RowSelected', v, 'Bool'));
+        const pep = exitPositionView(state, this._passengerSaveError, 'passenger');
+        this._renderDropDown(EE_PASS_MODE_NAME, pep.mode);
+        this._renderDropDown(EE_PASS_BACK_NAME, pep.moveBack);
+        this._renderEnabled(EE_PASS_SAVE_NAME, pep.save.available);
+        const psaved = this._components[EE_PASS_SAVED_NAME];
+        this._write(`${EE_PASS_SAVED_NAME}:text`, pep.saved.text, (v) => psaved.setValue(0, 'Text', v, 'Text'));
+        this._write(`${EE_PASS_SAVED_NAME}:visible`, pep.saved.visible, (v) => psaved.setVisible(v));
+        const pall = this._components[EE_PASS_ALL_NAME];
+        this._renderEnabled(EE_PASS_ALL_NAME, pep.allAxes.available);
+        this._write(`${EE_PASS_ALL_NAME}:checked`, pep.allAxes.checked, (v) => pall.setValue(0, 'eParam_RowSelected', v, 'Bool'));
     }
 
     _renderAccel(view) {
@@ -485,4 +530,6 @@ class AutomationsApp extends OnlineApp {
 }
 
 module.exports = { AutomationsApp, STATE_NAME, ROLLER_NAME, STATUS_NAME, MASTER_NAME, MASTER_STATUS_NAME, ACCEL_NAME,
-    EE_STATE_NAME, EE_BUTTON_NAME, EE_NAME, EE_STATUS_NAME, EE_MODE_NAME, EE_SAVE_NAME, EE_SAVED_NAME, EE_ALL_NAME, EE_BACK_NAME };
+    EE_STATE_NAME, EE_BUTTON_NAME, EE_NAME, EE_STATUS_NAME, EE_MODE_NAME, EE_SAVE_NAME, EE_SAVED_NAME, EE_ALL_NAME, EE_BACK_NAME,
+    EE_PASS_NAME, EE_PASS_STATUS_NAME, EE_PASS_HEAD_NAME, EE_PASS_MODE_NAME, EE_PASS_SAVE_NAME, EE_PASS_SAVED_NAME,
+    EE_PASS_ALL_NAME, EE_PASS_BACK_NAME };

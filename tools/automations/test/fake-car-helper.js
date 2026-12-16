@@ -29,6 +29,7 @@ const opts = env.FAKE_CAR_OPTS ? JSON.parse(env.FAKE_CAR_OPTS) : {};
 try {
   const prev = JSON.parse(fs.readFileSync(env.FAKE_CAR_STATE, 'utf8'));
   opts.seat = prev.seat;
+  if (prev.passengerSeat) opts.passengerSeat = prev.passengerSeat;
   opts.car = prev.car;
 } catch (e) { /* a fresh car */ }
 const car = new SimCar(opts);
@@ -53,7 +54,7 @@ let lastDump = '';
 function dump() {
   if (!env.FAKE_CAR_STATE) return;
   const t = now();
-  const s = JSON.stringify({ seat: car.seatAt(t), motors: car.motorsAt(t), jobs: car.jobs, car: car.c });
+  const s = JSON.stringify({ seat: car.seatAt(t), passengerSeat: car.seatAt(t, 'passenger'), motors: car.motorsAt(t), jobs: car.jobs, car: car.c });
   if (s === lastDump) return;
   lastDump = s;
   const tmp = env.FAKE_CAR_STATE + '.tmp';
@@ -91,7 +92,7 @@ setInterval(() => {
       fresh.slice(0, end).split('\n').filter(Boolean).forEach((l) => {
         const m = JSON.parse(l);
         if (m.set) { log('car ' + JSON.stringify(m.set)); car.set(m.set, now()); }
-        if (m.driveTo) { log('driveTo ' + JSON.stringify(m.driveTo)); car.driveTo(m.driveTo.axis, m.driveTo.to, now()); }
+        if (m.driveTo) { log('driveTo ' + JSON.stringify(m.driveTo)); car.driveTo(m.driveTo.axis, m.driveTo.to, now(), m.driveTo.seat); }
         if (m.seatSwitch) {
           log('seatSwitch ' + JSON.stringify(m.seatSwitch));
           car.seatSwitch(m.seatSwitch.axis, m.seatSwitch.dir, now(), m.seatSwitch.ms || 500);

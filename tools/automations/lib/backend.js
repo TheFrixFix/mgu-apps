@@ -9,18 +9,19 @@
 //                                its settings section, normalized: raw is what the file holds (anything, or undefined
 //                                for a fresh or broken file), fileVersion the file's "version". The section always has
 //                                a boolean `enabled`; unknown fields should be kept (rollback)
-//   parseSet(msg) -> { patch } | { error }
+//   parseSet(msg, section) -> { patch } | { error }
 //                                the `set` line's fields other than cmd, id, feature and enabled (checked here):
-//                                its own settings to merge into the section, or why the line is refused
+//                                its own settings to merge into the section, or why the line is refused; section is
+//                                the current normalized section (for nested parts such as easyExit.passenger)
 //   state(section) -> object     its part of the state sent to the app ({ enabled, status, detail, ... }). While the
 //                                master switch is off the backend reports status 'master-off' and an empty detail
 //   apply(section, prev)         bring what runs in line with the section; called only while the master switch is
 //                                on, at start (prev null), at master on (prev null) and after each saved change
 //   stop(cb)                     stop everything it runs (master off, shutdown); cb once stopped
 //   emits 'change'               when its state may have changed
-//   commands (optional)          { <cmd>: fn(section, cb(error | null, patch)) }: protocol commands other than get
-//                                and set that the feature answers (easyExit: saveExitPosition). The patch is saved
-//                                and applied as a `set`'s would be
+//   commands (optional)          { <cmd>: fn(section, cb(error | null, patch), msg) }: protocol commands other than
+//                                get and set that the feature answers (easyExit: saveExitPosition; msg carries
+//                                fields such as seat). The patch is saved and applied as a `set`'s would be
 'use strict';
 
 const EventEmitter = require('events');
@@ -53,7 +54,12 @@ class Backend extends EventEmitter {
     const s = { version: 1, master: { enabled: m, hookLoaded: this.hook.loaded, restartNeeded: m && !this.hook.loaded } };
     this.features.forEach((f) => {
       const part = f.state(this.settings[f.name]);
-      if (!m) { part.status = 'master-off'; part.detail = ''; }
+      if (!m) {
+        part.status = 'master-off'; part.detail = '';
+        if (part.passenger && typeof part.passenger === 'object') {
+          part.passenger.status = 'master-off'; part.passenger.detail = '';
+        }
+      }
       s[f.name] = part;
     });
     return s;
@@ -100,7 +106,7 @@ class Backend extends EventEmitter {
     if (msg.feature !== 'master' && !f) return 'unknown feature';
     if (msg.enabled !== undefined && typeof msg.enabled !== 'boolean') return 'enabled must be true or false';
     if (!f) return this.setMaster(msg);
-    const parsed = f.parseSet(msg);
+    const parsed = f.parseSet(msg, this.settings[f.name]);
     if (parsed.error) return parsed.error;
     const patch = Object.assign({}, parsed.patch);
     if (msg.enabled !== undefined) patch.enabled = msg.enabled;
@@ -118,7 +124,7 @@ class Backend extends EventEmitter {
       if (err) { cb(err); return; }
       if (!this.settings.master.enabled) { cb('master off'); return; }
       cb(this.patch(f, patch || {}));
-    });
+    }, msg);
   }
 
   // Saves a feature's changed settings and applies them: null, or why not.

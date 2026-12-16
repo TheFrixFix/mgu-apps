@@ -2,17 +2,20 @@
 // Easy exit: the car's signals, decoded from the helper's event lines into what the state machine needs. Pure.
 // Layouts from the workspace car-docs/vehicle-signals.md (car-tested). Node 8 compatible.
 //
-// The car part of the core's state: { cond, gear, gearAt, speedKmh, speedAt, brake, beltDR, beltRL, doorDR,
-// remoteStart, seatFA, seatMem1 } (null while unheard; times are the monotonic ms they were heard at). beltRL: the
-// rear-left belt, behind the driver (0 unbuckled, 1 buckled, car-tested on all four seats; 2 no seat fitted).
-// seatFA / seatMem1: the driver's seat fore-aft switch and memory button 1 from 0xb512 0x8017 (true held, false
-// released, null while unheard; see the comment in onEvent for what was ever captured).
+// The car part of the core's state: { cond, gear, gearAt, speedKmh, speedAt, brake, beltDR, beltPS, beltRL, beltRR,
+// occPS, doorDR, doorPS, remoteStart, seatFA, seatMem1 } (null while unheard; times are the monotonic ms they were
+// heard at). Belts: 0 unbuckled, 1 buckled, 2 no seat fitted (car-tested on all four seats). beltRL/beltRR: rear-left
+// (behind the driver) and rear-right (behind the passenger). occPS: the passenger occupancy field, 3 occupied, 0
+// empty, 4 no sensor. seatFA / seatMem1: the driver's seat fore-aft switch and memory button 1 from 0xb512 0x8017
+// (true held, false released, null while unheard; see the comment in onEvent for what was ever captured).
 //
 // Edges (what the state machine reacts to): switched-off, switched-on (into ready to drive or driving from any
 // other heard condition: a condition first heard as on is no edge; remote: true while the remote start is active
-// or not heard yet, D28), buckled (the driver's belt from heard unbuckled to buckled: a belt first heard buckled is
-// no edge), door-opened (the driver's door heard open, after anything else), seat-fa-pressed and
-// seat-memory1-pressed (heard released to held; a first-heard held value is no edge, but the held level counts).
+// or not heard yet, D28), buckled and unbuckled (a belt from heard unbuckled to buckled, or heard buckled to
+// unbuckled: a belt first heard in either state, or going unknown, is no edge; seat: driver | passenger),
+// door-opened (a door heard open, after anything else; seat: driver | passenger), seat-fa-pressed and
+// seat-memory1-pressed (driver; heard released to held; a first-heard held value is no edge, but the held level
+// counts).
 // Remote start: the car's "remote start active" (statusEngineRunParkFunction, byte 5 of the park functions = 2);
 // the condition stays standby during one.
 'use strict';
@@ -31,8 +34,8 @@ const ALIVE_UNAVAILABLE = 15;
 const REMOTE_START_ACTIVE = 2;
 
 function init() {
-  return { cond: null, gear: null, gearAt: null, speedKmh: null, speedAt: null, brake: null, beltDR: null, beltRL: null,
-    doorDR: null, remoteStart: null, seatFA: null, seatMem1: null };
+  return { cond: null, gear: null, gearAt: null, speedKmh: null, speedAt: null, brake: null, beltDR: null, beltPS: null,
+    beltRL: null, beltRR: null, occPS: null, doorDR: null, doorPS: null, remoteStart: null, seatFA: null, seatMem1: null };
 }
 
 function isOn(cond) { return cond === COND.READY || cond === COND.DRIVING; }
@@ -67,16 +70,24 @@ function onEvent(car, ev, now) {
   } else if (ev.key === P.EV.brake && b.length >= 1) {
     car.brake = b[0];
   } else if (ev.key === P.EV.belt && b.length >= 7) {
-    // a bad CRC or an unavailable alive counter: the belt is unknown
+    // a bad CRC or an unavailable alive counter: the belts and occupancy are unknown
     const ok = crc3530(b) === b[0] && (b[1] & 15) !== ALIVE_UNAVAILABLE;
-    const prev = car.beltDR;
+    const prevDR = car.beltDR, prevPS = car.beltPS;
     car.beltDR = ok ? b[2] & 3 : null;
+    car.beltPS = ok ? b[3] & 3 : null;
+    car.occPS = ok ? (b[3] >> 2) & 7 : null;
     car.beltRL = ok ? b[4] & 3 : null;
-    if (prev === BELT_UNBUCKLED && car.beltDR === BELT_BUCKLED) edges.push({ type: 'buckled' });
+    car.beltRR = ok ? b[5] & 3 : null;
+    if (prevDR === BELT_UNBUCKLED && car.beltDR === BELT_BUCKLED) edges.push({ type: 'buckled', seat: 'driver' });
+    if (prevPS === BELT_UNBUCKLED && car.beltPS === BELT_BUCKLED) edges.push({ type: 'buckled', seat: 'passenger' });
+    if (prevDR === BELT_BUCKLED && car.beltDR === BELT_UNBUCKLED) edges.push({ type: 'unbuckled', seat: 'driver' });
+    if (prevPS === BELT_BUCKLED && car.beltPS === BELT_UNBUCKLED) edges.push({ type: 'unbuckled', seat: 'passenger' });
   } else if (ev.key === P.EV.door && b.length >= 3) {
-    const prev = car.doorDR;
+    const prevDR = car.doorDR, prevPS = car.doorPS;
     car.doorDR = b[2] === 0 ? 'shut' : b[2] === 1 ? 'open' : null;
-    if (prev !== 'open' && car.doorDR === 'open') edges.push({ type: 'door-opened' });
+    car.doorPS = b[3] === undefined ? null : b[3] === 0 ? 'shut' : b[3] === 1 ? 'open' : null;
+    if (prevDR !== 'open' && car.doorDR === 'open') edges.push({ type: 'door-opened', seat: 'driver' });
+    if (prevPS !== 'open' && car.doorPS === 'open') edges.push({ type: 'door-opened', seat: 'passenger' });
   } else if (ev.key === P.EV.remote && b.length >= 6) {
     car.remoteStart = b[5] === REMOTE_START_ACTIVE;
   } else if (ev.key === P.EV.seat && b.length >= 15) {
@@ -88,8 +99,8 @@ function onEvent(car, ev, now) {
     const prevMem1 = car.seatMem1;
     car.seatFA = b[0] === 0x02 ? true : b[0] === 0x00 ? false : null;
     car.seatMem1 = b[9] === 0x01 ? true : b[9] === 0x00 ? false : null;
-    if (prevFA === false && car.seatFA === true) edges.push({ type: 'seat-fa-pressed' });
-    if (prevMem1 === false && car.seatMem1 === true) edges.push({ type: 'seat-memory1-pressed' });
+    if (prevFA === false && car.seatFA === true) edges.push({ type: 'seat-fa-pressed', seat: 'driver' });
+    if (prevMem1 === false && car.seatMem1 === true) edges.push({ type: 'seat-memory1-pressed', seat: 'driver' });
   }
   return edges;
 }
@@ -110,7 +121,7 @@ function staleAt(car, automatic) {
   return automatic && car.gearAt !== null ? car.gearAt + GEAR_FRESH_MS + 1 : Infinity;
 }
 
-function doorShut(car) { return car.doorDR === 'shut'; }
+function doorShut(car, seat) { return (seat === 'passenger' ? car.doorPS : car.doorDR) === 'shut'; }
 
 // Ready to drive or driving, as last heard.
 function switchedOn(car) { return isOn(car.cond); }
@@ -119,9 +130,21 @@ function switchedOn(car) { return isOn(car.cond); }
 // the start or a wake, or a bad CRC), unbuckled (0), no seat fitted (2; workspace car-docs/vehicle-signals.md) or the
 // undefined 3 is no rear passenger. One who isn't belted can't be seen (this car has no rear occupancy sensor).
 function rearLeftBuckled(car) { return car.beltRL === BELT_BUCKLED; }
+function rearRightBuckled(car) { return car.beltRR === BELT_BUCKLED; }
+
+// The passenger's belt heard as exactly unbuckled / buckled now (a bad CRC or unknown value is neither). The core
+// checks these levels when a passenger move would start or stop (review fix-17, A-D/C).
+function passengerUnbuckled(car) { return car.beltPS === BELT_UNBUCKLED; }
+function passengerBuckled(car) { return car.beltPS === BELT_BUCKLED; }
+
+// The passenger seat occupied (exactly 3; not heard, 0 empty, any other value counts as empty, D35).
+function passengerOccupied(car) { return car.occPS === 3; }
 
 // The driver's seat switch heard held now: the fore-aft switch or memory 1 (0xb512 0x8017), a level (also when
 // first heard held).
 function seatHeld(car) { return car.seatFA === true || car.seatMem1 === true; }
 
-module.exports = { init: init, onEvent: onEvent, standing: standing, staleAt: staleAt, doorShut: doorShut, switchedOn: switchedOn, rearLeftBuckled: rearLeftBuckled, seatHeld: seatHeld, COND: COND, GEAR_P: GEAR_P };
+module.exports = { init: init, onEvent: onEvent, standing: standing, staleAt: staleAt, doorShut: doorShut, switchedOn: switchedOn,
+  rearLeftBuckled: rearLeftBuckled, rearRightBuckled: rearRightBuckled, passengerUnbuckled: passengerUnbuckled,
+  passengerBuckled: passengerBuckled, passengerOccupied: passengerOccupied,
+  seatHeld: seatHeld, COND: COND, GEAR_P: GEAR_P };

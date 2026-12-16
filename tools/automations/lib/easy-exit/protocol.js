@@ -15,8 +15,8 @@ const SUBS = [
   ['cond', '0x1531 1 1 2 0x8002'],          // VehicleCondition: condition = byte 5
   ['gear', '0x1536 1 1 4 0x8004'],          // statusGearSelectionDrive: 3 = P
   ['speed', '0xb519 1 1 1 0x8008 0x803e'],  // vehicle speed (u16 BE / 64 km/h) and the parking brake
-  ['belts', '0x3530 1 1 1 0x8001'],         // belts and occupancy: driver's belt in byte 2, CRC in byte 0
-  ['doors', '0x5530 1 1 1 0x8001'],         // doors: driver's door in byte 2 (1 open, 0 shut)
+  ['belts', '0x3530 1 1 1 0x8001'],         // belts and occupancy: driver byte 2, passenger byte 3, rear byte 4/5
+  ['doors', '0x5530 1 1 1 0x8001'],         // doors: driver's door byte 2, passenger's byte 3 (1 open, 0 shut)
   ['remote', '0xb538 1 1 1 0x8016'],        // park functions: byte 5 = 2 while a remote start is active
   ['seat', '0xb512 1 1 1 0x8017', true],    // driver's seat switches (StatusSeatAdjustmentDR): optional
   ['gateway', '0xf8a6 128 1 1 0x8001'],     // TASU diagnostic gateway: the seat module's answers
@@ -65,6 +65,8 @@ function hexN(n, digits) { let s = n.toString(16); while (s.length < digits) s =
 const GATEWAY_CALL = '0xf8a6 128 1 1';
 const TESTER = 0xf2;
 const DRIVER_SEAT = 0x6d;
+const PASSENGER_SEAT = 0x6e;
+const SEAT_UNIT = { driver: DRIVER_SEAT, passenger: PASSENGER_SEAT };
 
 // A UDS request to a unit as the gateway call's payload: F2 <unit> <SID> 00 <n u16> <n u32> <data> 00,
 // n = number of data bytes after the SID.
@@ -128,7 +130,8 @@ function parsePositions(uds) {
 
 module.exports = {
   SUBS: SUBS, EV: EV, subLine: subLine, callLine: callLine, parseLine: parseLine, bytes: bytes, hexOf: hexOf, hexN: hexN,
-  GATEWAY_CALL: GATEWAY_CALL, DRIVER_SEAT: DRIVER_SEAT, udsRequest: udsRequest, parseUdsReply: parseUdsReply,
+  GATEWAY_CALL: GATEWAY_CALL, DRIVER_SEAT: DRIVER_SEAT, PASSENGER_SEAT: PASSENGER_SEAT, SEAT_UNIT: SEAT_UNIT,
+  udsRequest: udsRequest, parseUdsReply: parseUdsReply,
   AXES: AXES, MOTOR: MOTOR, PLUS: PLUS, MINUS: MINUS, SESSION_EXTENDED: SESSION_EXTENDED, SESSION_DEFAULT: SESSION_DEFAULT,
   READ_POSITIONS: READ_POSITIONS, motorJob: motorJob, motorStop: motorStop, matchAnswer: matchAnswer,
   parsePositions: parsePositions,
