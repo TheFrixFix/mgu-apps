@@ -203,6 +203,22 @@ const INVARIANTS = [
       assert.ok(r.out.persist === undefined || !r.state.motion, 'a write while the ' + r.state.moving + ' runs');
     },
   },
+  {
+    // ee/13-drift: the sitting position remembered across trips changes only when a return finishes, and is the
+    // true sitting position that return was going to, with where the seat really stopped
+    name: 'the sitting memory is set only by a finished return',
+    step(run, input, before, r) {
+      if (JSON.stringify(r.state.returned) === JSON.stringify(before.returned)) return;
+      assert.strictEqual(before.phase, 'returning', 'sitting memory changed outside a return: ' + before.phase);
+      assert.ok(before.sitting, 'a sitting position to remember');
+      assert.ok(r.state.returned && r.state.returned.sitting && r.state.returned.pos, 'both remembered positions');
+      assert.deepStrictEqual(r.state.returned.sitting, before.sitting, 'remembered a different sitting position');
+      assert.deepStrictEqual(Object.keys(r.state.returned.pos).sort(), Object.keys(before.sitting).sort(),
+        'the stopped position covers the sitting axes');
+      assert.strictEqual(r.state.phase, 'idle', 'set by a return that finished');
+      assert.strictEqual(r.state.sitting, null, 'set as the sitting position is used up');
+    },
+  },
 ];
 const REAR_GRACE_MS = 500;
 
