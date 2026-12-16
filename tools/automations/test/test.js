@@ -1447,6 +1447,74 @@ test('easy exit decision log: changes only, never periodic signals; rotation at 
   assert.ok((log1.match(/signal belt driver/g) || []).length <= 1, 'driver belt logged once');
 });
 
+// --- decision log: failed writes kept in memory (ee/13-drift) ---------------------------------------------------
+
+test('easy exit decision log: failed writes are kept in memory (bounded to 200, oldest dropped and counted), written ' +
+  'in order with their original times on the next write; warning once per failure period', async (t) => {
+  const decisionLogLib = require('../lib/easy-exit/decision-log');
+  const dir = path.join(t.dir, 'unit-retry');
+  fs.mkdirSync(dir);
+  const base = Date.parse('2026-01-01T12:00:00.000Z');
+  // the log path is a directory while the disk cannot be written: every write fails, as on the car after a wake
+  const file = path.join(dir, 'fail.log');
+  fs.mkdirSync(file);
+  let wall = base;
+  const warnings = [];
+  const lg = new decisionLogLib.DecisionLog({ file: file, now: () => wall, log: (m) => warnings.push(m) });
+  wall = base + 1000; lg.write('one');
+  wall = base + 2000; lg.write('two');
+  assert.strictEqual(warnings.length, 1, 'one warning for the failure period');
+  fs.rmdirSync(file);
+  wall = base + 3000; lg.write('three');
+  let lines = fs.readFileSync(file, 'utf8').trim().split('\n');
+  assert.deepStrictEqual(lines.map((l) => l.slice(25)), ['one', 'two', 'three'], 'in order, before the next line');
+  assert.strictEqual(lines[0].slice(0, 24), new Date(base + 1000).toISOString(), 'original time stamp kept');
+  assert.strictEqual(lines[1].slice(0, 24), new Date(base + 2000).toISOString());
+  // a second failure period warns again (the existing file is out of the way while the path fails)
+  fs.renameSync(file, file + '.saved');
+  fs.mkdirSync(file);
+  wall = base + 4000; lg.write('four');
+  assert.strictEqual(warnings.length, 2, 'warning again after a success');
+  fs.rmdirSync(file);
+  fs.renameSync(file + '.saved', file);
+  wall = base + 5000; lg.write('five');
+  lines = fs.readFileSync(file, 'utf8').trim().split('\n');
+  assert.deepStrictEqual(lines.map((l) => l.slice(25)), ['one', 'two', 'three', 'four', 'five']);
+
+  // bounded: 250 failed lines keep the newest 200 and note the 50 dropped; the size limit still applies after
+  const file2 = path.join(dir, 'bound.log');
+  fs.mkdirSync(file2);
+  const warnings2 = [];
+  const lg2 = new decisionLogLib.DecisionLog({ file: file2, now: () => wall, log: (m) => warnings2.push(m) });
+  for (let i = 0; i < 250; i++) {
+    wall = base + 10000 + i * 10;
+    lg2.write('line ' + i + ' ' + 'x'.repeat(10));
+  }
+  assert.strictEqual(warnings2.length, 1);
+  fs.rmdirSync(file2);
+  wall = base + 20000;
+  lg2.write('last line ' + 'y'.repeat(10));
+  const all = fs.readFileSync(file2, 'utf8').trim().split('\n');
+  assert.strictEqual(all.length, 202, 'note + 200 kept + the new line');
+  assert.ok(/50 .*dropped/.test(all[0]), 'says how many were dropped: ' + all[0]);
+  assert.ok(/ line 50 /.test(all[1]), 'oldest kept is line 50: ' + all[1]);
+  assert.strictEqual(all[1].slice(0, 24), new Date(base + 10000 + 50 * 10).toISOString(), 'kept its original time');
+  assert.ok(/^line 249 /.test(all[200].slice(25)), 'newest kept is line 249: ' + all[200]);
+  assert.ok(/ last line /.test(all[201]), 'then the new line: ' + all[201]);
+
+  // catching up with rotation: still bounded at maxBytes with one .1 file, the newest line written
+  const file3 = path.join(dir, 'rot.log');
+  fs.mkdirSync(file3);
+  const lg3 = new decisionLogLib.DecisionLog({ file: file3, now: () => wall, maxBytes: 1024, log: () => {} });
+  for (let i = 0; i < 50; i++) { wall += 10; lg3.write('kept ' + i + ' ' + 'z'.repeat(10)); }
+  fs.rmdirSync(file3);
+  wall += 10; lg3.write('newest line');
+  const last = fs.readFileSync(file3, 'utf8').trim().split('\n').pop();
+  assert.ok(/ newest line$/.test(last), 'the new line is last: ' + last);
+  assert.ok(fs.statSync(file3).size <= 1024 && fs.statSync(file3 + '.1').size <= 1024, 'bounded at maxBytes');
+  assert.deepStrictEqual(fs.readdirSync(dir).filter((f) => /^rot\.log/.test(f)).sort(), ['rot.log', 'rot.log.1']);
+});
+
 test('easy exit shadow allowlist: only canonical sub lines and exact driver-seat position/session gateway calls ' +
   'pass; motor jobs and STOPs are synthesised; malformed lines, other units, odd case, spacing, trailing bytes, ' +
   'unknown requests and urgent never pass', async (t) => {
