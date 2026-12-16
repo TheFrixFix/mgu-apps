@@ -203,8 +203,46 @@ const INVARIANTS = [
       assert.ok(r.out.persist === undefined || !r.state.motion, 'a write while the ' + r.state.moving + ' runs');
     },
   },
+  {
+    // Every stop on purpose (the move aborted: switch-on, door, rear buckle, not standing, Disabled, seat switch):
+    // the motors we drive (not the seat switch or a fold, which a STOP doesn't override) are off within one round trip,
+    // the coast and some margin while the module answers; where it was silent, within its own 3 s stop.
+    name: 'our motor is off within 1 s of any stop on purpose (4 s if the module was silent)',
+    step(run, input, before, r) {
+      const now = run.h.t;
+      if (r.state.motion && r.state.motion.aborted && (!before.motion || !before.motion.aborted)) {
+        run.stopsOnPurpose.push({ t: now, off: false });
+      }
+      const ours = run.h.car.motorsAt(now).some((a) => !run.h.car.motor[a].manual);
+      run.stopsOnPurpose.forEach((s) => {
+        if (!ours) s.off = true;
+        const silent = run.silent.some((w) => w[0] <= now && w[1] >= s.t - 1000);
+        if (!s.off && now - s.t > (silent ? STOP_SILENT_MS : STOP_MS)) {
+          assert.fail('our motor still runs ' + (now - s.t) + ' ms after the stop on purpose at ' + s.t);
+        }
+      });
+    },
+  },
+  {
+    // The sitting position remembered across trips changes only when a return finishes, and is the
+    // true sitting position that return was going to, with where the seat really stopped
+    name: 'the sitting memory is set only by a finished return',
+    step(run, input, before, r) {
+      if (JSON.stringify(r.state.returned) === JSON.stringify(before.returned)) return;
+      assert.strictEqual(before.phase, 'returning', 'sitting memory changed outside a return: ' + before.phase);
+      assert.ok(before.sitting, 'a sitting position to remember');
+      assert.ok(r.state.returned && r.state.returned.sitting && r.state.returned.pos, 'both remembered positions');
+      assert.deepStrictEqual(r.state.returned.sitting, before.sitting, 'remembered a different sitting position');
+      assert.deepStrictEqual(Object.keys(r.state.returned.pos).sort(), Object.keys(before.sitting).sort(),
+        'the stopped position covers the sitting axes');
+      assert.strictEqual(r.state.phase, 'idle', 'set by a return that finished');
+      assert.strictEqual(r.state.sitting, null, 'set as the sitting position is used up');
+    },
+  },
 ];
 const REAR_GRACE_MS = 500;
+const STOP_MS = 1000;
+const STOP_SILENT_MS = 4000;
 
 // What a car line says that stops the running move on purpose (before: the core's state as the line arrives), or null.
 function stopEvent(run, input, before) {
@@ -398,7 +436,8 @@ function makeRun(seed) {
 
   const run = { h: h, seed: seed, auto: auto, saved: saved, start: car, script: script, end: end, moveFrom: 0,
     moves: [], rearBlock: exit.rearBlock !== false, rlHeard: null, rlShift: 0, rearReturns: 0, jobsSeen: 0, faults: 0, silent: silent,
-    notStandingSince: null, disabledSince: null, disabledMoves: 0, stopHeard: null, failingStops: 0 };
+    notStandingSince: null, disabledSince: null, disabledMoves: 0, stopHeard: null, failingStops: 0,
+    stopsOnPurpose: [] };
   run.truth = () => {
     const c = h.car.c;
     // D29: a car the backend has never seen in P stands on the speed alone

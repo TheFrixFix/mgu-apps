@@ -23,15 +23,18 @@
 //
 // Numbers from the workspace car-docs (vehicle-signals.md, seat-module.md): condition on change, gear every ~500 ms,
 // speed every 20 ms while rolling then a final 0, never while standing. The seat module answers ~200 ms after a
-// request (it acts on it halfway), the gateway carries one request at a time (a request sent while another is in it
-// waits: a second STOP leaves ~0.2 s after the first), a motor starts ~100 ms after its job and stops by itself 3.0 s after the last
-// one, coasts ~6 counts after a STOP; fore-aft 45.5 counts/s forward, 51.3 rearward. Belts every ~200 ms (CRC and
-// alive counter as the car sends them), the doors every 5 s and on change, remote start ("remote start active" in
-// the park functions) on change.
+// request (it acts on it halfway); the diagnostic gateway does NOT queue (car-tested at visit 6): a request that
+// arrives while another is unanswered is dropped silently, not carried out and not answered (17 of 17 second
+// requests got no answer; 3 of 3 sent after the first answer were answered). opts.gatewayQueue keeps the old
+// queueing (one request waits for the previous answer) for a test that needs it. A motor starts ~100 ms after its
+// job and stops by itself 3.0 s after the last one, coasts ~6 counts after a STOP; fore-aft 45.5 counts/s forward,
+// 51.3 rearward. Belts every ~200 ms (CRC and alive counter as the car sends them), the doors every 5 s and on
+// change, remote start ("remote start active" in the park functions) on change.
 // opts.quiet: signals the car does not send by itself (a recording replayed beside it sends them): ['cond', ...].
 // The seat switch and the seat's own fold move: the module drives an axis without a job from us, and a job or
-// STOP for that axis does nothing until it ends (the switch overrides a diagnostic job). No signal reaches the head
-// unit (workspace notes: the seat-switch status event sends nothing on this car); only the positions show it.
+// STOP for that axis does nothing until it ends (the switch overrides a diagnostic job). When the switch is
+// released, a later motor job from us drives the seat again. No signal reaches the head unit (workspace notes: the
+// seat-switch status event sends nothing on this car); only the positions show it.
 //   car.seatSwitch(axis, dir, t, ms)   the driver holds the switch: axis driven in dir (1 plus, 2 minus) for ms
 //   car.driveTo(axis, to, t) -> end    the module drives axis to `to` by itself (a fold and its return): the time
 //                                      it gets there
@@ -45,8 +48,10 @@ const DEFAULTS = {
   // counts/s, [plus, minus]
   rates: { SLV: [45.5, 51.3], SHV: [73.7, 90.0], LNV: [62.9, 69.2], SNV: [60, 66] },
   ackMs: 5,             // the helper's ok to a gateway call
-  udsMs: 200,           // a UDS request's round trip
+  udsMs: 200,           // a UDS request's round trip (and the gateway busy time)
+  stopMs: 0,            // > 0: a STOP's answer takes this long (a STOP can take 2.8 s under load)
   actMs: 100,           // when the module acts on a request, after it was sent
+  stopsIgnored: 0,      // > 0: this many STOPs are answered but ignored (the motor runs on)
   startMs: 100,         // a motor starts this long after its job
   coastCounts: 6,       // after a STOP
   watchdogMs: 3000,     // the module stops a motor this long after its last job
@@ -60,7 +65,7 @@ const DEFAULTS = {
   pendingEveryMs: 0,    // > 0: the module answers every request only with NRC 0x78 (response pending), again every
                         // this many ms, for pendingForMs: a module that never finishes
   pendingForMs: 120000,
-  serialGateway: true,  // one request in the gateway at a time (car-docs/seat-module.md "Gateway concurrency")
+  gatewayQueue: false,  // true: old queueing (a request waits for the earlier answer); default: drop while unanswered
   car: { cond: 0x0a, gear: 3, speedKmh: 0, brake: 1, beltDR: 0, beltRL: 0, doorDR: 0, remoteStart: false },
 };
 
@@ -95,7 +100,8 @@ class SimCar {
     this.alive = 0;
     this.jobs = [];
     this.requests = [];
-    this.gatewayFree = 0;    // when the gateway takes the next request
+    this.dropped = [];       // diagnostic requests dropped because an earlier one was unanswered: { t, hex }
+    this.gatewayFree = 0;    // when the gateway's answer to the request in it goes out
     this.maxMotors = 0;
   }
 
@@ -242,6 +248,7 @@ class SimCar {
   act(axis, dir, t) {
     this.settle(axis, t);
     const m = this.motor[axis];
+    if (dir === 0 && this.o.stopsIgnored > 0) { this.o.stopsIgnored--; return; }
     this.jobs.push({ t: t, axis: axis, dir: dir });
     if (m && m.manual && t < m.until) return;   // the switch overrides
 
@@ -303,12 +310,19 @@ class SimCar {
       }
       return;
     }
-    const start = this.o.serialGateway ? Math.max(t, this.gatewayFree) : t;
-    this.gatewayFree = start + this.o.udsMs;
+    const isStop = sid === 0x2e && data[0] === 0xd7 && data[1] === 0x08 && data[3] === 0 && P.AXES[data[2]];
+    const answerMs = isStop && this.o.stopMs > 0 ? this.o.stopMs : this.o.udsMs;
+    if (!this.o.gatewayQueue && t < this.gatewayFree) {
+      // the gateway does not queue: the request is dropped (not carried out, no answer)
+      this.dropped.push({ t: t, hex: h });
+      return;
+    }
+    const start = this.o.gatewayQueue ? Math.max(t, this.gatewayFree) : t;
+    this.gatewayFree = start + answerMs;
     const at = start + this.o.actMs;
     const reply = (uds) => {
       const b = [0xf0, 0xf2, 0x71, 1, 0x0f, 0x0b, unit, 0, uds.length].concat(uds);
-      this.ev(start + this.o.udsMs, 'gateway', P.hexN(b.length, 8) + P.hexOf(b) + '000c00000000');
+      this.ev(start + answerMs, 'gateway', P.hexN(b.length, 8) + P.hexOf(b) + '000c00000000');
     };
     if (sid === 0x10) {
       this.ext = data[0] === 0x03;

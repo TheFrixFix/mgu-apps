@@ -66,6 +66,11 @@ const WAKE_JUMP_MS = 1000;
 // An axis further than this from both where the exit left it and where the driver sat has been moved while out
 // (D14, D22): the seat switch, a memory recall or someone else. The fold returns exactly (car-docs/vehicle-signals.md)
 const MOVED_COUNTS = 10;
+// The seat stays exactly where a move left it (car-tested at visit 6: 9 of 10 moves began at exactly the count the
+// one before ended at; the other was a memory recall, 5 counts away), but a return may stop a few counts off its
+// target (the coast). This much difference between the return's final read and the next exit's first read is read
+// noise only, so the seat is untouched; a larger change is the driver moving the seat.
+const SITTING_TOLERANCE = 2;
 const MAX_FAILURES = 3;   // failed moves in a row before Fault (D25)
 const REAR_PASSENGER = 'rear passenger';
 
@@ -118,6 +123,8 @@ function init(opts) {
     faultWhy: '',
     learned: {},          // speed and coast per axis and direction (lib/easy-exit/motion.js); kept while running
     sitting: saved.sitting,  // where the driver sat, kept from the exit until the return
+    returned: null,          // the last return that finished: { sitting: the true sitting position it returned to,
+                             // pos: where the seat really stopped }; not persisted
     out: saved.out,          // where the exit left the seat
     blocked: '',             // why the last switch-off moved nothing or its exit stopped (the rear passenger
                              // block), until the next switch-off, a switch-on or the return
@@ -461,8 +468,10 @@ function moveDone(s, ctx, r) {
       ctx.log('the seat was moved while out, "return even if the seat was moved" off: stays');
       dropSitting(s, ctx);
     } else if (r.ok && !r.held.length) {
-      // Returning -> Idle: the sitting position is used up
+      // Returning -> Idle: the sitting position is used up. Remember both it (the true sitting position) and where
+      // the seat really stopped (a return that failed, was stopped or found the seat moved does not replace them).
       ctx.log('returned');
+      s.returned = { sitting: Object.assign({}, s.sitting), pos: Object.assign({}, r.pos) };
       dropSitting(s, ctx);
     } else if (r.switched && !returnIfMoved(s)) {
       // Returning -> Idle (D21, D22): the driver took over and the seat stays where they put it
@@ -487,9 +496,18 @@ function moveDone(s, ctx, r) {
     }
     return;
   }
-  // the exit: the sitting position is where the first try found the seat
+  // the exit: the sitting position is where the first try found the seat, unless the seat is still where the last
+  // finished return stopped (per axis: within read noise) and the return missed its true sitting position
   if (r.from.SLV !== undefined && !s.sitting) {
-    s.sitting = r.from;
+    const sitting = {};
+    P.AXES.forEach((a) => {
+      if (r.from[a] === undefined) return;
+      const last = s.returned;
+      if (last && last.sitting[a] !== undefined && last.pos[a] !== undefined &&
+        Math.abs(r.from[a] - last.pos[a]) <= SITTING_TOLERANCE) sitting[a] = last.sitting[a];
+      else sitting[a] = r.from[a];
+    });
+    s.sitting = sitting;
     // a try again goes to the same place, not again as far from wherever the seat stopped
     P.AXES.forEach((a) => {
       const t = s.exitTargets[a];

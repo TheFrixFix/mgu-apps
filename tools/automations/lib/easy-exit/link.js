@@ -1,56 +1,146 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Easy exit: the core's side of the helper link. Pure. Two layers:
 //   - helper requests (sub, call) with ids, answered by `ok <id>` / `error <id>`;
-//   - UDS requests to the driver's seat module through the gateway: one at a time (the gateway carries one at a
-//     time), each answered by a gateway event matched by unit, SID and echoed bytes; NRC 0x78 (response pending)
-//     re-arms the wait. An urgent request (a STOP) goes out at once, beside the one in flight, and the helper sends
-//     it before anything it still holds.
+//   - UDS requests to the driver's seat module through the gateway: one at a time (car-tested at visit 6: the
+//     gateway does not queue, a request sent while an earlier one is unanswered is dropped silently), each answered
+//     by a gateway event matched by unit, SID and echoed bytes; NRC 0x78 (response pending) re-arms the wait.
+//     A STOP still carries `urgent` in the helper protocol (the helper, native and shadow, know it), but it is no
+//     longer sent beside the request in flight: it waits for that answer (or a short bound) and goes out first,
+//     before everything queued. A STOP that is not answered is sent again after a short time (as any request is), until it
+//     is answered or an overall bound is reached.
 // Node 8 compatible.
 //
-// State: { up, nextId, calls: { id: { tag } }, active: [uds], queue: [uds] }, uds = { req, tag, id, deadline, urgent }
+// State: { up, nextId, calls: { id: { tag, u? } }, active: uds | null, queue: [uds], cancelled: [result],
+//          cancelledAt, abandoned: [{ req }] }, uds = { req, tag, id, ids, deadline, urgent, sentAt, retryAt, pending }
 'use strict';
 
 const P = require('./protocol');
 
 const UDS_TIMEOUT_MS = 3000;     // car-docs/seat-module.md: default answer timeout
 const PENDING_TIMEOUT_MS = 5000; // after NRC 0x78
+// car-tested at visit 6: reads answer in 120-210 ms, motor jobs up to about 300 ms, STOPs 200-500 ms. 500 ms covers
+// all normal answers, is well under 1 s, and is the wait for an in-flight request before a STOP goes out anyway
+// (longer where the gateway answers slowly: stopWait).
+const STOP_WAIT_MS = 500;
+// An unanswered request is sent again after this long, or two round trips where the gateway answers slowly (retryWait).
+// Not sooner: a repeat that crosses with the first one's answer is taken as a new request, and what is sent beside it
+// is dropped. Every request may be repeated: reads, sessions and STOPs change nothing, a job only re-arms its motor.
+const RETRY_MS = 700;
+const RTT_MAX_MS = 1500;
+// A STOP can legitimately take long to be answered (2.8 s once under a heavy load), so its overall bound is 4 s.
+const STOP_TIMEOUT_MS = 4000;
 
-function init() { return { up: false, nextId: 1, calls: {}, active: [], queue: [] }; }
+function init() {
+  return { up: false, nextId: 1, calls: {}, active: null, queue: [], cancelled: [], cancelledAt: null, abandoned: [],
+    repeated: false, rtt: null };   // rtt: how long answers take lately: up at once, down slowly
+}
+
+function stopWait(st) { return Math.max(STOP_WAIT_MS, Math.round(1.5 * (st.rtt || 0))); }
+function retryWait(st) { return Math.max(RETRY_MS, Math.round(2 * (st.rtt || 0))); }
 
 // A helper request; returns its id. tag: who gets the answer ({ tag, ok, hex | why } from onLine).
-function request(st, ctx, line, tag) {
+function request(st, ctx, line, tag, u) {
   const id = st.nextId++;
-  st.calls[id] = { tag: tag };
+  st.calls[id] = u ? { tag: tag, u: u } : { tag: tag };
   ctx.out.helper.push(line(id));
   return id;
 }
 function sub(st, ctx, args, tag) { return request(st, ctx, (id) => P.subLine(id, args), tag); }
 
-// A UDS request (array of bytes) to the driver's seat; the answer comes back from onLine/tick as
-// { tag, ok: true, uds } or { tag, ok: false, why }.
-function uds(st, ctx, req, tag, urgent) {
-  const u = { req: req, tag: tag, id: null, deadline: null, urgent: !!urgent };
-  if (urgent || !st.active.some((a) => !a.urgent)) issue(st, ctx, u);
-  else st.queue.push(u);
+function isJobReq(req) { return req[0] === 0x2e && req[4] !== 0; }
+function axisOf(req) { return P.AXES[req[3]]; }
+
+// Sends a physical call for u. The deadline is the first attempt's overall bound; a resend only re-arms the retry.
+function sendAttempt(st, ctx, u) {
+  if (u.deadline === null) u.deadline = ctx.now + (u.urgent ? STOP_TIMEOUT_MS : UDS_TIMEOUT_MS);
+  u.id = request(st, ctx, (id) => P.callLine(id, P.GATEWAY_CALL, P.udsRequest(P.DRIVER_SEAT, u.req), u.urgent), 'uds', u);
+  u.ids.push(u.id);
+  u.retryAt = ctx.now + retryWait(st);
 }
 
 function issue(st, ctx, u) {
-  u.deadline = ctx.now + UDS_TIMEOUT_MS;
-  u.id = request(st, ctx, (id) => P.callLine(id, P.GATEWAY_CALL, P.udsRequest(P.DRIVER_SEAT, u.req), u.urgent), 'uds');
-  st.active.push(u);
+  st.active = u;
+  u.sentAt = ctx.now;
+  sendAttempt(st, ctx, u);
+}
+
+function insertStop(st, u) {
+  // STOPs go first, in arrival order; everything else keeps its queue order behind them
+  let i = 0;
+  while (i < st.queue.length && st.queue[i].urgent) i++;
+  st.queue.splice(i, 0, u);
+}
+
+// A UDS request (array of bytes) to the driver's seat; the answer comes back from onLine/tick as
+// { tag, ok: true, uds } or { tag, ok: false, why }.
+function uds(st, ctx, req, tag, urgent) {
+  const u = { req: req, tag: tag, id: null, ids: [], deadline: null, urgent: !!urgent, sentAt: null, retryAt: null,
+    pending: false };
+  if (u.urgent) {
+    // No motor job may be issued once a stop was asked for, also not one already queued (for that axis; the stops of
+    // a whole move are for every running axis). Any queued job for it is failed back to its owner.
+    const axis = axisOf(req);
+    const kept = [];
+    st.queue.forEach((q) => {
+      if (isJobReq(q.req) && axisOf(q.req) === axis) {
+        q.ids.forEach((id) => { delete st.calls[id]; });
+        st.cancelled.push({ tag: q.tag, req: q.req, ok: false, why: 'not sent: STOP asked' });
+        st.cancelledAt = ctx.now;
+      } else kept.push(q);
+    });
+    st.queue = kept;
+    if (!st.active) issue(st, ctx, u);
+    else insertStop(st, u);
+    return;
+  }
+  const axis = isJobReq(req) ? axisOf(req) : null;
+  const stopForAxis = (u) => u.urgent && axisOf(u.req) === axis;
+  if (axis && ((st.active && stopForAxis(st.active)) || st.queue.some(stopForAxis))) {
+    // a job for an axis whose STOP was already asked for: never issue it
+    st.cancelled.push({ tag: tag, req: req, ok: false, why: 'not sent: STOP asked' });
+    st.cancelledAt = ctx.now;
+    return;
+  }
+  if (!st.active) issue(st, ctx, u);
+  else st.queue.push(u);
 }
 
 function finish(st, ctx, u, result, results) {
-  st.active.splice(st.active.indexOf(u), 1);
+  if (st.active !== u) return;
+  st.active = null;
+  if (result.ok && !u.pending) {
+    // a repeated request was lost once or the gateway is slow: two in a row (or the very first) say slow
+    const repeated = u.ids.length > 1;
+    const took = Math.min(RTT_MAX_MS, ctx.now - u.sentAt);
+    if (!repeated || st.rtt === null || st.repeated) {
+      st.rtt = st.rtt === null ? took : Math.max(took, Math.round(st.rtt * 0.7 + took * 0.3));
+    }
+    st.repeated = repeated;
+  }
+  u.ids.forEach((id) => { delete st.calls[id]; });
+  st.abandoned = [];
   result.tag = u.tag;
   result.req = u.req;
   results.push(result);
-  if (!st.active.some((a) => !a.urgent) && st.queue.length) issue(st, ctx, st.queue.shift());
+  if (st.queue.length) issue(st, ctx, st.queue.shift());
+}
+
+// An answer to a request given up on when a STOP went out anyway: not the STOP's answer (the gateway may have
+// dropped the STOP while that request was in it). Consume it and send the STOP again now.
+function abandonedAnswer(st, ctx, u, uds) {
+  for (let i = 0; i < st.abandoned.length; i++) {
+    const m = P.matchAnswer(st.abandoned[i].req, uds);
+    if (!m || m === 'pending') continue;
+    st.abandoned.splice(i, 1);
+    if (u && u.urgent) sendAttempt(st, ctx, u);
+    return true;
+  }
+  return false;
 }
 
 // A parsed helper line -> the answers it completes.
 function onLine(st, ctx, msg) {
-  const results = [];
+  const results = collectCancelled(st);
   if (msg.type === 'ok' || msg.type === 'error') {
     const c = st.calls[msg.id];
     if (!c) return results;
@@ -60,65 +150,108 @@ function onLine(st, ctx, msg) {
       return results;
     }
     // a gateway call: ok only says the helper sent it; an error means it never went out
-    const u = st.active.filter((a) => a.id === msg.id)[0];
-    if (u && msg.type === 'error') finish(st, ctx, u, { ok: false, why: 'helper: ' + msg.text }, results);
+    if (c.u && c.u === st.active && msg.type === 'error') finish(st, ctx, c.u, { ok: false, why: 'helper: ' + msg.text }, results);
     return results;
   }
   if (msg.type === 'ev' && msg.key === P.EV.gateway) {
     const r = P.parseUdsReply(msg.hex);
     if (!r) return results;
     if (r.refused !== undefined) {
-      const u = st.active[0];
+      const u = st.active;
       if (u) finish(st, ctx, u, { ok: false, why: 'gateway refused (0x' + P.hexN(r.refused, 2) + ')' }, results);
       return results;
     }
     if (r.unit !== P.DRIVER_SEAT) return results;
-    for (let i = 0; i < st.active.length; i++) {
-      const u = st.active[i];
-      const m = P.matchAnswer(u.req, r.uds);
-      if (!m) continue;
-      if (m === 'pending') { u.deadline = ctx.now + PENDING_TIMEOUT_MS; return results; }
-      if (m === 'ok') finish(st, ctx, u, { ok: true, uds: r.uds }, results);
-      else finish(st, ctx, u, { ok: false, why: 'negative answer 0x' + P.hexN(r.uds[2], 2) }, results);
+    const u = st.active;
+    if (!u) {
+      abandonedAnswer(st, ctx, null, r.uds);
       return results;
     }
+    const m = P.matchAnswer(u.req, r.uds);
+    if (m === 'pending') {
+      u.deadline = ctx.now + PENDING_TIMEOUT_MS;
+      u.pending = true;
+      u.retryAt = null;
+      return results;
+    }
+    if (!m) { abandonedAnswer(st, ctx, u, r.uds); return results; }
+    if (abandonedAnswer(st, ctx, u, r.uds)) return results;
+    if (m === 'ok') finish(st, ctx, u, { ok: true, uds: r.uds }, results);
+    else finish(st, ctx, u, { ok: false, why: 'negative answer 0x' + P.hexN(r.uds[2], 2) }, results);
+    return results;
   }
+  return results;
+}
+
+function collectCancelled(st) {
+  if (!st.cancelled.length) return [];
+  const results = st.cancelled.splice(0);
+  st.cancelledAt = null;
   return results;
 }
 
 // Forgets every UDS request with this tag, sent or queued: no answer comes for them (a late one is ignored), and the
 // next queued request goes out.
 function drop(st, ctx, tag) {
-  const gone = st.active.filter((u) => u.tag === tag);
-  st.queue = st.queue.filter((u) => u.tag !== tag);
-  st.active = st.active.filter((u) => u.tag !== tag);
-  gone.forEach((u) => { delete st.calls[u.id]; });
-  if (gone.length && !st.active.some((a) => !a.urgent) && st.queue.length) issue(st, ctx, st.queue.shift());
+  const gone = [];
+  if (st.active && st.active.tag === tag) { gone.push(st.active); st.active = null; }
+  const kept = [];
+  st.queue.forEach((u) => { if (u.tag === tag) gone.push(u); else kept.push(u); });
+  st.queue = kept;
+  gone.forEach((u) => { u.ids.forEach((id) => { delete st.calls[id]; }); });
+  if (gone.length) st.abandoned = [];
+  if (st.active === null && st.queue.length) issue(st, ctx, st.queue.shift());
 }
 
-// Answers that never came.
+// Answers that never came, STOP resends, and a STOP going out when the request in flight has waited too long.
 function tick(st, ctx) {
-  const results = [];
-  st.active.filter((u) => u.deadline <= ctx.now).forEach((u) => finish(st, ctx, u, { ok: false, why: 'no answer' }, results));
+  const results = collectCancelled(st);
+  for (let guard = 0; guard < 10 && st.active; guard++) {
+    const u = st.active;
+    const waitingStop = !u.urgent && st.queue.some((q) => q.urgent);
+    if (waitingStop && u.sentAt !== null && u.sentAt + stopWait(st) <= ctx.now) {
+      // the request in flight was not answered soon: the STOP goes out anyway, before anything queued; keep
+      // what was given up so its late answer is not taken for the STOP's
+      const old = u.req;
+      finish(st, ctx, u, { ok: false, why: 'no answer (STOP waiting)' }, results);
+      st.abandoned.push({ req: old });
+    } else if (u.deadline <= ctx.now) {
+      finish(st, ctx, u, { ok: false, why: 'no answer' }, results);
+    } else if (!waitingStop && !u.pending && u.retryAt !== null && u.retryAt <= ctx.now) {
+      // not answered in time: send it again (it may have been dropped); the module may take long to answer it
+      sendAttempt(st, ctx, u);
+      break;
+    } else break;
+  }
+  if (!st.active && st.queue.length) issue(st, ctx, st.queue.shift());
   return results;
 }
 
 // The helper is gone: every request fails.
 function down(st, ctx) {
-  const results = [];
+  const results = collectCancelled(st);
   st.up = false;
   Object.keys(st.calls).forEach((id) => {
     if (st.calls[id].tag !== 'uds') results.push({ tag: st.calls[id].tag, ok: false, why: 'helper gone' });
   });
   st.calls = {};
-  st.active.concat(st.queue).forEach((u) => results.push({ tag: u.tag, req: u.req, ok: false, why: 'helper gone' }));
-  st.active = [];
+  if (st.active) results.push({ tag: st.active.tag, req: st.active.req, ok: false, why: 'helper gone' });
+  st.queue.forEach((u) => results.push({ tag: u.tag, req: u.req, ok: false, why: 'helper gone' }));
+  st.active = null;
   st.queue = [];
+  st.abandoned = [];
   return results;
 }
 
 function wakeAt(st) {
-  return st.active.reduce((m, u) => Math.min(m, u.deadline), Infinity);
+  let w = st.cancelled.length ? st.cancelledAt : Infinity;
+  if (st.active) {
+    const u = st.active;
+    w = Math.min(w, u.deadline);
+    if (!u.urgent && u.sentAt !== null && st.queue.some((q) => q.urgent)) w = Math.min(w, u.sentAt + stopWait(st));
+    else if (!u.pending && u.retryAt !== null) w = Math.min(w, u.retryAt);
+  }
+  return w;
 }
 
 module.exports = { init: init, sub: sub, uds: uds, drop: drop, onLine: onLine, tick: tick, down: down, wakeAt: wakeAt };

@@ -32,7 +32,7 @@ const decisionLogLib = require('./easy-exit/decision-log');
 const NAME = 'easyExit';
 // Settings version 3 (easy exit added): a file from before reads as easy exit off.
 const SINCE = 3;
-const STOP_WAIT_MS = 3000;   // the longest wait for a STOP to be answered before the helper is stopped
+const STOP_WAIT_MS = 5000;   // the longest wait for a STOP to be answered (and confirmed) before the helper is stopped
 const COMFORT_POLL_MS = 2000;
 const COMFORT_ON = 'Comfort\'s easy exit is on';
 
