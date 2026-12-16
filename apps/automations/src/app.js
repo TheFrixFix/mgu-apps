@@ -210,7 +210,9 @@ class AutomationsApp extends OnlineApp {
         });
         this._state.on('visible', (ev) => this._onVisible(ev));
         this._eeState.on('visible', (ev) => this._onVisible(ev));
-        return Promise.resolve(this._state.updateResources ? this._state.updateResources() : null).then(() => {
+        /* each state sends its own rows and fixed texts: a page left out here opens blank */
+        const sent = [this._state, this._eeState].map((st) => (st.updateResources ? st.updateResources() : null));
+        return Promise.all(sent).then(() => {
             this._rhmiReady = true;
             this._render();
         });

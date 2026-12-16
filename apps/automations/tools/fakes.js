@@ -187,7 +187,16 @@ class FakeComponent extends EventEmitter {
     }
     /* a drop-down as it shows: its header and its chosen item */
     shown() { return `${this.cells.HeaderText}: ${this.rows[this.cells.SelectedItem].ItemText}`; }
-    updateResources() { return Promise.resolve(); }
+    /* As oap-sdk 4.20.2: a state's updateResources is what sends its components' rows and fixed texts to the
+     * HMI; a page opened without it is blank (seen on the car, visit 6). A value written before it is lost
+     * under the starting values: kept in early. */
+    updateResources() {
+        return new Promise((resolve) => setImmediate(() => {
+            this.drawn = true;
+            (this.children || []).forEach((c) => { c.drawn = true; c.early = c.writes.length; });
+            resolve();
+        }));
+    }
     /* a controller press as the HMI delivers it: a checkbox flips its own tick */
     press() {
         if (this.type === 'checkBox') this.rows[0].eParam_RowSelected = !this.rows[0].eParam_RowSelected;
@@ -209,7 +218,10 @@ function fakeSdk(ui, appDescription, opts) {
         const c = ui.containers[cid];
         const state = new FakeComponent(cid, { name: c.name, type: c.type });
         byName[c.name] = state;
-        Object.keys(c.components).forEach((id) => { byName[c.components[id].name] = new FakeComponent(id, c.components[id]); });
+        state.children = Object.keys(c.components).map((id) => {
+            byName[c.components[id].name] = new FakeComponent(id, c.components[id]);
+            return byName[c.components[id].name];
+        });
     });
     const rhmi = new EventEmitter();
     rhmi.getByName = (n) => byName[n];
