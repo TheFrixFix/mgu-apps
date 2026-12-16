@@ -160,9 +160,15 @@ below hold for every feature alike, and a new feature adds its own key and its o
   signal was never captured for. The seat switch signal itself (`0xb512 0x8017`, not yet tested on a car) stops any
   running move at once as the seat switch in every phase, with one abort, STOP for the running axes, `switched` in
   the result, no further motor job, no retry, no Fault count and nothing learned; a switch heard held when a move
-  would start (the exit, the return, the resumed rest of a return, a retry) starts nothing and keeps the state and
-  any sitting position, so no motor job goes out while it is held. A drive that stands still at the end stop is
-  still done, not a fault. Moves are
+  would start (the exit, the return, a retry) starts nothing and keeps the state and any sitting position, so no
+  motor job goes out while it is held. A press while the rearward rest of a return waits (D17) cancels that rest
+  like the driver's door opening, also while still driving and as a held level (including first heard held):
+  nothing moves while held or after release, Out keeps the sitting position (or drops it to Idle with
+  `returnIfMoved` off) until the next return event. A press after a return's motors were confirmed stopped, while
+  only the session is being closed, ends as a finished return (Idle, sitting position dropped) in both settings,
+  without remembering it in the cross-trip sitting memory; a press before the motors are confirmed stopped leaves
+  the return stopped in Out (`returnIfMoved` on) or Idle (off) as above. A drive that stands still at the end stop
+  is still done, not a fault. Moves are
   steered by position, at most two motors at once (three stall the backrest), with speed and coast learned per axis
   and direction; every move ends with a STOP on each axis it ran, waits for position reads to confirm each stopped
   axis stands still (STOP again if it still moves; the move ends only once it stands still or with a clear failure),
@@ -229,11 +235,15 @@ below hold for every feature alike, and a new feature adds its own key and its o
   Either stops any move as the seat switch (STOP, no further motor job, whatever the driver does next; the result
   is `switched`, nothing is learned and a failed move is not retried or counted towards Fault), also when the
   switch is held in or against our drive direction or the seat is standing still, and during the return leaves the
-  feature `out` (`returnIfMoved` on) or drops the sitting position (off). A switch heard held when a move would
-  start starts nothing: the exit stays `ready`, the return and its resumed rest stay `out` with the sitting
-  position kept, and a failed move is not retried; the next proper switch-off or return event (or the standstill
-  for a resumed return) works once the switch is released. After a head-unit sleep or a helper restart the held
-  state is unknown again. The return goes on while the car
+  feature `out` (`returnIfMoved` on) or drops the sitting position (off); after the motors were confirmed stopped
+  (only closing the session left) it ends as a finished return (Idle, sitting position dropped) in both settings,
+  without remembering it for drift. A switch heard held when a move would start starts nothing: the exit stays
+  `ready`, the return stays `out` with the sitting position kept, and a failed move is not retried; the next proper
+  switch-off or return event works once the switch is released. A press while the rearward rest of a return waits
+  (D17) cancels that rest like the driver's door opening, also while still driving and as a held level (also first
+  heard held): `resume` is cleared, nothing moves while held or after release, and the next return event is needed;
+  Out keeps the sitting position (`returnIfMoved` on) or drops it to Idle (off). After a head-unit sleep or a helper
+  restart the held state is unknown again. The return goes on while the car
   pulls away, but a rearward fore-aft drive needs the car standing and, with `rearBlock` on, the rear-left belt
   not heard buckled, checked before every motor job: otherwise that drive is held (STOP if it runs) and runs, without
   a new return event, the next time both hold with the driver's door shut (`out`, detail `returns at the next

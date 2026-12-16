@@ -39,6 +39,10 @@ move, the sitting position no longer drifts from trip to trip, and log lines fro
 Its stops passed on the car at visit 7 (2026-12-15).
 **0.2.2** makes "Disabled with rear passengers" remember a rear-left belt heard buckled until the next switch-on after
 the car was off, so a passenger who unbuckles before the switch-off still blocks the exit. Not yet tested on a car.
+**On top of 0.2.2** (not released, not yet tested on a car): easy exit recognizes the driver's seat switch from the
+car's own `0xB512 0x8017` signal (the fore-aft switch and memory button 1 held), stopping any running move at once
+and starting none while it is held; the position-based detection stays as the fallback for the switches, directions
+and memory buttons never captured.
 
 Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
 
@@ -128,8 +132,12 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
     the seat was moved" checked as the return starts), the seat switch signal (`0xb512 0x8017` fore-aft switch or
     memory 1 held: a press stops any running move as the seat switch in every phase with one abort, STOP and
     `switched`, also after a failed move's STOPs, so no retry, no Fault count and nothing learned; a switch held when
-    a move would start refuses that start — the exit, the return, the resumed rest of a return and a retry — keeping
-    the state and any sitting position; the held state is unknown again after a sleep or helper restart; **not yet
+    a move would start refuses that start — the exit, the return and a retry — keeping the state and any sitting
+    position; a press while the rest of a return waits (D17) cancels the rest like the door opening, also while
+    driving and as a held level, Out keeping the sitting position (Idle drops it with "Return even if the seat was
+    moved" off) until the next return event; a press after the return's motors were confirmed stopped, while only
+    the session closes, ends as a finished return (Idle, sitting dropped) in both settings without remembering it in
+    `returned`; the held state is unknown again after a sleep or helper restart; **not yet
     tested on a car**), Fault (three failed moves in a row, a try again after each
     where the move could start now, cleared by a switch-on; a stop heard while a failed move is still ending wins
     over the try again), and the glue. When a return finishes it remembers, per axis in memory (not persisted), both
@@ -258,9 +266,10 @@ times against a simulated car (`test/easy-exit/`):
   subscribes to (its header has the timeline);
 - `fixtures/visit2-drive.tsv`: the visit-2 drive: condition, gear, speed (thinned above 2 km/h),
   parking brake and doors (its header has the timeline);
-- `core-test.js`: the tests (102), among them the spec's state machine table as a state x event matrix and the seat
-  switch signal tests (taps, held in/against the drive direction, memory 1, held at every move start, failing
-  moves, never-captured values, optional subscription, sleep/helper restart); the STOP
+- `core-test.js`: the tests (105), among them the spec's state machine table as a state x event matrix and the seat
+  switch signal tests (taps, held in/against the drive direction, memory 1, held at move starts, a press cancelling
+  the rest of a return, the last phase of a return, failing moves, never-captured values, optional subscription,
+  sleep/helper restart); the STOP
   timing tests measure the worst case from a stop event to the module acting on STOP at 290 ms in the sim (bound
   300 ms: one 200 ms round trip for the answer in flight plus the module's 100 ms to act), and the STOP resend test
   uses the 500 ms wait and the 700 ms repeat;

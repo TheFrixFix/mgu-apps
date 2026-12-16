@@ -45,8 +45,12 @@
 // (0xb512 0x8017: fore-aft switch or memory 1 held): a press stops any running move at once as the seat switch
 // (one abort, STOP, switched, nothing learned), also after a failed move's STOPs (no retry, no Fault count); the
 // position-based checks in motion.js remain the fallback. A switch heard held when a move would start (the exit,
-// the return, the resumed rest of a return, a retry) starts nothing: the state stays as it was (Out keeps the
-// sitting position) until the switch is released and the next proper trigger comes. A failed move is tried again
+// the return or a retry) starts nothing: the state stays as it was (Out keeps the sitting position) until the
+// switch is released and the next proper trigger comes. A press while the rest of a return waits (D17) cancels
+// that rest like the driver's door opening, even while driving and as a held level: Out keeps the sitting
+// position (Idle drops it with "Return even if the seat was moved" off) until the next return event. A press after
+// a return's motors were confirmed stopped, while only the session is being closed, ends as a finished return
+// (Idle, sitting position dropped) in both settings, without remembering it in `returned`. A failed move is tried again
 // at once, where it could start now (a stop heard while it was failing ends it instead); three in a row put it into
 // Fault until the next switch-on (D25). A rear-left belt heard buckled also blocks the exit until the next
 // switch-on after the car was switched off (D32); the return's rearward check keeps to the belt's value now (D31).
@@ -198,11 +202,11 @@ function step(prev, input) {
 }
 
 // Out with the rearward rest of a return left (D17): it runs at the next standstill (and the rear-left seat free),
-// the driver's door shut. A held seat switch starts nothing; the rest waits here and runs once it is released.
+// the driver's door shut. The driver's door opening or a seat switch press cancels the rest (onEdge/guard), until
+// the next return event.
 function resume(s, ctx) {
   if (s.phase !== 'out') s.resume = false;
   if (!s.resume || s.motion || !linkReady(s) || !mayRearward(s, ctx) || !signals.doorShut(s.car)) return;
-  if (signals.seatHeld(s.car)) return;
   s.resume = false;
   ctx.log('standing again: the rest of the return');
   startReturn(s, ctx);
@@ -218,22 +222,35 @@ function mayRearward(s, ctx) {
 
 function isStanding(s, ctx) { return signals.standing(s.car, ctx.now, s.automatic); }
 
-// The car's seat switch signal (0xb512 0x8017: fore-aft switch or memory 1 held) stops any running move at once as
+// The car's seat switch signal (0xb512 0x8017: fore-aft switch or memory 1 held): during a move it stops at once as
 // the seat switch (D13, D21), in every phase, also after a failed move's STOPs (motion.seatSwitch sets aborted and
 // switched: no retry, no Fault count, nothing learned; the core's outcome is the same as the position-detected
-// seat switch). The held level counts too, also when first heard held.
+// seat switch). While Out waits for the rest of a return (D17) a press cancels the rest like the driver's door
+// opening, also while driving: the sitting position is kept, or dropped (Idle) with "Return even if the seat was
+// moved" off, until the next return event. The held level counts too, also when first heard held.
 function seatSwitchCheck(s, ctx) {
-  if (!s.motion || s.motion.aborted || !signals.seatHeld(s.car)) return;
-  ctx.log('the seat switch: stop');
-  motion.seatSwitch(s.motion, s.link, ctx, 'seat switch');
+  if (!signals.seatHeld(s.car)) return;
+  if (s.motion) {
+    if (s.motion.aborted) return;
+    ctx.log('the seat switch: stop');
+    motion.seatSwitch(s.motion, s.link, ctx, 'seat switch');
+    return;
+  }
+  if (!s.resume || s.phase !== 'out') return;
+  s.resume = false;
+  if (!returnIfMoved(s)) {
+    ctx.log('the seat switch during the return, "return even if the seat was moved" off: stays');
+    dropSitting(s, ctx);
+  } else {
+    ctx.log('the seat switch: the rest of the return waits for the next return event');
+  }
 }
 
 // The standing check while a move runs (D13, D17): the exit stops when the car no longer stands; the return goes
 // on, but never rearward (motion.js holds the rearward fore-aft drive and STOPs it if it runs).
 function guard(s, ctx) {
-  if (!s.motion) return;
   seatSwitchCheck(s, ctx);
-  if (mayRearward(s, ctx)) return;
+  if (!s.motion || mayRearward(s, ctx)) return;
   if (s.phase === 'exiting') {
     if (isStanding(s, ctx)) return;   // the rear passenger: rearCheck stops the exit
     if (!s.motion.aborted) ctx.log('not standing during the exit: stop');
@@ -291,10 +308,7 @@ function onHelper(s, ctx, up) {
     s.subsLeft = P.SUBS.filter((sub) => !sub[2]).length;
     s.subError = '';
     s.car = signals.init();
-    P.SUBS.forEach((sub) => {
-      linkLib.sub(s.link, ctx, sub[1], 'sub:' + sub[0]);
-      if (sub[2]) ctx.log('the ' + sub[0] + ' subscription is optional: refused or unanswered, the position fallback still works');
-    });
+    P.SUBS.forEach((sub) => linkLib.sub(s.link, ctx, sub[1], 'sub:' + sub[0]));
     return;
   }
   s.subsLeft = null;
@@ -530,10 +544,16 @@ function moveDone(s, ctx, r) {
       // Out -> Idle (D14, D22): moved while out, "return even if the seat was moved" off
       ctx.log('the seat was moved while out, "return even if the seat was moved" off: stays');
       dropSitting(s, ctx);
+    } else if (r.switched && r.ok) {
+      // The switch came after the motors were confirmed stopped, while only the session was being closed: the
+      // return has finished, so it ends Idle with the sitting position dropped in both settings (Out would let the
+      // next switch-on move the seat over the driver's own adjustment). It is not remembered for drift (the driver
+      // has taken over).
+      ctx.log('returned: the seat switch came after the motors stopped');
+      dropSitting(s, ctx);
     } else if (r.switched) {
       // Returning -> Idle when "return even if the seat was moved" is off (D21, D22): the driver took over and the
-      // seat stays where they put it; otherwise Out with the sitting position kept (also if the switch came after
-      // the motors had already finished, before the session closed: a switch is never a finished return)
+      // seat stays where they put it; otherwise Out with the sitting position kept
       if (!returnIfMoved(s)) {
         ctx.log('the seat switch during the return, "return even if the seat was moved" off: stays');
         dropSitting(s, ctx);
