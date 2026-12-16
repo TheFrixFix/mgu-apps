@@ -1168,6 +1168,33 @@ test('Max into the end of the rails: the fore-aft drive stops making progress, t
   assert.ok(h.logs.some((l) => /end stop/.test(l)), h.logs.join('\n'));
 });
 
+test('the end of the rails is never taken for the seat switch, wherever the reads fall as the seat gets there', () => {
+  for (let end = 32850; end <= 32900; end += 1) {
+    const h = standingInP({ settings: { moveBack: 'max' }, car: { car: { cond: DRIVING, gear: P, speedKmh: 0 },
+      ends: { SLV: [end, 38000] } } });
+    switchOffAt(h, 1000);
+    h.run(15000);
+    assert.ok(h.logs.some((l) => /end stop/.test(l)), end + ': ' + h.logs.join('\n'));
+    assert.ok(!h.logs.some((l) => /seat switch/.test(l)), end + ': ' + h.logs.join('\n'));
+    assert.strictEqual(h.status, 'out');
+    assertMotorsStopped(h);
+  }
+});
+
+test('the driver holds the seat switch the way the return drives, past its end: the move ends without a fault and ' +
+  'nothing drives the seat back against them', () => {
+  for (let at = 26000; at <= 28600; at += 200) {
+    const h = outReady();
+    h.at(25000, () => h.car.set({ beltDR: 1 }, h.t));
+    h.at(at, () => h.car.seatSwitch('SLV', 1, h.t, 6000));
+    h.run(50000);
+    assert.ok(jobsSent(h).every((j) => j.t < 25000 || j.dir !== 2), at + ': no rearward job: ' + h.logs.join('\n'));
+    assert.ok(jobsSent(h).every((j) => j.t <= at + 6000), at + ': no job after the switch is let go: ' + h.logs.join('\n'));
+    assert.ok(!h.statuses.some((x) => /fault/.test(x)), at + ': ' + h.statuses.join(' '));
+    assertMotorsStopped(h);
+  }
+});
+
 test('two axes ending together: the axis stopped second waits for the first STOP\'s answer, then its STOP goes out ' +
   '(one after the other), still lands within tolerance; planned, their ends are staggered', () => {
   // fore-aft 200 rearward (~3.9 s) and height 350 down (~3.9 s): their ends would coincide
@@ -1440,6 +1467,71 @@ test('visit-2 drive with switch-offs injected while rolling, creeping, fast and 
     assert.ok(h.logs.indexOf(x.t + ' switched off, not standing: no exit') >= 0, 'refused at ' + x.t);
   });
   assert.strictEqual(moveStarts(h).length, 4, 'the four real moves still happen');
+});
+
+// --- sitting position kept across trips (ee/13-drift) -----------------------------------------------------------
+
+// A trip: switch on (if needed), switch off in P (exit), buckle with the door shut (return), unbuckle again.
+function nextExit(h, t, at) {
+  h.at(t, () => h.car.set({ cond: DRIVING }, h.t));
+  h.run(at);
+  switchOffAt(h, at);
+  h.run(at + 8500);
+}
+
+test('sitting position: a return that misses by 7 counts, seat untouched, keeps the original sitting position', () => {
+  // the reply's coast is 7, the controller starts assuming 0: the return stops 7 counts past where the driver sat
+  const h = new Harness({ core: { saved: { automatic: true }, motion: { coastCounts: 0 } },
+    car: { coastCounts: 7, car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 0, doorDR: 0 } } });
+  h.run(1000);
+  switchOffAt(h, 1500);
+  h.run(10000);
+  h.at(12000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(22000);
+  assert.strictEqual(h.status, 'ready');
+  assert.strictEqual(h.seat().SLV, 33007, 'the return missed by 7 counts: ' + h.seat().SLV);
+  nextExit(h, 23000, 25000);
+  assert.strictEqual(h.status, 'out');
+  assert.strictEqual(h.state.sitting.SLV, 33000, 'the remembered true sitting position is kept');
+  assert.strictEqual(h.persists[h.persists.length - 1].value.sitting.SLV, 33000, 'and persisted');
+});
+
+test('sitting position: the same miss, then the driver moves the seat by 5 counts, keeps the new position', () => {
+  const h = new Harness({ core: { saved: { automatic: true }, motion: { coastCounts: 0 } },
+    car: { coastCounts: 7, car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 0, doorDR: 0 } } });
+  h.run(1000);
+  switchOffAt(h, 1500);
+  h.run(10000);
+  h.at(12000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(22000);
+  assert.strictEqual(h.seat().SLV, 33007, 'the return missed by 7 counts: ' + h.seat().SLV);
+  h.at(23000, () => h.car.driveTo('SLV', 33012, h.t));       // the driver nudges the seat forward 5 counts
+  h.run(25000);
+  assert.strictEqual(h.seat().SLV, 33012, 'the driver moved it: ' + h.seat().SLV);
+  nextExit(h, 26000, 28000);
+  assert.strictEqual(h.status, 'out');
+  assert.strictEqual(h.state.sitting.SLV, 33012, 'the moved position is the new sitting position');
+  assert.strictEqual(h.persists[h.persists.length - 1].value.sitting.SLV, 33012, 'and persisted');
+});
+
+test('sitting position: 20 exits and returns in a row with a coast that makes each return miss: no drift', () => {
+  const h = new Harness({ core: { saved: { automatic: true } },
+    car: { coastCounts: 10, car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 0, doorDR: 0 } } });
+  let t = 1000;
+  for (let i = 0; i < 20; i++) {
+    h.at(t, () => h.car.set({ cond: DRIVING }, h.t));
+    h.run(t + 800);
+    switchOffAt(h, t + 1200);
+    h.run(t + 9000);
+    assert.strictEqual(h.status, 'out', 'trip ' + i + ': out');
+    assert.strictEqual(h.state.sitting.SLV, 33000, 'trip ' + i + ': sitting position');
+    assert.strictEqual(h.persists[h.persists.length - 1].value.sitting.SLV, 33000, 'trip ' + i + ': persisted sitting');
+    h.at(t + 11000, () => h.car.set({ beltDR: 1 }, h.t));
+    h.run(t + 20000);
+    assert.strictEqual(h.status, 'ready', 'trip ' + i + ': returned');
+    h.at(t + 20500, () => h.car.set({ beltDR: 0 }, h.t));
+    t += 22000;
+  }
 });
 
 let passed = 0;

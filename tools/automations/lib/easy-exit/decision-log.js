@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Easy exit decision log (both shadow and live modes): the log file and the car-signal change tracker for it. The
 // log is appended, one ISO wall-clock line per entry, and bounded at 256 KB by rotating to one .1 file. Entries can
-// be buffered while a move runs and flushed when it ends. A failed write never throws (the shell logs the first
-// failure and goes on). Node 8 compatible.
+// be buffered while a move runs and flushed when it ends. Lines that cannot be written (the car remounts its disk
+// read-only around a sleep) wait in memory, bounded to MAX_FAILED_LINES (the oldest dropped, with a note saying how
+// many), and are written in order with their original time stamps before the next line that can be written; nothing
+// retries until the next write. A failed write never throws (the shell logs the first failure of a period and goes
+// on). Node 8 compatible.
 'use strict';
 
 const fs = require('fs');
@@ -11,6 +14,7 @@ const P = require('./protocol');
 const signals = require('./signals');
 
 const DEFAULT_MAX_BYTES = 256 * 1024;
+const MAX_FAILED_LINES = 200;   // lines kept in memory while the log file cannot be written
 
 function mkdirp(dir) {
   if (!dir || fs.existsSync(dir)) return;
@@ -27,6 +31,8 @@ class DecisionLog {
     this.log = opts.log || function () {};
     this.buffering = false;
     this.buffer = [];
+    this.failed = [];       // lines that could not be written, oldest first, at most MAX_FAILED_LINES
+    this.dropped = 0;       // failed lines dropped from the front of this.failed, to note when writing works again
     this.warned = false;
   }
 
@@ -55,13 +61,38 @@ class DecisionLog {
     this.append(lines);
   }
 
+  // A note for lines dropped from the front of the failed buffer: stamped as the oldest kept line so its place in
+  // the file stays in order.
+  marker(count, first) {
+    const m = /^(\S+)/.exec(first || '');
+    const stamp = m ? m[1] : new Date(this.now()).toISOString();
+    return stamp + ' [decision log: ' + count + ' earlier line' + (count === 1 ? '' : 's') + ' dropped]';
+  }
+
+  // The oldest failed lines are dropped beyond MAX_FAILED_LINES; this.dropped counts them until noted in the file.
+  retain(lines) {
+    if (!lines.length) return;
+    let all = this.failed.concat(lines);
+    if (all.length > MAX_FAILED_LINES) {
+      const drop = all.length - MAX_FAILED_LINES;
+      all = all.slice(drop);
+      this.dropped += drop;
+    }
+    this.failed = all;
+  }
+
   append(lines) {
-    const data = lines.map((l) => l + '\n');
+    let batch = lines;
+    let hasMarker = false;
+    if (this.failed.length) { batch = this.failed.concat(lines); this.failed = []; }
+    if (this.dropped > 0) { batch = [this.marker(this.dropped, batch[0])].concat(batch); hasMarker = true; }
+    let i = 0;
     try {
       mkdirp(path.dirname(this.file));
       let size = 0;
       try { size = fs.statSync(this.file).size; } catch (e) { if (e.code !== 'ENOENT') throw e; }
-      data.forEach((s) => {
+      for (; i < batch.length; i++) {
+        let s = batch[i] + '\n';
         let bytes = Buffer.byteLength(s);
         if (size > 0 && size + bytes > this.maxBytes) {
           try {
@@ -80,9 +111,18 @@ class DecisionLog {
         }
         fs.appendFileSync(this.file, s, { mode: 0o644 });
         size += bytes;
-      });
+      }
       this.warned = false;
+      this.dropped = 0;
     } catch (e) {
+      // Keep what was not written, in order, for the next write to try again (the marker itself is not kept: if it
+      // did not go out, this.dropped still counts; if it did, everything before it is on disk).
+      if (hasMarker) {
+        if (i > 0) { this.dropped = 0; this.retain(batch.slice(i)); }
+        else this.retain(batch.slice(1));
+      } else {
+        this.retain(batch.slice(i));
+      }
       if (!this.warned) {
         this.warned = true;
         try { this.log('easy exit decision log: cannot write ' + this.file + ': ' + e.message); } catch (e2) { /* never */ }

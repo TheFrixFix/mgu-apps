@@ -155,7 +155,8 @@ below hold for every feature alike, and a new feature adds its own key and its o
   progress while standing still has reached the end of its rails: the exit ends there, as done. Too little
   progress without standing still (less than 30 % of the expected progress), or any clear movement back against the
   drive, is the seat switch: STOP, the move ends as `seat switch` (out, never tried again), no further motor job,
-  even a brief 200-400 ms tap. A drive that stands still at the end stop is still done, not a fault. Moves are
+  even a brief 200-400 ms tap, or the switch held the way we drove (the seat still moves after three answered
+  STOPs). A drive that stands still at the end stop is still done, not a fault. Moves are
   steered by position, at most two motors at once (three stall the backrest), with speed and coast learned per axis
   and direction; every move ends with a STOP on each axis it ran, waits for position reads to confirm each stopped
   axis stands still (STOP again if it still moves; the move ends only once it stands still or with a clear failure),
@@ -214,7 +215,11 @@ below hold for every feature alike, and a new feature adds its own key and its o
   standstill`). With `returnIfMoved` off, the position is read as the return is about to start: an axis that is
   neither where the exit left it nor where the driver sat (10 counts) means the seat was moved, and it stays; a fold
   for rear access returns the seat exactly, or (seen after an exit) to the fore-aft position from before it, so it
-  never cancels the return.
+  never cancels the return. When a return finishes, the core remembers in memory (not persisted) both the true
+  sitting position it was returning to and the final position read where the seat stopped; at the next exit's first
+  read, per axis, a position within 2 counts of that final read is read noise and keeps the remembered sitting
+  position (however far the return missed its target), while a larger change is the driver moving the seat and the
+  new position counts. A return that failed, was stopped or found the seat moved does not set it.
 - **Faults:** a move that fails (no answer, a refusal, a stalled motor other than fore-aft, a deadline) is tried
   again at once, the exit to the same place, where it could start now: the exit while the car stands, isn't
   switched on and no rear passenger is heard; the return with the driver's door shut. A stop heard while a failed
@@ -253,7 +258,11 @@ below hold for every feature alike, and a new feature adds its own key and its o
   sequence (axis, direction, start, STOP, positions; repeated sends summarised) with `would send` in shadow mode,
   `sent` in live mode, or `not sent: helper down` when dropped; and the real position at the start and end of each
   move. Positions in live mode are the real ones only; shadow mode adds the virtual position. Entries are buffered
-  during a move and nothing is written to disk until it ends. In live mode each line goes to the helper before
+  during a move and nothing is written to disk until it ends. Lines that cannot be written (the car remounts its
+  disk read-only just before it sleeps and writable again 0.6-0.9 s after it wakes) are kept in memory, bounded at
+  200 lines: the oldest are dropped and a note in the file says how many, and the kept lines are written in order
+  with their original time stamps before the next line that can be written. No timer retries them—the next write is
+  enough—and the warning is logged once per failure period. In live mode each line goes to the helper before
   anything is logged, and every logging call is wrapped: a failed or throwing logger cannot stop or delay a STOP,
   block the feature or throw into it.
 - **Saved state:** where the driver sat and where the seat ended are saved in `/var/opt/automations/easy-exit.json`

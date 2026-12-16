@@ -313,6 +313,10 @@ function stalled(m, link, ctx, axis) {
     fail(m, link, ctx, 'stalled: ' + axis + ' at ' + x.pos + ', target ' + x.to);
     return true;
   }
+  // It has only just stopped, without ever going back: it may be reaching the end of its rails. The next reads tell:
+  // it stands still (the end stop, above) or runs on after a tap.
+  const prev = x.hist[x.hist.length - 2];
+  if (prev && Math.abs(x.pos - prev.pos) <= c.stillCounts && x.reversed <= c.stillCounts) return false;
   ctx.log('move: ' + axis + ' too little progress (' + got + ' counts in ' + Math.round(windowMs) + ' ms at ' +
     x.pos + '): the seat switch: stop');
   m.switched = true;
@@ -350,8 +354,12 @@ function confirmPositions(m, link, ctx, positions) {
     x.confirmNextAt = null;
     if (x.stops < c.maxStops) sendStop(m, link, ctx, a);
     else {
-      m.failed = (m.failed ? m.failed + '; ' : '') + 'STOP ' + a + ': still moving at ' + positions[a];
+      // the module answered every STOP and the seat still moves: the driver holds the seat switch the way we drove
+      // (it overrides a STOP). Not a failure: a try again would drive the seat back against them.
+      ctx.log('move ' + a + ': still moving at ' + positions[a] + ' after ' + x.stops + ' answered STOPs: the seat switch');
       x.st = 'done';
+      m.switched = true;
+      abort(m, link, ctx, 'seat switch');
     }
   });
 }

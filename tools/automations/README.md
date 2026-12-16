@@ -30,6 +30,10 @@ lets motors run. The virtual seat knows no end stops or obstructions: it is a te
 had it on while the app couldn't open its page); settings version 2 carries an older file over (below).
 **0.2.0** adds easy exit (off until switched on; settings version 3) and its car helper, `easy-exit-helper`; app 0.2.0
 needs it.
+**0.2.1** fixes what easy exit's first real moves on a car showed: a stop on purpose now stops the seat right away
+(it was sent beside an unanswered request, which the car's gateway drops), a brief tap of the seat switch ends the
+move, the sitting position no longer drifts from trip to trip, and log lines from around a sleep are no longer lost.
+Not yet tested on a car.
 
 Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
 
@@ -78,7 +82,10 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
   lines, status and deciding car-signal changes, motor job sequences (repeats summarised; `would send` in shadow
   mode, `sent` in live mode, `not sent: helper down` when dropped) with real positions (plus virtual positions in
   shadow mode, real only in live), and the real position at the start and end of each move. It is appended with ISO
-  wall-clock times, rotated at 256 KB to one `.1`, entries buffered during a move and written when it ends; live
+  wall-clock times, rotated at 256 KB to one `.1`, entries buffered during a move and written when it ends; lines
+  that fail to write (the disk is remounted read-only just before the car sleeps) are kept in memory, bounded at 200
+  (oldest dropped, noted in the file), and written in order with their original time stamps before the next line
+  that can be written, on that next write (no timer); live
   mode sends lines to the helper before logging anything, and every logging call is wrapped so a failed or throwing
   logger cannot stop or delay a STOP (or throw into the feature).
 - **Comfort's easy exit** (`lib/easy-exit.js`, spec D9): Comfort (`iteriodev-comfort`, the Seats app's tool) may
@@ -114,7 +121,12 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
     a rearward drive only while standing and no rear passenger, else held for the next standstill; "return even if
     the seat was moved" checked as the return starts), Fault (three failed moves in a row, a try again after each
     where the move could start now, cleared by a switch-on; a stop heard while a failed move is still ending wins
-    over the try again), and the glue;
+    over the try again), and the glue. When a return finishes it remembers, per axis in memory (not persisted), both
+    the true sitting position it was returning to and the final position read where the seat really stopped; at the
+    next exit's first read, a position within 2 counts (read noise, `SITTING_TOLERANCE`) of where the return stopped
+    keeps that remembered sitting position (however far the return missed its target), while a larger change is the
+    driver moving the seat (the seat switch sends no signal) and the new position counts. A return that failed, was
+    stopped or found the seat moved does not set this memory;
   - `signals.js`: the car's events decoded (VehicleCondition byte 5, gear, speed, parking brake, the driver's and
     the rear-left belts with their CRC, the driver's door, remote start active) and the edges: switched off, switched on (remote while
     the remote start is active or not heard yet), buckled, the driver's door opened; `standing()`: the last speed heard under 0.5 km/h and,
@@ -131,7 +143,9 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
     a fore-aft axis without progress (< 10 counts, or < 30 % of the expected progress, for 600 ms) standing still
     at its end stop = done, another axis = failed, too little progress without standing still or movement back
     against the drive = the seat switch (aborting the move: STOP, no further motor job, whatever the driver does
-    next; a 200-400 ms tap counts), a deadline on every move, the session closed; it asks before every rearward
+    next; a 200-400 ms tap counts). A fore-aft axis that has only just stopped without going back is left until the
+    next read tells the end stop from a tap; an axis that still moves after three answered STOPs is the switch held
+    the way we drove (no failure, no try again). A deadline on every move, the session closed; it asks before every rearward
     fore-aft job whether it may (held otherwise), and stops the move when the seat moves by itself (the seat
     switch: an axis it doesn't drive leaving its place, or a driven one going back, 4 counts or more);
   - `link.js`: helper requests with ids and the seat module's UDS requests through the gateway, one at a time
@@ -148,8 +162,11 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
     actions and motors. No clock, timers or I/O: times are passed in and `wakeAt` says when to wake; its virtual
     seat knows no end stops or obstructions;
   - `decision-log.js`: the bounded decision log file for both modes (append, ISO wall-clock lines, 256 KB then one
-    `.1`, buffered while a move runs, failed writes ignored) and the car-signal change tracker (changes only, speed
-    only across the 0.5 km/h standing threshold).
+    `.1`, buffered while a move runs; lines that fail to write—the disk is read-only around a wake—are kept in memory,
+    at most 200 with the oldest dropped and a note saying how many, and written in order with their original time
+    stamps before the next line that can be written; no timer, the next write is enough; the warning is logged once
+    per failure period) and the car-signal change tracker (changes only, speed only across the 0.5 km/h standing
+    threshold).
 - `lib/settings.js`: `settings.json` (on the car `/var/opt/automations/settings.json`), written atomically
   (temp file, fsync, rename, fsync of the folder); owns the file's `version` and `master`, each feature module reads
   its own section; unknown fields are kept; a broken file means defaults (off, medium);
@@ -187,7 +204,7 @@ The real `automations.js` against `test/fake-helper.js` (stands in for the binar
 `lib/backend.js` in-process with two fake feature modules (the master switch and `set` over every feature), plus
 easy exit's process seam (wiring only) against `test/fake-car-helper.js`, including shadow mode's cut-off, state
 files, restart/return, helper death in both modes, live and shadow decision logging, a throwing logger, and settings:
-50 tests.
+51 tests.
 
 ```
 node test/easy-exit/core-test.js    # easy exit's core seam (also run by test/node8.sh)
@@ -219,17 +236,18 @@ times against a simulated car (`test/easy-exit/`):
   subscribes to (its header has the timeline);
 - `fixtures/visit2-drive.tsv`: the visit-2 drive: condition, gear, speed (thinned above 2 km/h),
   parking brake and doors (its header has the timeline);
-- `core-test.js`: the tests (78), among them the spec's state machine table as a state x event matrix; the STOP
+- `core-test.js`: the tests (83), among them the spec's state machine table as a state x event matrix; the STOP
   timing tests measure the worst case from a stop event to the module acting on STOP at 290 ms in the sim (bound
   300 ms: one 200 ms round trip for the answer in flight plus the module's 100 ms to act), and the STOP resend test
   uses the 500 ms wait/retry bound;
-- `random-test.js`: the 10 safety invariants over seeded random event sequences (2000 runs by default, ~35 s; a failure
+- `random-test.js`: the 11 safety invariants over seeded random event sequences (2000 runs by default, ~35 s; a failure
   prints its seed, the script and the core's log; `node test/easy-exit/random-test.js 1 <seed>` replays it): no
   rearward fore-aft motor job goes out unless the car really stands (checked at every job), the sitting position
   is never overwritten while Out or Returning, no motor job while Fault (cleared only by a switch-on) or while Disabled, a remote start never starts a move (D28), every move ends with
   a STOP or done, a stop during a move is never lost to a try again, nothing is written during a move, after any
   stop on purpose the motor is off within 9 s (covers the module's own 3 s stop and a fold the seat switch starts,
-  360 counts forward is about 7.9 s; a STOP does not override the switch), no exit starts while the rear-left belt is heard buckled and no rearward fore-aft job of an exit
+  360 counts forward is about 7.9 s; a STOP does not override the switch) and a motor of ours within 1 s (4 s when the
+  seat module was silent), no exit starts while the rear-left belt is heard buckled and no rearward fore-aft job of an exit
   or a return runs more than 0.5 s after its buckle was heard (with the rear passenger block on, as in most runs;
   the script has rearward returns met by a rear buckle, before or during them). Each run picks an exit position too (Automatic at a level, or Fixed to fore-aft and height or all four axes), and
   its script has the seat switch, folds and a seat module that stops answering for a while. A new one goes into its `INVARIANTS` (`{ name, step(run, input, before, r), end(run) }`,
@@ -334,6 +352,7 @@ copied to the unit first.
 ## Status
 
 Hand-installed once for the first car test (visit 4, 2026-12-13) and removed the same day. Installed from the Store at
-visit 5 (2026-12-14, the roller remap). Easy exit (0.2.0) is bench-tested only; its first car run is the workspace's
-easy exit ticket 11, in shadow mode by default until the parked motion test has passed; only then is
-`easyExit.shadow` set to `false` for real seat motion.
+visit 5 (2026-12-14, the roller remap). Easy exit (0.2.0) decided
+right in shadow mode on the car and moved the seat there and back, but stops on purpose came about 3 s late; 0.2.1
+fixes that and is bench-tested only. It stays in shadow mode by default until the parked motion test has passed; only
+then is `easyExit.shadow` set to `false` for real seat motion.
