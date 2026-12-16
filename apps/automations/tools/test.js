@@ -254,6 +254,15 @@ async function main() {
     await until('page set up', () => sdk.entryPoints[0].availability === 'ENABLED');
     assert.deepStrictEqual(sdk.rhmi.mapped, [[APPDESC.application.entryPoints[0].uuid, 'ST_OnlineApps_Automations']]);
     ok('entry point mapped to the page and ENABLED');
+    Object.keys(UI.containers).forEach((cid) => {
+        const c = UI.containers[cid];
+        Object.keys(c.components).forEach((id) => {
+            const comp = sdk.byName[c.components[id].name];
+            assert.ok(comp.drawn, `${c.name}: "${comp.name}" never sent to the HMI (updateResources): the page opens blank`);
+            assert.strictEqual(comp.early, 0, `${comp.name}: written before its starting values`);
+        });
+    });
+    ok('every page\'s rows and texts are sent to the HMI before the app writes to them');
 
     // 1. no backend -> greyed, status says so
     await wait(50);
