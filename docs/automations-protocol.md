@@ -254,7 +254,10 @@ below hold for every feature alike, and a new feature adds its own key and its o
   sitting position it was returning to and the final position read where the seat stopped; at the next exit's first
   read, per axis, a position within 2 counts of that final read is read noise and keeps the remembered sitting
   position (however far the return missed its target), while a larger change is the driver moving the seat and the
-  new position counts. A return that failed, was stopped or found the seat moved does not set it.
+  new position counts. Memory 1 heard held (`0xb512 0x8017` byte 9 = 01, also first heard held) drops that memory so
+  the next exit takes the seat's real position; during an exit whose sitting position has not been read yet the drop
+  waits until that exit ends, so the exit's own sitting position still uses it, and a press during a return never
+  leaves it set (not yet tested on a car). A return that failed, was stopped or found the seat moved does not set it.
 - **Faults:** a move that fails (no answer, a refusal, a stalled motor other than fore-aft, a deadline) is tried
   again at once, the exit to the same place, where it could start now: the exit while the car stands, isn't
   switched on, no rear passenger is heard and no seat switch is held; the return with the driver's door shut and no

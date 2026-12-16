@@ -42,7 +42,8 @@ the car was off, so a passenger who unbuckles before the switch-off still blocks
 **On top of 0.2.2** (not released, not yet tested on a car): easy exit recognizes the driver's seat switch from the
 car's own `0xB512 0x8017` signal (the fore-aft switch and memory button 1 held), stopping any running move at once
 and starting none while it is held; the position-based detection stays as the fallback for the switches, directions
-and memory buttons never captured.
+and memory buttons never captured. A memory 1 press also drops the remembered sitting position from the last return,
+so the next exit takes where the seat really is (not yet tested on a car).
 
 Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
 
@@ -144,8 +145,11 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
     the true sitting position it was returning to and the final position read where the seat really stopped; at the
     next exit's first read, a position within 2 counts (read noise, `SITTING_TOLERANCE`) of where the return stopped
     keeps that remembered sitting position (however far the return missed its target), while a larger change is the
-    driver moving the seat (a seat switch or memory recall) and the new position counts. A return that failed, was
-    stopped or found the seat moved does not set this memory;
+    driver moving the seat and the new position counts. Memory 1 heard held (`0xb512 0x8017` byte 9 = 01, also first
+    heard held) drops that memory so the next exit takes the seat's real position; during an exit whose sitting
+    position has not been read yet the drop waits until that exit ends, so the exit's own sitting position still uses
+    it, and a press during a return never leaves it set (not yet tested on a car). A return that failed, was stopped
+    or found the seat moved does not set this memory;
   - `signals.js`: the car's events decoded (VehicleCondition byte 5, gear, speed, parking brake, the driver's and
     the rear-left belts with their CRC, the driver's door, remote start active, the driver's seat fore-aft switch and
     memory 1 from `0xb512 0x8017`; only byte 0 = 02 and byte 9 = 01 are held, any other value is unknown, never
@@ -266,20 +270,21 @@ times against a simulated car (`test/easy-exit/`):
   subscribes to (its header has the timeline);
 - `fixtures/visit2-drive.tsv`: the visit-2 drive: condition, gear, speed (thinned above 2 km/h),
   parking brake and doors (its header has the timeline);
-- `core-test.js`: the tests (106), among them the spec's state machine table as a state x event matrix and the seat
+- `core-test.js`: the tests (113), among them the spec's state machine table as a state x event matrix, the seat
   switch signal tests (taps, held in/against the drive direction, memory 1, held at move starts, a press cancelling
   the rest of a return, the last phase of a return, failing moves, never-captured values, optional subscription,
-  sleep/helper restart); the STOP
+  sleep/helper restart) and memory 1 dropping the remembered sitting position (return landing short, visit 7 M9-M11,
+  first heard held, a press during an exit or return, a fore-aft press keeping it); the STOP
   timing tests measure the worst case from a stop event to the module acting on STOP at 290 ms in the sim (bound
   300 ms: one 200 ms round trip for the answer in flight plus the module's 100 ms to act), and the STOP resend test
   uses the 500 ms wait and the 700 ms repeat;
-- `random-test.js`: the 13 safety invariants over seeded random event sequences (2000 runs by default, ~40 s; a failure
+- `random-test.js`: the 14 safety invariants over seeded random event sequences (2000 runs by default, ~40 s; a failure
   prints its seed, the script and the core's log; `node test/easy-exit/random-test.js 1 <seed>` replays it): no
   rearward fore-aft motor job goes out unless the car really stands (checked at every job), the sitting position
   is never overwritten while Out or Returning, no motor job while Fault (cleared only by a switch-on) or while Disabled, a remote start never starts a move (D28), every move ends with
   a STOP or done, a stop during a move is never lost to a try again, nothing is written during a move, after any
   stop on purpose the motors we drive are off within 1 s (4 s when the seat module was silent: its own 3 s stop), no motor job goes out while the
-  seat switch signal is heard held or after a press until a new move starts, no exit starts while the rear-left belt is heard buckled and no rearward fore-aft job of an exit
+  seat switch signal is heard held or after a press until a new move starts, a memory 1 press drops the remembered sitting position (at once, or at the end of an exit), no exit starts while the rear-left belt is heard buckled and no rearward fore-aft job of an exit
   or a return runs more than 0.5 s after its buckle was heard, and the remembered belt (D32) blocks the exit while
   clearing only at a switch-on after an off condition (with the rear passenger block on, as in most runs;
   the script has rearward returns met by a rear buckle, before or during them). Each run picks an exit position too (Automatic at a level, or Fixed to fore-aft and height or all four axes), and
