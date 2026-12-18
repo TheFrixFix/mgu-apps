@@ -12,6 +12,7 @@ const path = require('path');
 const Harness = require('./harness').Harness;
 const loadRecording = require('./harness').loadRecording;
 const Proto = require('../../lib/easy-exit/protocol');   // the helper's line protocol: the seam's wire format
+const signals = require('../../lib/easy-exit/signals');   // the car's events decoded
 
 const READY = 0x08;
 const DRIVING = 0x0a;
@@ -1767,6 +1768,151 @@ test('sitting position: 20 exits and returns in a row with a coast that makes ea
 
 // --- the seat switch signal (ticket 15, 0xb512 0x8017) ---------------------------------------------------------
 
+// A 15-byte seat switch payload (bytes 10-14 = 01) with the given [byteIndex, value] pairs set.
+function seatArray(pairs) {
+  const b = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1];
+  (pairs || []).forEach((p) => { b[p[0]] = p[1]; });
+  return b;
+}
+function seatsHex(pairs) { return Proto.hexOf(seatArray(pairs)); }
+function seatEvent(car, key, pairs) { return signals.onEvent(car, { type: 'ev', key: key, hex: seatsHex(pairs) }, 0); }
+
+test('signals: seat switch bytes 0-3 (both values) and 9 are held on both seats; release is false, a byte 4-8 ' +
+  'alone is unknown, a value like 03 is held, bytes 10-14 are ignored, a short payload is ignored', () => {
+  const init = signals.init();
+  assert.strictEqual(init.seatDR, null);
+  assert.strictEqual(init.seatPS, null);
+  assert.strictEqual(init.seatMemDR, null);
+  ['driver', 'passenger'].forEach((seat) => {
+    const key = seat === 'driver' ? Proto.EV.seat : Proto.EV.seatPS;
+    const field = seat === 'driver' ? 'seatDR' : 'seatPS';
+    [[0, 1], [0, 2], [1, 1], [1, 2], [2, 1], [2, 2], [3, 1], [3, 2], [9, 1], [9, 2]].forEach((pair) => {
+      const car = signals.init();
+      assert.deepStrictEqual(seatEvent(car, key, []), [], seat + ': first heard released is no edge');
+      assert.strictEqual(car[field], false, seat + ': released');
+      const edges = seatEvent(car, key, [pair]);
+      assert.strictEqual(car[field], true, seat + ': byte ' + pair[0] + ' = ' + pair[1] + ' is held');
+      const expected = [{ type: 'seat-switch-pressed', seat: seat }];
+      if (seat === 'driver' && pair[0] === 9) expected.push({ type: 'seat-memory-pressed', seat: 'driver', button: pair[1] });
+      assert.deepStrictEqual(edges, expected,
+        seat + ': byte ' + pair[0] + ' = ' + pair[1] + ' press edge');
+    });
+    const car = signals.init();
+    seatEvent(car, key, [[0, 1]]);
+    assert.strictEqual(car[field], true);
+    assert.deepStrictEqual(seatEvent(car, key, []), [], seat + ': release is no edge');
+    assert.strictEqual(car[field], false, seat + ': release');
+    const c3 = signals.init();
+    seatEvent(c3, key, [[0, 3]]);
+    assert.strictEqual(c3[field], true, seat + ': byte 0 = 03 is held');
+    const cu = signals.init();
+    assert.deepStrictEqual(seatEvent(cu, key, [[5, 1]]), [], seat + ': byte 5 alone is no press');
+    assert.strictEqual(cu[field], null, seat + ': byte 5 alone is unknown');
+    const ct = signals.init();
+    seatEvent(ct, key, [[10, 2]]);
+    assert.strictEqual(ct[field], false, seat + ': bytes 10-14 are ignored (released)');
+    const cs = signals.init();
+    seatEvent(cs, key, []);
+    const before = JSON.stringify(cs);
+    const short = signals.onEvent(cs, { type: 'ev', key: key, hex: '010000' }, 0);
+    assert.deepStrictEqual(short, [], seat + ': short payload makes no edge');
+    assert.strictEqual(JSON.stringify(cs), before, seat + ': short payload leaves the car unchanged');
+  });
+  const cm = signals.init();
+  setMem(cm, []);
+  assert.strictEqual(cm.seatMemDR, 0, 'memory 0');
+  setMem(cm, [[9, 1]]);
+  assert.strictEqual(cm.seatMemDR, 1, 'memory 1');
+  setMem(cm, [[9, 0]]);
+  assert.strictEqual(cm.seatMemDR, 0, 'memory released');
+  setMem(cm, [[9, 2]]);
+  assert.strictEqual(cm.seatMemDR, 2, 'memory 2');
+  setMem(cm, [[9, 0]]);
+  setMem(cm, [[9, 3]]);
+  assert.strictEqual(cm.seatMemDR, null, 'other memory value unknown');
+  setMem(cm, [[9, 0]]);
+  seatEvent(cm, Proto.EV.seatPS, [[9, 2]]);
+  assert.strictEqual(cm.seatMemDR, 0, 'passenger byte 9 does not set the driver memory');
+  assert.strictEqual(cm.seatPS, true);
+  function setMem(car, pairs) { seatEvent(car, Proto.EV.seat, pairs); }
+});
+
+test('signals: seat switch edges are false to true only (a first-heard held value is no edge); memory edges carry ' +
+  'the button from released to 1 or 2', () => {
+  ['driver', 'passenger'].forEach((seat) => {
+    const key = seat === 'driver' ? Proto.EV.seat : Proto.EV.seatPS;
+    const field = seat === 'driver' ? 'seatDR' : 'seatPS';
+    const car = signals.init();
+    assert.deepStrictEqual(seatEvent(car, key, [[0, 1]]), [], seat + ': first heard held is no edge');
+    assert.strictEqual(car[field], true);
+    assert.deepStrictEqual(seatEvent(car, key, [[0, 2]]), [], seat + ': held to held is no edge');
+    assert.deepStrictEqual(seatEvent(car, key, []), [], seat + ': release is no edge');
+    assert.strictEqual(car[field], false);
+    assert.deepStrictEqual(seatEvent(car, key, [[1, 1]]), [{ type: 'seat-switch-pressed', seat: seat }],
+      seat + ': released to held');
+    const cu = signals.init();
+    seatEvent(cu, key, [[5, 1]]);
+    assert.strictEqual(cu[field], null);
+    assert.deepStrictEqual(seatEvent(cu, key, [[0, 1]]), [], seat + ': unknown to held is no edge');
+  });
+  const m = signals.init();
+  seatEvent(m, Proto.EV.seat, []);
+  assert.deepStrictEqual(seatEvent(m, Proto.EV.seat, [[0, 1]]), [{ type: 'seat-switch-pressed', seat: 'driver' }]);
+  assert.deepStrictEqual(seatEvent(m, Proto.EV.seat, [[0, 1], [9, 1]]),
+    [{ type: 'seat-memory-pressed', seat: 'driver', button: 1 }], '0 to 1');
+  assert.strictEqual(m.seatMemDR, 1);
+  assert.deepStrictEqual(seatEvent(m, Proto.EV.seat, [[0, 1], [9, 2]]), [], '1 to 2 is no edge');
+  assert.deepStrictEqual(seatEvent(m, Proto.EV.seat, [[0, 1], [9, 0]]), [], 'release is no edge');
+  assert.deepStrictEqual(seatEvent(m, Proto.EV.seat, [[0, 1], [9, 2]]),
+    [{ type: 'seat-memory-pressed', seat: 'driver', button: 2 }], '0 to 2');
+  const f = signals.init();
+  assert.deepStrictEqual(seatEvent(f, Proto.EV.seat, [[9, 1]]), [], 'first heard memory 1 is no edge');
+  assert.deepStrictEqual(seatEvent(f, Proto.EV.seat, [[0, 1], [9, 3]]), [], 'unknown memory button is no edge');
+  assert.strictEqual(f.seatMemDR, null);
+});
+
+test('signals: seatHeld per seat, memoryPressed and switchText', () => {
+  const empty = signals.init();
+  assert.strictEqual(signals.seatHeld(empty), false);
+  assert.strictEqual(signals.seatHeld(empty, 'driver'), false);
+  assert.strictEqual(signals.seatHeld(empty, 'passenger'), false);
+  assert.strictEqual(signals.memoryPressed(empty), false);
+  const car = signals.init();
+  seatEvent(car, Proto.EV.seat, [[0, 1], [9, 2]]);
+  assert.strictEqual(signals.seatHeld(car), true);
+  assert.strictEqual(signals.seatHeld(car, 'driver'), true);
+  assert.strictEqual(signals.seatHeld(car, 'passenger'), false);
+  assert.strictEqual(signals.memoryPressed(car), true);
+  const p = signals.init();
+  seatEvent(p, Proto.EV.seatPS, [[1, 1]]);
+  assert.strictEqual(signals.seatHeld(p), false);
+  assert.strictEqual(signals.seatHeld(p, 'driver'), false);
+  assert.strictEqual(signals.seatHeld(p, 'passenger'), true);
+  assert.strictEqual(signals.memoryPressed(p), false);
+  p.seatMemDR = 1; assert.strictEqual(signals.memoryPressed(p), true);
+  p.seatMemDR = 2; assert.strictEqual(signals.memoryPressed(p), true);
+  p.seatMemDR = 0; assert.strictEqual(signals.memoryPressed(p), false);
+  p.seatMemDR = null; assert.strictEqual(signals.memoryPressed(p), false);
+  const text = (pairs) => signals.switchText(Proto.bytes(seatsHex(pairs)));
+  assert.strictEqual(text([]), '');
+  assert.strictEqual(text([[10, 2]]), '', 'bytes 10-14 ignored');
+  assert.strictEqual(text([[0, 1]]), 'fore-aft forward');
+  assert.strictEqual(text([[0, 2]]), 'fore-aft rearward');
+  assert.strictEqual(text([[1, 1]]), 'height up');
+  assert.strictEqual(text([[1, 2]]), 'height down');
+  assert.strictEqual(text([[2, 1]]), 'backrest forward');
+  assert.strictEqual(text([[2, 2]]), 'backrest back');
+  assert.strictEqual(text([[3, 1]]), 'tilt up');
+  assert.strictEqual(text([[3, 2]]), 'tilt down');
+  assert.strictEqual(text([[9, 1]]), 'memory 1');
+  assert.strictEqual(text([[9, 2]]), 'memory 2');
+  assert.strictEqual(text([[0, 3]]), 'byte 0 = 03');
+  assert.strictEqual(text([[9, 3]]), 'byte 9 = 03');
+  assert.strictEqual(text([[5, 1]]), 'byte 5 = 01 (unknown)');
+  assert.strictEqual(text([[4, 10]]), 'byte 4 = 0a (unknown)');
+  assert.strictEqual(text([[0, 1], [1, 2], [9, 2]]), 'fore-aft forward, height down, memory 2');
+});
+
 // The fore-aft switch / memory 1 held in the car's own signal for ms (0: left held), and optionally released again.
 function seatPress(h, field, t, ms) {
   const on = {}; on[field] = true;
@@ -2069,15 +2215,25 @@ test('a press of the switch signal during a failing move stops it without a retr
   assert.deepStrictEqual(h.state.learned, {}, 'nothing learned');
 });
 
-test('the seat switch signal decodes only byte 0 = 02 and byte 9 = 01 as presses; other values, bytes 1-8, bytes ' +
-  '10-14 and short payloads are no press', () => {
+test('the seat switch signal stops the exit on any non-zero switch byte (forward too, any value); bytes 10-14, a ' +
+  'short payload and an unknown byte 4-8 alone are no press', () => {
   const mid = '0000000000000000';
   const tail = '0101010101';
   ['01' + mid + '00' + tail, '03' + mid + '00' + tail, '04' + mid + '00' + tail,
+    '00' + '0100000000000000' + '00' + tail,
     '00' + mid + '02' + tail,
-    '00' + '0102030405060708' + '00' + tail,
-    '00' + mid + '00' + '0202020202',
+    '00' + '0102030405060708' + '00' + tail].forEach((hex) => {
+    const h = standingInP();
+    switchOffAt(h, 1000);
+    h.at(1800, () => h.input({ kind: 'line', line: 'ev 0xb512 0x8017 ' + hex }));
+    h.run(15000);
+    assert.ok(h.logs.some((l) => /the seat switch: stop/.test(l)), hex + ': ' + h.logs.join('\n'));
+    assert.strictEqual(h.status, 'out', hex);
+    assert.strictEqual(h.state.sitting.SLV, 33000, hex + ': sitting kept');
+  });
+  ['00' + mid + '00' + '0202020202',
     '00' + mid + '00' + '0000000000',
+    '00' + '0000000001000000' + '00' + tail,
     '00000000'].forEach((hex) => {
     const h = standingInP();
     switchOffAt(h, 1000);

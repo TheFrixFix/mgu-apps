@@ -18,7 +18,7 @@ const SUBS = [
   ['belts', '0x3530 1 1 1 0x8001'],         // belts and occupancy: driver byte 2, passenger byte 3, rear byte 4/5
   ['doors', '0x5530 1 1 1 0x8001'],         // doors: driver's door byte 2, passenger's byte 3 (1 open, 0 shut)
   ['remote', '0xb538 1 1 1 0x8016'],        // park functions: byte 5 = 2 while a remote start is active
-  ['seat', '0xb512 1 1 1 0x8017', true],    // driver's seat switches (StatusSeatAdjustmentDR): optional
+  ['seat', '0xb512 1 1 1 0x8017 0x8015', true],   // driver's and passenger's seat switches: optional
   ['gateway', '0xf8a6 128 1 1 0x8001'],     // TASU diagnostic gateway: the seat module's answers
 ];
 
@@ -31,6 +31,7 @@ const EV = {
   door: '0x5530 0x8001',
   remote: '0xb538 0x8016',
   seat: '0xb512 0x8017',
+  seatPS: '0xb512 0x8015',
   gateway: '0xf8a6 0x8001',
 };
 

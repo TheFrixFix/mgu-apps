@@ -177,8 +177,10 @@ below hold for every feature alike, and a new feature adds its own key and its o
   progress without standing still (less than 30 % of the expected progress), or any clear movement back against the
   drive, is the seat switch: STOP, the move ends as `seat switch` (out, never tried again), no further motor job,
   even a brief 200-400 ms tap, or the switch held the way we drove (the seat still moves after three answered
-  STOPs); these position checks remain as the fallback for switches, directions and memory buttons the car's own
-  signal was never captured for. The seat switch signal itself (`0xb512 0x8017`, not yet tested on a car) stops any
+  STOPs); these position checks remain as the fallback for anything the car's own signal does not cover (other
+  values, bytes 4-8, the memory SET button) or when it is absent. The driver's seat switch signal itself (`0xb512
+  0x8017`, not yet tested on a car: any non-zero byte 0-3 or 9 is held, whatever the switch, direction, value or
+  memory button; bytes 10-14 ignored) stops any
   running move at once as the seat switch in every phase, with one abort, STOP for the running axes, `switched` in
   the result, no further motor job, no retry, no Fault count and nothing learned; a switch heard held when a move
   would start (the exit, the return, a retry) starts nothing and keeps the state and any sitting position, so no
@@ -252,7 +254,9 @@ below hold for every feature alike, and a new feature adds its own key and its o
   position. A belt first heard in either state, or going unknown, is no edge. Automatic relative to an existing
   sitting position (when the passenger exits again after an interrupted return) never drives forward
   (`noForward`). The passenger seat has no memory buttons, and the driver's seat switch signal (`0xB512 0x8017`)
-  and memory 1 never stop or block the passenger's seat; its own switch is seen only as uncommanded motion from the
+  and memory 1 never stop or block the passenger's seat. The passenger's own signal (`0xB512 0x8015`) is decoded
+  (same 15-byte layout as the driver's; any non-zero byte 0-3 or 9 is held, bytes 4-8 alone unknown, bytes 10-14
+  ignored), but the core does not yet act on it, so its own switch is seen only as uncommanded motion from the
   positions (`switched`, `stalled`). The driver's seat keeps its switch-off exit and switch-on/buckle return; a switch-on
   clears both seats' faults, and a fault or stop in one seat leaves the other working. The helper runs while either
   seat is on; each seat's saved sitting position and rear-belt memory are its own; a passenger part that is invalid
@@ -299,10 +303,14 @@ below hold for every feature alike, and a new feature adds its own key and its o
 - **Interruptions:** the exit stops at once (STOP) and leaves the feature `out` with the sitting position kept when
   the car is switched on, stops standing (out of P, a speed, a gear P gone stale) or the seat switch is used. The
   return stops (`out`) when the driver's door opens, until the next return event. The seat switch is read from the
-  car's own signal `0xb512 0x8017` (not yet tested on a car; `StatusSeatAdjustmentDR`, 15 bytes, only byte 0 = `02`
-  fore-aft held / `00` released and byte 9 = `01` memory 1 held / `00` released were ever captured; any other
-  value is unknown, never guessed; a short payload is ignored) and, as the fallback for the switches, directions
-  and memory buttons never captured or when the signal is absent, from seat motion the backend didn't command (in
+  car's own signals `0xb512 0x8017` (driver, `StatusSeatAdjustmentDR`) and `0xb512 0x8015` (passenger,
+  `statusSeatAdjustmentPS`), 15 bytes with the same layout (car-tested at visit 8): byte 0 fore-aft (`01` forward,
+  `02` rearward), byte 1 height (`01` up, `02` down), byte 2 backrest (`01` forward, `02` back), byte 3 tilt (`01`
+  up, `02` down), byte 9 memory (`01` memory 1, `02` memory 2; driver only). Any non-zero byte 0-3 or 9 is held
+  (any value); bytes 4-8 all `00` with those zero is released; a non-zero byte 4-8 alone is unknown; bytes 10-14
+  (always `01`) and a short payload are ignored; not yet tested on a car. The core still uses the driver's signal
+  only (a later step makes it per seat). As the fallback for anything the signal does not cover (other values,
+  bytes 4-8, the memory SET button) or when the signal is absent, seat motion the backend didn't command is used (in
   its position reads during a move: an axis it doesn't drive leaving its place, a driven axis going back 4 counts
   or more, or too little progress for the time the motor has run without standing still at the end of its rails).
   Either stops any move as the seat switch (STOP, no further motor job, whatever the driver does next; the result
@@ -327,7 +335,7 @@ below hold for every feature alike, and a new feature adds its own key and its o
   sitting position it was returning to and the final position read where the seat stopped; at the next exit's first
   read, per axis, a position within 2 counts of that final read is read noise and keeps the remembered sitting
   position (however far the return missed its target), while a larger change is the driver moving the seat and the
-  new position counts. Memory 1 heard held (`0xb512 0x8017` byte 9 = 01, also first heard held) drops that memory so
+  new position counts. Memory 1 heard held (`0xb512 0x8017` byte 9 = `01`, `seatMemDR` = 1, also first heard held) drops that memory so
   the next exit takes the seat's real position; during an exit whose sitting position has not been read yet the drop
   waits until that exit ends, so the exit's own sitting position still uses it, and a press during a return never
   leaves it set (not yet tested on a car). A return that failed, was stopped or found the seat moved does not set it.
@@ -376,7 +384,9 @@ below hold for every feature alike, and a new feature adds its own key and its o
   version when available; a change of mode (`mode live`, `mode shadow`); every core log line; every status change;
   changes of the deciding car signals (condition, gear, speed across the 0.5 km/h standing threshold, the driver's,
   passenger's, rear-left and rear-right belts, the passenger occupancy, both doors, remote start, parking brake, the
-  driver's seat fore-aft switch and memory 1; never periodic repeats); each motor job
+  driver's and passenger's seat switches: `signal seat switch held: <switchText>` / `signal seat switch released` /
+  `signal seat switch unknown: <switchText>`, one entry per seat only when its decoded state or text changes, the
+  passenger's prefixed `passenger: `; never periodic repeats); each motor job
   sequence (axis, direction, start, STOP, positions; repeated sends summarised) with `would send` in shadow mode,
   `sent` in live mode, or `not sent: helper down` when dropped; and the real position at the start and end of each
   move. The driver's existing lines are unchanged (`motor job SLV …`, `move exit …`, `status out`); every passenger
@@ -472,9 +482,12 @@ Every request has a decimal id, repeated in its answer; answers may come in any 
   `0xb519 1 1 1 0x8008 0x803e` (speed, parking brake), `0x3530 1 1 1 0x8001` (belts: the driver's in byte 2,
   bits 0-1; CRC in byte 0), `0x5530 1 1 1 0x8001` (doors: the driver's in byte 2, 1 open, 0 shut),
   `0xb538 1 1 1 0x8016` (park functions: byte 5 = 2 while a remote start is active),
-  `0xb512 1 1 1 0x8017` (**optional**; driver's seat switches: byte 0 = `02` fore-aft held, byte 9 = `01` memory 1
-  held, `00` released, 15 bytes; any other value is unknown, not a press; refused or never answered, easy exit still
-  becomes ready and works with the position fallback, logging a refusal; not yet tested on a car),
+  `0xb512 1 1 1 0x8017 0x8015` (**optional**; both seat switch signals, 15 bytes with the same layout: byte 0
+  fore-aft, byte 1 height, byte 2 backrest, byte 3 tilt (`01`/`02` each), byte 9 memory button (`01` memory 1,
+  `02` memory 2; driver only, `0x8015` has none); any non-zero byte 0-3 or 9 is held, bytes 4-8 all `00` with
+  those zero is released, a non-zero byte 4-8 alone is unknown, bytes 10-14 ignored, short payloads ignored;
+  refused or never answered, easy exit still becomes ready and works with the position fallback, logging a
+  refusal; not yet tested on a car),
   `0xf8a6 128 1 1 0x8001` (the gateway's answers).
 - Close to `hmictl serve`'s lines (the workspace bench speaks those), plus request ids and `urgent`.
 - The process ending counts as every request failing; the backend restarts it with backoff and subscribes again.

@@ -3,19 +3,26 @@
 // Layouts from the workspace car-docs/vehicle-signals.md (car-tested). Node 8 compatible.
 //
 // The car part of the core's state: { cond, gear, gearAt, speedKmh, speedAt, brake, beltDR, beltPS, beltRL, beltRR,
-// occPS, doorDR, doorPS, remoteStart, seatFA, seatMem1 } (null while unheard; times are the monotonic ms they were
-// heard at). Belts: 0 unbuckled, 1 buckled, 2 no seat fitted (car-tested on all four seats). beltRL/beltRR: rear-left
-// (behind the driver) and rear-right (behind the passenger). occPS: the passenger occupancy field, 3 occupied, 0
-// empty, 4 no sensor. seatFA / seatMem1: the driver's seat fore-aft switch and memory button 1 from 0xb512 0x8017
-// (true held, false released, null while unheard; see the comment in onEvent for what was ever captured).
+// occPS, doorDR, doorPS, remoteStart, seatDR, seatPS, seatMemDR } (null while unheard; times are the monotonic ms
+// they were heard at). Belts: 0 unbuckled, 1 buckled, 2 no seat fitted (car-tested on all four seats). beltRL/beltRR:
+// rear-left (behind the driver) and rear-right (behind the passenger). occPS: the passenger occupancy field, 3
+// occupied, 0 empty, 4 no sensor. Seat switches (car-tested at visit 8): the driver's 0xb512 0x8017
+// (StatusSeatAdjustmentDR) and the passenger's 0xb512 0x8015 (statusSeatAdjustmentPS) are 15 bytes with the same
+// layout: byte 0 fore-aft (01 forward, 02 rearward), byte 1 height (01 up, 02 down), byte 2 backrest (01 forward,
+// 02 back), byte 3 tilt (01 up, 02 down), byte 9 memory button (01 memory 1, 02 memory 2; driver only, the
+// passenger has none); 00 at release; bytes 4-8 stayed 00; bytes 10-14 always 01 and ignored. seatDR / seatPS: true
+// when held (any non-zero byte 0-3 or 9), false when released (bytes 4-8 all 00), null when unknown (a non-zero byte
+// 4-8 alone) or unheard. seatMemDR: the driver's memory button from byte 9: 0 released, 1 memory 1, 2 memory 2,
+// null while unheard or for any other value.
 //
 // Edges (what the state machine reacts to): switched-off, switched-on (into ready to drive or driving from any
 // other heard condition: a condition first heard as on is no edge; remote: true while the remote start is active
 // or not heard yet, D28), buckled and unbuckled (a belt from heard unbuckled to buckled, or heard buckled to
 // unbuckled: a belt first heard in either state, or going unknown, is no edge; seat: driver | passenger),
-// door-opened (a door heard open, after anything else; seat: driver | passenger), seat-fa-pressed and
-// seat-memory1-pressed (driver; heard released to held; a first-heard held value is no edge, but the held level
-// counts).
+// door-opened (a door heard open, after anything else; seat: driver | passenger), seat-switch-pressed (seat:
+// driver | passenger; heard released to held; a first-heard held value is no edge, but the held level counts) and
+// seat-memory-pressed (driver; button: 1 | 2; seatMemDR heard released to 1 or 2; a first-heard held memory is no
+// edge).
 // Remote start: the car's "remote start active" (statusEngineRunParkFunction, byte 5 of the park functions = 2);
 // the condition stays standby during one.
 'use strict';
@@ -35,7 +42,8 @@ const REMOTE_START_ACTIVE = 2;
 
 function init() {
   return { cond: null, gear: null, gearAt: null, speedKmh: null, speedAt: null, brake: null, beltDR: null, beltPS: null,
-    beltRL: null, beltRR: null, occPS: null, doorDR: null, doorPS: null, remoteStart: null, seatFA: null, seatMem1: null };
+    beltRL: null, beltRR: null, occPS: null, doorDR: null, doorPS: null, remoteStart: null, seatDR: null, seatPS: null,
+    seatMemDR: null };
 }
 
 function isOn(cond) { return cond === COND.READY || cond === COND.DRIVING; }
@@ -90,17 +98,27 @@ function onEvent(car, ev, now) {
     if (prevPS !== 'open' && car.doorPS === 'open') edges.push({ type: 'door-opened', seat: 'passenger' });
   } else if (ev.key === P.EV.remote && b.length >= 6) {
     car.remoteStart = b[5] === REMOTE_START_ACTIVE;
-  } else if (ev.key === P.EV.seat && b.length >= 15) {
-    // StatusSeatAdjustmentDR (workspace car-docs/vehicle-signals.md, visit 7): only byte 0 = 02 (fore-aft switch
-    // held; 00 released) and byte 9 = 01 (memory 1 held; 00 released) were ever seen. Direction, every other
-    // switch or memory button, every other value and bytes 10-14 (always 01; "touched" offline only) were never
-    // captured: only those two values are a press, and any other value is unknown, not guessed.
-    const prevFA = car.seatFA;
-    const prevMem1 = car.seatMem1;
-    car.seatFA = b[0] === 0x02 ? true : b[0] === 0x00 ? false : null;
-    car.seatMem1 = b[9] === 0x01 ? true : b[9] === 0x00 ? false : null;
-    if (prevFA === false && car.seatFA === true) edges.push({ type: 'seat-fa-pressed', seat: 'driver' });
-    if (prevMem1 === false && car.seatMem1 === true) edges.push({ type: 'seat-memory1-pressed', seat: 'driver' });
+  } else if ((ev.key === P.EV.seat || ev.key === P.EV.seatPS) && b.length >= 15) {
+    // StatusSeatAdjustmentDR (0xb512 0x8017) and statusSeatAdjustmentPS (0xb512 0x8015), same 15-byte layout
+    // (workspace car-docs/vehicle-signals.md, visit 8): any non-zero byte 0-3 or 9 is held (whatever its value);
+    // otherwise bytes 4-8 all 00 is released; otherwise unknown. Bytes 10-14 (always 01) are ignored.
+    const driver = ev.key === P.EV.seat;
+    const held = b[0] !== 0 || b[1] !== 0 || b[2] !== 0 || b[3] !== 0 || b[9] !== 0;
+    const released = b[4] === 0 && b[5] === 0 && b[6] === 0 && b[7] === 0 && b[8] === 0;
+    const state = held ? true : released ? false : null;
+    if (driver) {
+      const prev = car.seatDR, prevMem = car.seatMemDR;
+      car.seatDR = state;
+      car.seatMemDR = b[9] === 0 ? 0 : b[9] === 1 ? 1 : b[9] === 2 ? 2 : null;
+      if (prev === false && state === true) edges.push({ type: 'seat-switch-pressed', seat: 'driver' });
+      if (prevMem === 0 && (car.seatMemDR === 1 || car.seatMemDR === 2)) {
+        edges.push({ type: 'seat-memory-pressed', seat: 'driver', button: car.seatMemDR });
+      }
+    } else {
+      const prev = car.seatPS;
+      car.seatPS = state;
+      if (prev === false && state === true) edges.push({ type: 'seat-switch-pressed', seat: 'passenger' });
+    }
   }
   return edges;
 }
@@ -140,11 +158,38 @@ function passengerBuckled(car) { return car.beltPS === BELT_BUCKLED; }
 // The passenger seat occupied (exactly 3; not heard, 0 empty, any other value counts as empty, D35).
 function passengerOccupied(car) { return car.occPS === 3; }
 
-// The driver's seat switch heard held now: the fore-aft switch or memory 1 (0xb512 0x8017), a level (also when
-// first heard held).
-function seatHeld(car) { return car.seatFA === true || car.seatMem1 === true; }
+// A seat's switch heard held now, a level (also when first heard held): driver by default, or 'passenger'.
+function seatHeld(car, seat) { return (seat === 'passenger' ? car.seatPS : car.seatDR) === true; }
+
+// The driver's memory button heard held now: memory 1 or memory 2 (0xb512 0x8017 byte 9).
+function memoryPressed(car) { return car.seatMemDR === 1 || car.seatMemDR === 2; }
+
+// What the seat switch payload holds as human text, comma-separated in byte order; bytes 10-14 are ignored.
+// Known values get their name; any other non-zero value in bytes 0-3/9 is "byte N = xx", and a non-zero byte 4-8
+// is "byte N = xx (unknown)".
+function switchText(bytes) {
+  const b = bytes || [];
+  const parts = [];
+  const label = (i) => {
+    const v = b[i];
+    if (v === undefined || v === 0) return null;
+    const other = 'byte ' + i + ' = ' + P.hexN(v, 2);
+    if (i === 0) return v === 1 ? 'fore-aft forward' : v === 2 ? 'fore-aft rearward' : other;
+    if (i === 1) return v === 1 ? 'height up' : v === 2 ? 'height down' : other;
+    if (i === 2) return v === 1 ? 'backrest forward' : v === 2 ? 'backrest back' : other;
+    if (i === 3) return v === 1 ? 'tilt up' : v === 2 ? 'tilt down' : other;
+    if (i >= 4 && i <= 8) return other + ' (unknown)';
+    if (i === 9) return v === 1 ? 'memory 1' : v === 2 ? 'memory 2' : other;
+    return null;
+  };
+  for (let i = 0; i <= 9; i++) {
+    const s = label(i);
+    if (s) parts.push(s);
+  }
+  return parts.join(', ');
+}
 
 module.exports = { init: init, onEvent: onEvent, standing: standing, staleAt: staleAt, doorShut: doorShut, switchedOn: switchedOn,
   rearLeftBuckled: rearLeftBuckled, rearRightBuckled: rearRightBuckled, passengerUnbuckled: passengerUnbuckled,
   passengerBuckled: passengerBuckled, passengerOccupied: passengerOccupied,
-  seatHeld: seatHeld, COND: COND, GEAR_P: GEAR_P };
+  seatHeld: seatHeld, memoryPressed: memoryPressed, switchText: switchText, COND: COND, GEAR_P: GEAR_P };

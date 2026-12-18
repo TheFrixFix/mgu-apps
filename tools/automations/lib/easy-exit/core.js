@@ -334,7 +334,7 @@ function isStanding(s, ctx) { return signals.standing(s.car, ctx.now, s.automati
 // "Return even if the seat was moved" off, until the next return event. The held level counts too, also first heard
 // held. It never stops or blocks the passenger's seat.
 function seatSwitchCheck(s, ctx) {
-  if (!signals.seatHeld(s.car)) return;
+  if (!signals.seatHeld(s.car, 'driver')) return;
   if (s.motion) {
     if (s.motion.aborted) return;
     ctx.log('the seat switch: stop');
@@ -474,7 +474,7 @@ function onLine(s, ctx, line) {
       }
       if (saved) save(s);
     }
-    if (msg.key === P.EV.seat && s.car.seatMem1 === true) memory1Held(s, ctx);
+    if (msg.key === P.EV.seat && s.car.seatMemDR === 1) memory1Held(s, ctx);
     guard(s, ctx);
     edges.forEach((e) => onEdge(s, ctx, e));
     // by level too: the belt may go through unknown (no edge) and still be heard as exactly 0 or 1
@@ -634,7 +634,7 @@ function onEdge(s, ctx, e) {
   }
   const targets = exitTargets(s, 'driver');
   if (!targets) { ctx.log('switched off while standing: Fixed, but no exit position saved: no exit'); return; }
-  if (signals.seatHeld(s.car)) {
+  if (signals.seatHeld(s.car, 'driver')) {
     ctx.log('switched off while standing, the seat switch held: no exit');
     return;
   }
@@ -791,7 +791,7 @@ function onReturnEvent(s, ctx, seat, e) {
       : ', the driver\'s door not shut: no return'));
     return;
   }
-  if (seat === 'driver' && signals.seatHeld(s.car)) { ctx.log(what + ', the seat switch held: no return'); return; }
+  if (seat === 'driver' && signals.seatHeld(s.car, 'driver')) { ctx.log(what + ', the seat switch held: no return'); return; }
   logSeat(seat, ctx, what + ', door shut: return');
   startReturn(s, seat, ctx);
 }
@@ -987,11 +987,11 @@ function moveDone(s, d, seat, ctx, r) {
 // (a rearward drive in it is held as in any return; the driver's also refuses a held seat switch).
 function mayExitAgain(s, seat, ctx) {
   if (seat === 'passenger') return linkReady(s) && isStanding(s, ctx) && signals.passengerUnbuckled(s.car) && !rearBlocked(s, 'passenger');
-  return linkReady(s) && isStanding(s, ctx) && !signals.switchedOn(s.car) && !rearBlocked(s, 'driver') && !signals.seatHeld(s.car);
+  return linkReady(s) && isStanding(s, ctx) && !signals.switchedOn(s.car) && !rearBlocked(s, 'driver') && !signals.seatHeld(s.car, 'driver');
 }
 function mayReturnAgain(s, seat, ctx) {
   if (seat === 'passenger') return linkReady(s) && signals.passengerBuckled(s.car) && signals.doorShut(s.car, 'passenger');
-  return linkReady(s) && signals.doorShut(s.car, 'driver') && !signals.seatHeld(s.car);
+  return linkReady(s) && signals.doorShut(s.car, 'driver') && !signals.seatHeld(s.car, 'driver');
 }
 
 // Three failed moves in a row: Fault (D25), no automatic move until the next switch-on. -> whether it is.

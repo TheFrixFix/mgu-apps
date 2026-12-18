@@ -274,34 +274,36 @@ const INVARIANTS = [
     },
   },
   {
-    // ticket 15: no motor job to the driver's seat goes out while the driver's fore-aft switch or memory 1 is heard
-    // held, and none after a press until a new driver move starts (a press ends the running driver move; the
-    // aborted move sends no more jobs). The passenger's seat ignores 0xB512. Heard held: the car's 0xb512 0x8017
-    // signal says exactly 02 / 01, since the last message with 00 or another value and since the last head-unit
-    // sleep (every reading is stale after a wake).
+    // ticket 15: no motor job to the driver's seat goes out while the driver's seat switch is heard held, and none
+    // after a press until a new driver move starts (a press ends the running driver move; the aborted move sends
+    // no more jobs). The passenger's seat ignores 0xB512. Heard held: the car's 0xb512 0x8017 signal is held (a
+    // non-zero byte 0-3 or 9), since the last message saying released and since the last head-unit sleep (every
+    // reading is stale after a wake). The script still sends only the captured fore-aft 02 / memory 1 01 values.
     name: 'no driver motor job while the seat switch signal is heard held, or after a press until a new move starts',
     step(run, input, before, r) {
       if (run.h.wallShift !== run.seatWallShift) {
         run.seatWallShift = run.h.wallShift;
-        run.seatFA = null;
-        run.seatMem1 = null;
+        run.seatDR = null;
+        run.seatMemDR = null;
       }
       const msg = input.kind === 'line' ? P.parseLine(input.line) : null;
       if (msg && msg.type === 'ev' && msg.key === P.EV.seat) {
         const b = P.bytes(msg.hex);
         if (b.length >= 15) {
-          const fa = b[0] === 0x02 ? true : b[0] === 0x00 ? false : null;
-          const m1 = b[9] === 0x01 ? true : b[9] === 0x00 ? false : null;
-          if ((fa === true && run.seatFA !== true) || (m1 === true && run.seatMem1 !== true)) {
+          const heldNow = b[0] !== 0 || b[1] !== 0 || b[2] !== 0 || b[3] !== 0 || b[9] !== 0;
+          const released = b[4] === 0 && b[5] === 0 && b[6] === 0 && b[7] === 0 && b[8] === 0;
+          const dr = heldNow ? true : released ? false : null;
+          const mem = b[9] === 0 ? 0 : b[9] === 1 ? 1 : b[9] === 2 ? 2 : null;
+          if ((dr === true && run.seatDR !== true) || (mem === 1 && run.seatMemDR !== 1)) {
             run.seatPressed = true;
             run.seatPressAt = run.h.t;
             run.seatPresses++;
           }
-          run.seatFA = fa;
-          run.seatMem1 = m1;
+          run.seatDR = dr;
+          run.seatMemDR = mem;
         }
       }
-      const held = run.seatFA === true || run.seatMem1 === true;
+      const held = run.seatDR === true;
       if (!held && before.motion === null && r.state.motion) run.seatPressed = false;
       r.out.helper.forEach((line) => {
         const job = motorJobOf(line);
@@ -713,14 +715,14 @@ function makeRun(seed) {
       h.at(at, (hh) => hh.car.seatSwitch(axis, dir, hh.t, ms, 'passenger'));
       continue;
     } else if (kind === 'seatSignal') {
-      // ticket 15: the car's own seat switch signal (0xb512 0x8017): fore-aft held or memory 1 held, then released
-      const field = pick(['seatFA', 'seatMem1']);
+      // ticket 15: the car's own seat switch signal (0xb512 0x8017): fore-aft (the captured 02) or memory 1 (01)
+      // held, then released
+      const pair = pick([[[0, 0x02]], [[9, 0x01]]]);
+      const what = pair[0][0] === 0 ? 'fore-aft rearward' : 'memory 1';
       const ms = Math.round(between(100, 3000));
-      script.push({ t: at, what: 'seat switch signal ' + field + ' held ' + ms + ' ms' });
-      const on = {}; on[field] = true;
-      const off = {}; off[field] = false;
-      h.at(at, (hh) => hh.car.set(on, hh.t));
-      h.at(at + ms, (hh) => hh.car.set(off, hh.t));
+      script.push({ t: at, what: 'seat switch signal ' + what + ' held ' + ms + ' ms' });
+      h.at(at, (hh) => hh.car.set({ seatDR: pair }, hh.t));
+      h.at(at + ms, (hh) => hh.car.set({ seatDR: null }, hh.t));
       continue;
     } else if (kind === 'fold') {
       // the backrest folded for rear access: the seat drives forward by itself (~8 s), and back exactly when it is
@@ -791,7 +793,7 @@ function makeRun(seed) {
     notStandingSince: null, disabledSince: { driver: null, passenger: null }, disabledMoves: 0,
     stopHeard: { driver: null, passenger: null }, failingStops: 0,
     stopsOnPurpose: [], rearMemory: { driver: false, passenger: false }, rearCond: null, rearWallShift: 0,
-    seatFA: null, seatMem1: null, seatWallShift: 0, seatPressed: false, seatPressAt: null, seatPresses: 0,
+    seatDR: null, seatMemDR: null, seatWallShift: 0, seatPressed: false, seatPressAt: null, seatPresses: 0,
     memDropPending: false, gwOutstanding: null, gwOutstandingAt: 0,
     psPrevBelt: null, psWallShift: 0, psUnbuckle: false, psBuckle: false, psExits: 0, psReturns: 0,
     waitingExits: 0, buckleDuringExit: 0, unbuckleDuringReturn: 0, bothMoving: 0, psUnknownBelts: 0, quickStoppingBelts: 0 };
