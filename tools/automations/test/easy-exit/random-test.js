@@ -268,49 +268,78 @@ const INVARIANTS = [
         // not a lost stop
         if (run.stopHeard[seat] && seat === 'passenger' && input.kind === 'line' && r.state.car.beltPS === 0 &&
           /passenger buckling/.test(run.stopHeard[seat])) run.stopHeard[seat] = null;
-        const again = a.motion && a.motion.startedAt !== b.motion.startedAt && a.moving === b.moving;
+        // A (review fix-17): unbuckling again before a stopped passenger exit has ended starts a new exit, not a
+        // lost stop, even when the move ends in the same step it is heard
+        if (run.stopHeard[seat] && seat === 'passenger' && b.motion.aborted && b.phase === 'exiting' &&
+          a.motion && a.moving === 'exit' && a.motion.startedAt !== b.motion.startedAt) run.stopHeard[seat] = null;
+        // a different move (an exit that ended and returned in the same step, or a move that ended) is not a try
+        // again of the one that was stopped
+        if (!a.motion || a.moving !== b.moving) { run.stopHeard[seat] = null; return; }
+        const again = a.motion.startedAt !== b.motion.startedAt && a.moving === b.moving;
         assert.ok(!again || !run.stopHeard[seat], seat + ': the ' + (b.moving || 'move') + ' tried again after ' + run.stopHeard[seat]);
       });
     },
   },
   {
-    // ticket 15: no motor job to the driver's seat goes out while the driver's seat switch is heard held, and none
-    // after a press until a new driver move starts (a press ends the running driver move; the aborted move sends
-    // no more jobs). The passenger's seat ignores 0xB512. Heard held: the car's 0xb512 0x8017 signal is held (a
-    // non-zero byte 0-3 or 9), since the last message saying released and since the last head-unit sleep (every
-    // reading is stale after a wake). The script still sends only the captured fore-aft 02 / memory 1 01 values.
-    name: 'no driver motor job while the seat switch signal is heard held, or after a press until a new move starts',
+    // ticket 15: no motor job to a seat's unit goes out while that seat's own switch signal is heard held, and none
+    // after a press until a new move of that seat starts (a press ends the running move of that seat; the aborted
+    // move sends no more jobs), and a press of one seat never aborts the other seat's running move. Heard held: the
+    // car's 0xb512 0x8017 (driver) or 0x8015 (passenger) signal is held (a non-zero byte 0-3 or 9), since the last
+    // message saying released and since the last head-unit sleep (every reading is stale after a wake). The script
+    // picks a random seat and any switch value (bytes 0-3 01/02, byte 9 01/02 for either seat).
+    name: 'no motor job for a seat while its seat switch signal is heard held, or after its press until a new move starts',
     step(run, input, before, r) {
       if (run.h.wallShift !== run.seatWallShift) {
         run.seatWallShift = run.h.wallShift;
-        run.seatDR = null;
+        run.seatHeld = { driver: null, passenger: null };
         run.seatMemDR = null;
       }
       const msg = input.kind === 'line' ? P.parseLine(input.line) : null;
-      if (msg && msg.type === 'ev' && msg.key === P.EV.seat) {
+      const pressed = { driver: false, passenger: false };
+      if (msg && msg.type === 'ev' && (msg.key === P.EV.seat || msg.key === P.EV.seatPS)) {
         const b = P.bytes(msg.hex);
         if (b.length >= 15) {
+          const seat = msg.key === P.EV.seat ? 'driver' : 'passenger';
           const heldNow = b[0] !== 0 || b[1] !== 0 || b[2] !== 0 || b[3] !== 0 || b[9] !== 0;
           const released = b[4] === 0 && b[5] === 0 && b[6] === 0 && b[7] === 0 && b[8] === 0;
-          const dr = heldNow ? true : released ? false : null;
-          const mem = b[9] === 0 ? 0 : b[9] === 1 ? 1 : b[9] === 2 ? 2 : null;
-          if ((dr === true && run.seatDR !== true) || (mem === 1 && run.seatMemDR !== 1)) {
-            run.seatPressed = true;
-            run.seatPressAt = run.h.t;
-            run.seatPresses++;
+          const state = heldNow ? true : released ? false : null;
+          let memPressed = false;
+          if (seat === 'driver') {
+            const mem = b[9] === 0 ? 0 : b[9] === 1 ? 1 : b[9] === 2 ? 2 : null;
+            memPressed = (mem === 1 || mem === 2) && run.seatMemDR !== mem;
+            run.seatMemDR = mem;
           }
-          run.seatDR = dr;
-          run.seatMemDR = mem;
+          if ((state === true && run.seatHeld[seat] !== true) || memPressed) {
+            run.seatPressed[seat] = true;
+            run.seatPressAt[seat] = run.h.t;
+            run.seatPresses++;
+            pressed[seat] = true;
+          }
+          run.seatHeld[seat] = state;
         }
       }
-      const held = run.seatDR === true;
-      if (!held && before.motion === null && r.state.motion) run.seatPressed = false;
+      SEATS.forEach((seat) => {
+        const held = run.seatHeld[seat] === true;
+        const bs = seatState(before, seat), as = seatState(r.state, seat);
+        if (!held && bs.motion === null && as.motion) run.seatPressed[seat] = false;
+      });
       r.out.helper.forEach((line) => {
         const job = motorJobOf(line);
-        if (!job || job.dir === 0 || job.seat !== 'driver') return;
-        assert.ok(!held, 'a driver motor job while the seat switch is heard held (' + r.state.phase + '): ' + line);
-        assert.ok(!run.seatPressed, 'a driver motor job after the seat switch press at ' + run.seatPressAt +
-          ' before a new move starts (' + r.state.phase + '): ' + line);
+        if (!job || job.dir === 0) return;
+        const held = run.seatHeld[job.seat] === true;
+        const phase = seatState(r.state, job.seat).phase;
+        assert.ok(!held, 'a ' + job.seat + ' motor job while its seat switch is heard held (' + phase + '): ' + line);
+        assert.ok(!run.seatPressed[job.seat], 'a ' + job.seat + ' motor job after its seat switch press at ' +
+          run.seatPressAt[job.seat] + ' before a new move starts (' + phase + '): ' + line);
+      });
+      SEATS.forEach((seat) => {
+        if (!pressed[seat]) return;
+        const other = seat === 'driver' ? 'passenger' : 'driver';
+        const bo = seatState(before, other), ao = seatState(r.state, other);
+        if (!bo.motion) return;
+        assert.ok(ao.motion, other + ' seat move ended on ' + seat + '\'s seat switch press');
+        assert.strictEqual(ao.motion.aborted, bo.motion.aborted, other + ' seat aborted by ' + seat + '\'s seat switch press');
+        assert.strictEqual(ao.motion.startedAt, bo.motion.startedAt, other + ' seat restarted by ' + seat + '\'s seat switch press');
       });
     },
   },
@@ -537,7 +566,8 @@ function stopEvent(run, input, before, seat) {
   if (!msg || msg.type !== 'ev') return null;
   const b = P.bytes(msg.hex);
   const bs = seatState(before, seat);
-  if (seat === 'driver' && msg.key === P.EV.seat && b.length >= 15 && (b[0] === 0x02 || b[9] === 0x01)) return 'the seat switch signal';
+  if ((seat === 'driver' ? msg.key === P.EV.seat : msg.key === P.EV.seatPS) && b.length >= 15 &&
+    (b[0] !== 0 || b[1] !== 0 || b[2] !== 0 || b[3] !== 0 || b[9] !== 0)) return 'the seat switch signal';
   const on = (c) => c === READY || c === DRIVING;
   if (bs.phase === 'exiting') {
     if (msg.key === P.EV.cond && b.length >= 6 && on(b[5]) && before.car.cond !== null && !on(before.car.cond)) return 'a switch-on';
@@ -715,14 +745,22 @@ function makeRun(seed) {
       h.at(at, (hh) => hh.car.seatSwitch(axis, dir, hh.t, ms, 'passenger'));
       continue;
     } else if (kind === 'seatSignal') {
-      // ticket 15: the car's own seat switch signal (0xb512 0x8017): fore-aft (the captured 02) or memory 1 (01)
+      // ticket 15: the car's own seat switch signals (0xb512 0x8017 driver, 0xb512 0x8015 passenger): a random seat
+      // and a random switch value (bytes 0-3 01/02, byte 9 memory 1/2 for the driver or 01/02 for the passenger)
       // held, then released
-      const pair = pick([[[0, 0x02]], [[9, 0x01]]]);
-      const what = pair[0][0] === 0 ? 'fore-aft rearward' : 'memory 1';
+      const seat = rand() < 0.5 ? 'driver' : 'passenger';
+      const byte = pick([0, 1, 2, 3, 9]);
+      const value = pick([0x01, 0x02]);
+      const pair = [[byte, value]];
+      const name = ['fore-aft', 'height', 'backrest', 'tilt'][byte];
+      const what = byte === 9 && seat === 'driver' ? 'memory ' + value : (byte === 9 ? 'byte 9 = 0' + value : name + ' 0' + value);
+      const field = seat === 'passenger' ? 'seatPS' : 'seatDR';
       const ms = Math.round(between(100, 3000));
-      script.push({ t: at, what: 'seat switch signal ' + what + ' held ' + ms + ' ms' });
-      h.at(at, (hh) => hh.car.set({ seatDR: pair }, hh.t));
-      h.at(at + ms, (hh) => hh.car.set({ seatDR: null }, hh.t));
+      script.push({ t: at, what: seat + ' seat switch signal ' + what + ' held ' + ms + ' ms' });
+      const on = {}; on[field] = pair;
+      const off = {}; off[field] = null;
+      h.at(at, (hh) => hh.car.set(on, hh.t));
+      h.at(at + ms, (hh) => hh.car.set(off, hh.t));
       continue;
     } else if (kind === 'fold') {
       // the backrest folded for rear access: the seat drives forward by itself (~8 s), and back exactly when it is
@@ -793,7 +831,8 @@ function makeRun(seed) {
     notStandingSince: null, disabledSince: { driver: null, passenger: null }, disabledMoves: 0,
     stopHeard: { driver: null, passenger: null }, failingStops: 0,
     stopsOnPurpose: [], rearMemory: { driver: false, passenger: false }, rearCond: null, rearWallShift: 0,
-    seatDR: null, seatMemDR: null, seatWallShift: 0, seatPressed: false, seatPressAt: null, seatPresses: 0,
+    seatHeld: { driver: null, passenger: null }, seatMemDR: null, seatWallShift: 0,
+    seatPressed: { driver: false, passenger: false }, seatPressAt: { driver: null, passenger: null }, seatPresses: 0,
     memDropPending: false, gwOutstanding: null, gwOutstandingAt: 0,
     psPrevBelt: null, psWallShift: 0, psUnbuckle: false, psBuckle: false, psExits: 0, psReturns: 0,
     waitingExits: 0, buckleDuringExit: 0, unbuckleDuringReturn: 0, bothMoving: 0, psUnknownBelts: 0, quickStoppingBelts: 0 };

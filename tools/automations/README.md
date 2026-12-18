@@ -13,11 +13,11 @@ by default; a rear-left belt heard buckled is remembered until the next switch-o
 the exit even after unbuckling, a rear-left buckle during the exit stops the seat, and the return's rearward hold
 follows the belt heard buckled now; a rear-left belt not heard is no rear passenger); the
 driver's new buckle or switch-on, with the door shut, returns it (never a remote start), and the out state survives
-a restart. The car's own seat switch signals (`0xB512 0x8017` driver and `0xB512 0x8015` passenger: every switch,
+a restart. Both seats' own seat switch signals (`0xB512 0x8017` driver and `0xB512 0x8015` passenger: every switch,
 direction and the driver's memory buttons decoded; unreleased, on top of 0.3.0, **not yet tested on a car**) and
-the position-based fallback stop any running move as the seat switch (the core still uses the driver's signal
-only); a switch heard held when a move would start starts nothing. A switch-on or losing standing stop the exit, the door opening stops
-the return, a rearward drive waits for the car to stand, and three failed moves in a row put it into Fault until the
+the position-based fallback stop that seat's running move as the seat switch (one seat's switch never touches the
+other); a switch heard held when a move of that seat would start starts nothing. A switch-on or losing standing
+stop the exit, the door opening stops the return, a rearward drive waits for the car to stand, and three failed moves in a row put it into Fault until the
 next switch-on. Easy exit is Disabled, and says why, while it is switched off, the master switch is off or
 **Comfort's easy exit is on** (below); either of the last two stops a running move at once and keeps the sitting
 position.
@@ -44,8 +44,10 @@ and is an unbuckling during the return (the exit waits for standing); unknown ke
 waiting unless a new buckle came after the unbuckling. An Automatic exit relative to an existing sitting position
 never drives forward (`noForward`). The passenger's door opening stops the return; a rearward drive needs standing
 and no rear-right buckle. Out survives drives; a later unbuckle while simply Out does nothing. The passenger seat
-has no memory buttons, and the driver's seat-switch signal and memory 1 never act on the passenger seat (the
-passenger's own `0xB512 0x8015` is decoded, but the core does not act on it yet).
+has no memory buttons; its own switch signal (`0xB512 0x8015`) stops the passenger seat as the seat switch,
+starts no passenger move while held (the exit, the return or a retry), cancels its waiting return rest and
+refuses a waiting exit while held, while the driver's signal and memory 1/2 never act on the passenger seat. (The
+passenger's byte 9 is only a press that stops the passenger seat, never a memory drop.)
 `rearBlock` is shared but each rear belt blocks only the seat in front of it (rear-left the driver, rear-right the
 passenger); `returnIfMoved` and `shadow` are shared. A switch-on clears both seats' faults; one seat's fault or
 stop leaves the other working. The helper runs while either seat is on. Saved files keep the driver's keys as
@@ -92,8 +94,12 @@ exit-position settings. App 0.3.0 needs it.
 `0xB512 0x8017` (driver) and `0xB512 0x8015` (passenger) are decoded completely (same 15-byte layout: bytes 0-3
 fore-aft/height/backrest/tilt, byte 9 memory button `01`/`02` driver only; any non-zero byte 0-3 or 9 is held,
 bytes 4-8 alone unknown, bytes 10-14 ignored), with `seatHeld(car, seat)`, `memoryPressed(car)` and
-`switchText(bytes)`, decision-log lines naming what is held for both seats, and edges per seat; the core still
-acts on the driver's signal only (a later step makes it per seat).
+`switchText(bytes)`, decision-log lines naming what is held for both seats, and edges per seat. The core now acts
+per seat: each seat's own switch stops that seat's running move and cancels its waiting return rest, one seat's
+switch never stops, blocks or cancels the other seat, and a switch heard held starts no move of that seat (the exit,
+the passenger's waiting exit, the return and a retry). The driver's memory button 2 now drops the remembered
+sitting position like memory 1 (`memory N pressed: ...`); the passenger's byte 9 is only a press that stops the
+passenger seat, never a memory drop.
 
 Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
 
@@ -200,16 +206,17 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
     a switch-on does not return the passenger; unbuckling during a passenger return re-exits from the first sitting
     position once standing;
     a rearward drive only while standing and no rear passenger, else held for the next standstill; "return even if
-    the seat was moved" checked as the return starts), the driver's seat switch signal (`0xb512 0x8017`: any
-    switch byte or memory button held: a press stops any running move as the seat switch in every phase with one abort, STOP and
-    `switched`, also after a failed move's STOPs, so no retry, no Fault count and nothing learned; a switch held when
-    a move would start refuses that start — the exit, the return and a retry — keeping the state and any sitting
-    position; a press while the rest of a return waits (D17) cancels the rest like the door opening, also while
-    driving and as a held level, Out keeping the sitting position (Idle drops it with "Return even if the seat was
-    moved" off) until the next return event; a press after the return's motors were confirmed stopped, while only
-    the session closes, ends as a finished return (Idle, sitting dropped) in both settings without remembering it in
-    `returned`; the held state is unknown again after a sleep or helper restart; only the driver's seat (the
-    passenger's `0xb512 0x8015` is decoded but the core does not act on it yet); **not yet tested on a car**),
+    the seat was moved" checked as the return starts), the seat switch signal per seat (`0xb512 0x8017` driver,
+    `0xb512 0x8015` passenger: any switch byte or byte 9 held: a press stops that seat's running move as the seat
+    switch in every phase with one abort, STOP and `switched`, also after a failed move's STOPs, so no retry, no
+    Fault count and nothing learned; one seat's switch never stops, blocks or cancels the other; a switch held when
+    a move of that seat would start refuses that start — the exit, the passenger's waiting exit, the return and a
+    retry — keeping the state and any sitting position; a press while the rest of a return waits (D17) cancels
+    the rest like the door opening, also while driving and as a held level, Out keeping the sitting position
+    (Idle drops it with "Return even if the seat was moved" off) until the next return event; a press after the
+    return's motors were confirmed stopped, while only the session closes, ends as a finished return (Idle,
+    sitting dropped) in both settings without remembering it in `returned`; the held state is unknown again after a
+    sleep or helper restart; **not yet tested on a car**),
     Fault (per seat: three failed moves in a row, a try again after each
     where that seat's move could start now, cleared by a switch-on or switching that seat off and on; a stop heard
     while a failed move is still ending wins over the try again; one seat's fault leaves the other working), and
@@ -217,11 +224,11 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
     the true sitting position it was returning to and the final position read where the seat really stopped; at the
     next exit's first read, a position within 2 counts (read noise, `SITTING_TOLERANCE`) of where the return stopped
     keeps that remembered sitting position (however far the return missed its target), while a larger change is the
-    driver moving the seat and the new position counts. Memory 1 heard held (`0xb512 0x8017` byte 9 = `01`,
-    `seatMemDR` = 1, also first heard held) drops that memory so the next exit takes the seat's real position; during an exit whose sitting
-    position has not been read yet the drop waits until that exit ends, so the exit's own sitting position still uses
-    it, and a press during a return never leaves it set (not yet tested on a car). A return that failed, was stopped
-    or found the seat moved does not set this memory;
+    driver moving the seat and the new position counts. Memory 1 or 2 heard held (`0xb512 0x8017` byte 9 = `01` or
+    `02`, `seatMemDR` = 1 or 2, also first heard held) drops that memory so the next exit takes the seat's real
+    position; during an exit whose sitting position has not been read yet the drop waits until that exit ends, so
+    the exit's own sitting position still uses it, and a press during a return never leaves it set (not yet tested
+    on a car). A return that failed, was stopped or found the seat moved does not set this memory;
   - `signals.js`: the car's events decoded (VehicleCondition byte 5, gear, speed, parking brake, the driver's and
     passenger's, rear-left and rear-right belts with their CRC, passenger occupancy from the same belts message
     (exactly 3 is occupied), both doors, remote start active, both seat switch signals `0xb512 0x8017` (driver)
@@ -365,13 +372,16 @@ times against a simulated car (`test/easy-exit/`):
   parking brake and doors (its header has the timeline);
 - `core-test.js`: the tests (139), among them the spec's state machine table as a state x event matrix, the seat
   switch signal decoding unit tests (every byte and direction on both seats, unknown bytes, short payloads, edges,
-  `seatHeld` per seat, `memoryPressed`, `switchText`) and core tests (taps, held in/against the drive direction,
-  memory 1, held at move starts, a press cancelling the rest of a return, the last phase of a return, failing
-  moves, values never captured like byte 5, optional subscription, sleep/helper restart), memory 1 dropping the
-  remembered sitting position (return landing short, visit 7 M9-M11,
-  first heard held, a press during an exit or return, a fore-aft press keeping it), the passenger seat (belt/occupancy
-  exit, waiting for standing, return only on buckle with the door shut, switch-on stopping the exit and never
-  returning, buckles during exit/return, rear-right block and memory, 0x6E-only traffic and no request to 0x6D,
+  `seatHeld` per seat, `memoryPressed`, `switchText`) and core tests (every switch value per seat, visit 8 M9's
+  forward tap included, held in/against the drive direction, memory 1 and 2, held at move starts both seats, a
+  press cancelling the rest of a return both seats, the last phase of a return, failing moves, values never
+  captured like byte 5, optional subscription, sleep/helper restart), memory 1 and 2 dropping the remembered
+  sitting position (return landing short, visit 7 M9-M11,
+  first heard held, a press during an exit or return, a fore-aft press keeping it, a passenger byte-9 press keeping
+  it), the passenger seat (belt/occupancy exit, waiting for standing, return only on buckle with the door shut,
+  switch-on stopping the exit and never returning, buckles during exit/return, rear-right block and memory,
+  passenger switch values stopping its exit and return, held at exit/return starts, cancelling the waiting rest,
+  one seat's switch never touching the other, 0x6E-only traffic and no request to 0x6D,
   independent faults/doors/positions, saved state and old files, invalid part, shadow and decision log), the
   review fix-17 cases A-E and belt-by-level stops (through unknown; buckled/unbuckled again while a stopped move
   ends; waiting exit dropped without an edge; waiting rearward rest cancelled; Automatic noForward; retries against
@@ -388,8 +398,9 @@ times against a simulated car (`test/easy-exit/`):
   or while Disabled, a remote start never starts a move (D28), every move ends with a STOP or done, a stop during a
   move is never lost to a try again, nothing is written during a move of either seat, after any
   stop on purpose the motors we drive are off within 1 s (4 s when the seat module was silent: its own 3 s stop), no
-  motor job goes out while the driver's seat switch signal is heard held or after a press until a new move starts, a
-  memory 1 press drops the remembered sitting position (at once, or at the end of an exit), no exit starts while the
+  motor job goes out for a seat while its own seat switch signal is heard held or after its press until a new move of
+  that seat starts, a press never aborts the other seat's running move, a memory 1 or 2 press drops the remembered
+  sitting position (at once, or at the end of an exit), no exit starts while the
   belt behind that seat is heard buckled and no rearward fore-aft job of an exit or a return runs more than 0.5 s
   after its buckle was heard, the remembered belts (D32, D36) block their own seat's exit while clearing only at a
   switch-on after an off condition; the passenger-seat invariants cover buckles only with the door shut, occupancy
@@ -399,9 +410,9 @@ times against a simulated car (`test/easy-exit/`):
   with scripts containing quick belt bursts while moves are stopping and unknown belt values in between (coverage
   counted per run); the script has rearward returns met by a rear buckle, before or during them. Each run picks
   exit positions too (Automatic at a level, or Fixed to fore-aft and height or all four axes),
-  and its script has the seat switch (positions), the driver's seat-switch signal (presses and releases), folds and
-  a seat module that stops answering for a while. A new one goes into its `INVARIANTS` (`{ name, step(run, input,
-  before, r), end(run) }`, the header says what `run` holds);
+  and its script has the seat switch (positions), both seats' seat-switch signals (a random seat and switch value,
+  bytes 0-3 or 9, presses and releases), folds and a seat module that stops answering for a while. A new one goes
+  into its `INVARIANTS` (`{ name, step(run, input, before, r), end(run) }`, the header says what `run` holds);
 - `../fake-car-helper.js`: the same `SimCar` in real time behind stdin/stdout, as the process tests' helper; the
   test changes the car through `FAKE_CAR_CTL` and reads it back from `FAKE_CAR_STATE`.
 
@@ -506,6 +517,7 @@ visit 5 (2026-12-14, the roller remap). Easy exit (0.2.0) decided
 right in shadow mode on the car and moved the seat there and back, but stops on purpose came about 3 s late; 0.2.1
 fixes that and passed the parked motion test on the car (visit 7, 2026-12-15). 0.2.2 (the belt memory) and
 0.3.0 (the seat switch signal, the memory 1 fix, the passenger seat) are tested off the car only. Unreleased work
-on top of 0.3.0 (both seat switch signals decoded completely) is not released and is tested off the car only.
+on top of 0.3.0 (both seats' switch signals acting per seat, memory 2) is not released and is tested off the car
+only.
 Shadow mode is still the default on a fresh install: real seat motion needs `easyExit.shadow` set to `false`; an
 update keeps the setting.
