@@ -4274,7 +4274,7 @@ test('shared gateway link: one request over both seats, an answer only for the s
 });
 
 let passed = 0;
-let failed = 0;
+const failures = [];   // '<name> [<first line of the error>]', repeated on the last line so a run cut with tail keeps them
 const only = process.argv[2];
 tests.forEach((tc) => {
   if (only && tc.name.indexOf(only) < 0) return;
@@ -4284,8 +4284,10 @@ tests.forEach((tc) => {
     passed++;
   } catch (e) {
     console.log('FAIL ' + tc.name + '\n     ' + (e && e.stack || e).toString().split('\n').slice(0, 4).join('\n     '));
-    failed++;
+    failures.push(tc.name + ' [' + String(e && e.message || e).split('\n')[0] + ']');
   }
 });
-console.log((failed ? 'FAILED' : 'PASSED') + ': ' + passed + ' passed, ' + failed + ' failed (core, node ' + process.version + ')');
-process.exitCode = failed ? 1 : 0;
+console.log((failures.length ? 'FAILED' : 'PASSED') + ': ' + passed + ' passed, ' + failures.length + ' failed' +
+  (failures.length ? ': ' + failures.slice(0, 5).join('; ') + (failures.length > 5 ? '; and ' + (failures.length - 5) + ' more' : '') : '') +
+  ' (core, node ' + process.version + ')');
+process.exitCode = failures.length ? 1 : 0;

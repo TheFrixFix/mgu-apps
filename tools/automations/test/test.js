@@ -17,7 +17,7 @@ const FAKE_CAR = path.join(__dirname, 'fake-car-helper.js');
 const TIMING = JSON.stringify({ backoffMinMs: 100, backoffMaxMs: 400, stableMs: 5000, errorAfter: 3, stopTimeoutMs: 500 });
 
 let passed = 0;
-let failed = 0;
+const failures = [];   // '<name> [<first line of the error>]', repeated on the last line so a run cut with tail keeps them
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function tmpdir() { return fs.mkdtempSync(path.join(os.tmpdir(), 'automations-test-')); }
@@ -2011,6 +2011,9 @@ test('easy exit shadow allowlist: only canonical sub lines and exact driver-seat
   assert.strictEqual(S.offsetAt(s6, 9000).SLV, 0, 'no virtual movement while down');
 });
 
+function firstLine(e) { return String(e && e.message || e).split('\n')[0]; }
+function firstFive(list) { return list.slice(0, 5).join('; ') + (list.length > 5 ? '; and ' + (list.length - 5) + ' more' : ''); }
+
 async function main() {
   const only = process.argv[2];
   for (const tc of tests) {
@@ -2029,7 +2032,7 @@ async function main() {
     } catch (e) {
       console.log('FAIL ' + tc.name + '\n     ' + (e && e.stack || e).toString().split('\n').slice(0, 3).join('\n     '));
       console.log('     backend log:\n' + b.out.split('\n').slice(-15).map((l) => '       ' + l).join('\n'));
-      failed++;
+      failures.push(tc.name + ' [' + firstLine(e) + ']');
     } finally {
       clearTimeout(timer);
       clients.forEach((c) => c.c.destroy());
@@ -2041,8 +2044,15 @@ async function main() {
       rmrf(dir);
     }
   }
-  console.log((failed ? 'FAILED' : 'PASSED') + ': ' + passed + ' passed, ' + failed + ' failed (node ' + process.version + ')');
-  process.exit(failed ? 1 : 0);
+  // exit once it is written: a pipe on macOS is written asynchronously, and an exit right away can lose it
+  process.stdout.write((failures.length ? 'FAILED' : 'PASSED') + ': ' + passed + ' passed, ' + failures.length + ' failed' +
+    (failures.length ? ': ' + firstFive(failures) : '') + ' (node ' + process.version + ')\n', () => process.exit(failures.length ? 1 : 0));
 }
 
-main();
+// an error outside a test (its setup or cleanup) still ends the run on one FAILED line, with exit 1
+main().catch((e) => {
+  console.log('FAIL outside a test\n     ' + (e && e.stack || e).toString().split('\n').slice(0, 3).join('\n     '));
+  failures.push('outside a test [' + firstLine(e) + ']');
+  process.stdout.write('FAILED: ' + passed + ' passed, then stopped: ' + firstFive(failures) + ' (node ' + process.version + ')\n',
+    () => process.exit(1));
+});
