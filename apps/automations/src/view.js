@@ -88,7 +88,11 @@ const COMFORT_ON_OFF = 'Comfort\'s easy exit is on';
 /* A status's detail shown after its text (the rear passenger block). */
 const EASY_EXIT_DETAIL = {
     blocked: { 'rear passenger': 'Blocked: rear passenger' },
-    out: { 'rear passenger': 'Out, stopped: rear passenger', 'returns at the next standstill': 'Out, returns at the next standstill' }
+    out: {
+        'rear passenger': 'Out, stopped: rear passenger',
+        'returns at the next standstill': 'Out, returns at the next standstill',
+        'returns when the door shuts': 'Out, returns when the door shuts'
+    }
 };
 const NEEDS_NEWER_SERVICE = 'Needs a newer Automations service';
 
