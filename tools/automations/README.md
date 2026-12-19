@@ -118,6 +118,11 @@ the driver's return (D38). The exit saves the profile number heard at switch-off
 Fault, and stops a running exit or return with no try again, whatever "Return even if the seat was moved" says.
 Changing back keeps the return cancelled. 14, 15, other values, no number heard and an older saved state without
 `profile` change nothing; the passenger seat is not affected. The subscription is optional.
+**0.3.4** (ticket 22; not yet tested on a car; app 0.3.2 shows its hint, apps 0.3.0 and 0.3.1 show "Out"): when
+nothing new will return the seat, Out gets the detail `buckle again` (D44), which app 0.3.2 shows as "Out: unbuckle
+and buckle to return". It is published while that seat's belt is heard exactly 1, its door shut and the car
+standing (P within 2 s, under 0.5 km/h); for the driver also with the car on (a remote start doesn't hide it). It
+is only published: nothing is written and nothing moves. When gear P goes stale, a tick drops the hint.
 
 Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
 
@@ -563,6 +568,7 @@ right in shadow mode on the car and moved the seat there and back, but stops on 
 fixes that and passed the parked motion test on the car (visit 7, 2026-12-15). 0.2.2 (the belt memory) and
 0.3.0 (the seat switch signal, the memory 1 fix, the passenger seat), 0.3.1 (both seats' switch signals acting
 per seat, memory 2), 0.3.2 (the return after a missed event: a switch-on after a sleep, the door shut last, a
-belt through unknown) and 0.3.3 (a driver-profile change cancels the return) are tested off the car only.
+belt through unknown), 0.3.3 (a driver-profile change cancels the return) and 0.3.4 (the "buckle again" hint
+while Out) are tested off the car only.
 Shadow mode is still the default on a fresh install: real seat motion needs `easyExit.shadow` set to `false`; an
 update keeps the setting.
