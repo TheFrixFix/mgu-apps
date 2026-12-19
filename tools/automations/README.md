@@ -80,17 +80,23 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
 ## Test
 
 ```
-test/node8.sh           # the check: the three suites below on the car's Node 8.16.2 in Docker (node:8.16.2-slim)
+node scripts/test-all.js   # the check: every suite at once on the car's Node 8.16.2 in Docker (run from the repo root)
 ```
 
-Node 8 is the check: a ticket's results are `test/node8.sh` (and the app's suite, below), never a run on the Mac's Node.
-`node8.sh` runs core, random and process tests one after the other, one `docker run --rm` each with its own cap (30, 200 and 400 s. Core takes 10 s. Random takes 41–48 s over 6 workers alone, and 85–96 s beside another container keeping 6 CPUs busy, as when another session's bench shares the VM; its cap is twice that, since 100 s ran out under such load. The process suite takes 25 s over 6 workers, and its cap leaves room for a serial run, about 140 s; `NODE8_CAP_CORE`, `NODE8_CAP_RANDOM`, `NODE8_CAP_PROCESS` override them).
-It stops at the first failing suite with its exit status and ends on `node8.sh: <suite> failed (exit <N>): <the suite's FAILED line>`; when a cap runs out it prints `node8.sh: TIMED OUT after <N> s in <suite>; its last line: <...>` and exits 124; a clean run ends with `node8.sh: all three suites passed`.
+Node 8 is the check: a ticket's results are `node scripts/test-all.js` (from the repo root), never a run on the Mac's Node.
+It runs the core, random, process and app suites at once, one `docker run --rm` each with its own cap (`AUTOMATIONS_TEST_CAP_<SUITE>` overrides one), and prints a table of suite, result, seconds and log.
+A run takes about as long as the random suite, about 2 minutes on colima with 6 CPUs.
+Its last line is enough alone: `test-all: PASSED: <suites> (node v8.16.2, <arch>, at once, <n> s)`, or `test-all: FAILED: <suite> failed (exit <N>): <the suite's FAILED line>`, or `<suite> TIMED OUT after <cap> s; its last line: <...>`.
 No container is left behind, interrupted or not.
-Arguments go to `test/test.js`.
-The same files run on the Mac's Node (`node test/test.js` and the two below) as a quick loop while writing, not as a result.
+The script's header has the rest.
 
-CI (`.github/workflows/test.yml` at the repo root) runs the same three suites and the app's on every push, each in its own job on `node:8.16.2-slim` with its own cap (core 5, random 15, process 12, app 5 minutes), on GitHub's x86_64 runners, the car's architecture; a Mac's colima runs the image as arm64.
+- `--mac`: the Mac's Node, a quick loop while writing, not a result.
+- `--serial`: the suites one after another, and the process suite one test at a time (`AUTOMATIONS_TEST_JOBS=1`); random keeps its workers, since it runs in virtual time.
+- `--only <suite>[,<suite>]`: only those suites; `-- <args>` passes arguments to the one suite `--only` names (`node scripts/test-all.js --only process -- "easy exit"`).
+
+The same files run on the Mac's Node alone (`node test/test.js` and the two below), also as a quick loop.
+
+CI (`.github/workflows/test.yml` at the repo root) runs the same three suites and the app's on every push, each in its own job on `node:8.16.2-slim` with its own cap (core 5, random 15, process 5, app 5 minutes), on GitHub's x86_64 runners, the car's architecture; a Mac's colima runs the image as arm64.
 A red job names its suite.
 
 The core and process suites end on one line that is enough alone, so a run cut with `tail -1` or `grep` keeps it: `PASSED: <n> passed, 0 failed (node v8.16.2)`, or `FAILED: <n> passed, 1 failed: <test name> [<first line of its error>] (node v8.16.2)`, which names at most five failed tests, then `and N more` (the core suite says `core, node`).
@@ -103,13 +109,13 @@ The app's page tests are `tools/test.js` in `apps/automations/` (its README says
 The process suite runs its tests in parallel, each in its own worker process (`test/test.js` again, with `AUTOMATIONS_TEST_WORKER` set), with its own tmpdir, socket and backend; a test's lines print together when it ends, with its time (`ok   <name> (6.2 s)`).
 The first line says how many workers and why.
 The count is `AUTOMATIONS_TEST_JOBS` if set, else 6 in a container, else the machine's CPUs - 2, and never more than the tests picked (`test/jobs.js`, the same rule as random-test's).
-`AUTOMATIONS_TEST_JOBS=1` is the serial switch: one test at a time, in the one process, as before, to rule load in or out when a test flakes (`AUTOMATIONS_TEST_JOBS=1 test/node8.sh`; `node8.sh` passes it to the process suite only, since core and random run in virtual time and a serial random suite would run past its cap).
+`AUTOMATIONS_TEST_JOBS=1` is the serial switch: one test at a time, in the one process, as before, to rule load in or out when a test flakes (`node scripts/test-all.js --serial`, or `AUTOMATIONS_TEST_JOBS=1 node scripts/test-all.js --only process`; `test-all.js` passes it to the process suite only, since core and random run in virtual time and a serial random suite would run past its cap).
 `AUTOMATIONS_TEST_KEEP=<folder>` keeps what a failed test leaves: its tmpdir (helper, car and decision logs, state files) and its whole backend output (`backend.out`) are copied to `<folder>/<name>-<pid>-<time>`, named on a `kept:` line under the FAIL; for flake hunts, where the 15 backend lines the FAIL prints aren't enough.
-In Docker, mount a writable folder for it (`-v "$PWD/keep":/keep -e AUTOMATIONS_TEST_KEEP=/keep`).
+`test-all.js` passes it to the process suite only, and in Docker mounts the folder writable for it.
 
 ```
-node test/easy-exit/core-test.js    # easy exit's core seam (also run by test/node8.sh)
-node test/easy-exit/random-test.js  # its invariants over random sequences (also run by test/node8.sh): the gate before a PR
+node test/easy-exit/core-test.js    # easy exit's core seam (also run by scripts/test-all.js)
+node test/easy-exit/random-test.js  # its invariants over random sequences (also run by scripts/test-all.js): the gate before a PR
 node test/easy-exit/random-test.js --quick   # 200 runs, coverage reported, not asserted: while a change is in progress
 node test/easy-exit/random-test-test.js      # random-test.js itself: workers, --quick, failures (a few seconds)
 ```

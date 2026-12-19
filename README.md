@@ -16,7 +16,8 @@ Its own git repo, checked out inside the research workspace (`../`, which ignore
 | `docs/adding-a-car-signal.md` | the steps for adding a car signal to easy exit: every file it touches, and when it counts as done |
 | `docs/releasing.md`, `scripts/bump.js` | releasing the service, the app or the roller hook: the steps, and the script that sets a part's version everywhere it lives and checks it is ahead of `main` |
 | `scripts/md-lines.js` | the markdown check: lists each line that ends mid-sentence or holds two sentences; `--write` rewrites the files to one sentence per line. Tests: `node scripts/test/md-lines-test.js` |
-| `.github/workflows/test.yml` | CI: on every push, the core, random, process and app suites on Node 8.16.2 (one job each, on x86_64 as the car) and `scripts/md-lines.js` with its tests; on a pull request, `scripts/bump.js --check` and its tests |
+| `scripts/test-all.js` | every suite at once on Node 8.16.2 in Docker (or `--mac`), with a table of results, times and logs: the check before a PR. Tests: `node scripts/test/test-all-test.js` |
+| `.github/workflows/test.yml` | CI: on every push, the core, random, process and app suites on Node 8.16.2 (one job each, on x86_64 as the car), `scripts/md-lines.js` and the tests of `md-lines.js` and `test-all.js`; on a pull request, `scripts/bump.js --check` and its tests |
 
 Research, car facts and the issue trackers stay in the workspace: `../car-docs/`, `../research/`, `../.scratch/steering-roller-remap/`.
 

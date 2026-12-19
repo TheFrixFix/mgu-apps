@@ -147,8 +147,11 @@ Showing either page sends `{"cmd":"get"}`.
 
 ## Build, test, pack
 
+The check for every suite, this one included, is `node scripts/test-all.js` from the repo root (`--only app` for this suite alone).
+The `docker run` line below is the same check by hand.
+
 ```sh
-docker run --rm -v "$PWD":/app:ro -w /app node:8.16.2-slim node tools/test.js   # the check: car's Node
+docker run --rm -v "$PWD":/app:ro -w /app node:8.16.2-slim node tools/test.js   # the same check by hand: car's Node
 node tools/test.js                                   # Mac: a quick loop while writing, not a result
 node tools/build.js                                  # dist/luca_automations@0.3.2.src.tgz
 node tools/build.js --sdk <donor.tgz>                # also the OAP tgz (donor from the unit)
