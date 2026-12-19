@@ -1,6 +1,6 @@
 {
   "name": "luca_automations",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Automations: settings for small car automations: the steering-wheel roller as the volume knob, and easy exit for the front seats.",
   "private": true,
   "main": "javascript/runner.js",

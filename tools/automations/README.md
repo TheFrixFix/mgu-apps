@@ -101,11 +101,11 @@ switch never stops, blocks or cancels the other seat, and a switch heard held st
 the passenger's waiting exit, the return and a retry). The driver's memory button 2 now drops the remembered
 sitting position like memory 1 (`memory N pressed: ...`); the passenger's byte 9 is only a press that stops the
 passenger seat, never a memory drop.
-**Unreleased, ticket 20** (not released; not tested on a car): the driver's seat no longer stays Out when its return
-event was missed. A switch-on after a head-unit sleep is no longer taken for a remote start: the remote-start
-value is kept across the wake (the car sends it only on subscribe and on change), and only a heard "active" counts
-as remote (D39). A buckle or switch-on with the driver's door open is remembered (status `out`, detail `returns
-when the door shuts`), and the seat returns when the door shuts, if the driver is still buckled or the car on and
+**0.3.2** (ticket 20; not yet tested on a car; app 0.3.1 shows its new hint, app 0.3.0 works with it): the
+driver's seat no longer stays Out when its return event was missed. A switch-on after a head-unit sleep is no
+longer taken for a remote start: the remote-start value is kept across the wake (the car sends it only on
+subscribe and on change), and only a heard "active" counts as remote (D39). A buckle or switch-on with the
+driver's door open is remembered (status `out`, detail `returns when the door shuts`), and the seat returns when the door shuts, if the driver is still buckled or the car on and
 no remote start is active; a switch-off, a sleep, a helper restart, a seat switch or memory button press, easy exit
 Disabled or leaving Out forget it, and a door stop during a return does not set it (D40). The driver's belt heard
 0, then only unknown values (3, a bad CRC, or nothing), then 1 within 30 s of the last 0 is a buckle (D41; visit
@@ -543,7 +543,8 @@ Hand-installed once for the first car test (visit 4, 2026-12-13) and removed the
 visit 5 (2026-12-14, the roller remap). Easy exit (0.2.0) decided
 right in shadow mode on the car and moved the seat there and back, but stops on purpose came about 3 s late; 0.2.1
 fixes that and passed the parked motion test on the car (visit 7, 2026-12-15). 0.2.2 (the belt memory) and
-0.3.0 (the seat switch signal, the memory 1 fix, the passenger seat) and 0.3.1 (both seats' switch signals acting
-per seat, memory 2) are tested off the car only.
+0.3.0 (the seat switch signal, the memory 1 fix, the passenger seat), 0.3.1 (both seats' switch signals acting
+per seat, memory 2) and 0.3.2 (the return after a missed event: a switch-on after a sleep, the door shut last, a
+belt through unknown) are tested off the car only.
 Shadow mode is still the default on a fresh install: real seat motion needs `easyExit.shadow` set to `false`; an
 update keeps the setting.
