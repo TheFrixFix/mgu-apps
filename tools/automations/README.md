@@ -354,9 +354,16 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
 ## Test
 
 ```
-node test/test.js       # Mac's node
-test/node8.sh           # the car's Node 8.16.2 in Docker (node:8.16.2-slim), 300 s limit, --rm
+test/node8.sh           # the check: the three suites below on the car's Node 8.16.2 in Docker (node:8.16.2-slim)
 ```
+
+Node 8 is the check: a ticket's results are `test/node8.sh` (and the app's suite, below), never a run on the Mac's
+Node. `node8.sh` runs core, random and process tests one after the other, one `docker run --rm` each with its own cap
+(30, 500 and 400 s, about twice their times on Node 8: 10, 246 and 185 s; `NODE8_CAP_CORE`, `NODE8_CAP_RANDOM`,
+`NODE8_CAP_PROCESS` override them). It stops at the first failing suite with its exit status; when a cap runs out it
+prints `node8.sh: TIMED OUT after <N> s in <suite>` and exits 124; a clean run ends with `node8.sh: all three suites
+passed`. No container is left behind, interrupted or not. Arguments go to `test/test.js`. The same files run on the
+Mac's Node (`node test/test.js` and the two below) as a quick loop while writing, not as a result.
 
 The real `automations.js` against `test/fake-helper.js` (stands in for the binary) and a fake `/proc` tree, plus
 `lib/backend.js` in-process with two fake feature modules (the master switch and `set` over every feature), plus
@@ -365,8 +372,8 @@ files, restart/return, helper death in both modes, live and shadow decision logg
 the passenger seat's settings, 0x6E-only exit/return, no 0x6E traffic with the passenger off, saveExitPosition per
 seat (and its patch built from current settings after the seat is switched off), shadow for both, switching either
 seat off mid-move still passing its finishing reads/session close (and nothing to 0x6E when never on), and
-master/Comfort stopping both: 62 tests. The app's page tests (`node tools/test.js` in `apps/automations/`): 54
-tests (the Passenger seat row, status, exit position settings, older backend greyed).
+master/Comfort stopping both: 62 tests. The app's page tests (`tools/test.js` in `apps/automations/`, on
+`node:8.16.2-slim` as its README shows): 54 tests (the Passenger seat row, status, exit position settings, older backend greyed).
 
 ```
 node test/easy-exit/core-test.js    # easy exit's core seam (also run by test/node8.sh)

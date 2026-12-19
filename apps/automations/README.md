@@ -138,8 +138,8 @@ A press sends `{"cmd":"set","id":n,"feature":"master"|"rollerRemap"|"easyExit","
 ## Build, test, pack
 
 ```sh
-node tools/test.js                                   # Mac
-docker run --rm -v "$PWD":/app:ro -w /app node:8.16.2-slim node tools/test.js   # car's Node
+docker run --rm -v "$PWD":/app:ro -w /app node:8.16.2-slim node tools/test.js   # the check: car's Node
+node tools/test.js                                   # Mac: a quick loop while writing, not a result
 node tools/build.js                                  # dist/luca_automations@0.3.2.src.tgz
 node tools/build.js --sdk <donor.tgz>                # also the OAP tgz (donor from the unit)
 ```
