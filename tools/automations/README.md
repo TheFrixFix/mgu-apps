@@ -359,7 +359,7 @@ test/node8.sh           # the check: the three suites below on the car's Node 8.
 
 Node 8 is the check: a ticket's results are `test/node8.sh` (and the app's suite, below), never a run on the Mac's
 Node. `node8.sh` runs core, random and process tests one after the other, one `docker run --rm` each with its own cap
-(30, 500 and 400 s, about twice their times on Node 8: 10, 246 and 185 s; `NODE8_CAP_CORE`, `NODE8_CAP_RANDOM`,
+(30, 100 and 400 s, about twice their times on Node 8: 10, 45 (over 6 workers) and 185 s; `NODE8_CAP_CORE`, `NODE8_CAP_RANDOM`,
 `NODE8_CAP_PROCESS` override them). It stops at the first failing suite with its exit status and ends on
 `node8.sh: <suite> failed (exit <N>): <the suite's FAILED line>`; when a cap runs out it prints `node8.sh: TIMED OUT
 after <N> s in <suite>; its last line: <...>` and exits 124; a clean run ends with `node8.sh: all three suites
@@ -387,7 +387,9 @@ master/Comfort stopping both: 62 tests. The app's page tests (`tools/test.js` in
 
 ```
 node test/easy-exit/core-test.js    # easy exit's core seam (also run by test/node8.sh)
-node test/easy-exit/random-test.js  # its invariants over random sequences (also run by test/node8.sh)
+node test/easy-exit/random-test.js  # its invariants over random sequences (also run by test/node8.sh): the gate before a PR
+node test/easy-exit/random-test.js --quick   # 200 runs, coverage reported, not asserted: while a change is in progress
+node test/easy-exit/random-test-test.js      # random-test.js itself: workers, --quick, failures (a few seconds)
 ```
 
 Easy exit's behaviour is tested at its **core seam**: `lib/easy-exit/core.js` driven with helper lines and explicit
@@ -458,8 +460,12 @@ times against a simulated car (`test/easy-exit/`):
   remote start, and the trigger never survives a switch-off, a wake, a seat switch press, Disabled or leaving Out;
   a buckle through unknown belt values only within 30 s of a 0 heard since the last wake, checked against the raw
   lines; scripts get in with the door open, belts that go silent and come back unknown, and cars that don't
-  re-send the remote start at a wake) over seeded random event sequences (2000 runs by default, ~58 s; a failure
-  prints its seed, the script and the core's log; `node test/easy-exit/random-test.js 1 <seed>` replays it): no
+  re-send the remote start at a wake) over seeded random event sequences (2000 runs by default; the seeds are split
+  over `child_process.fork` workers and their counts summed, so the output is a single process's: about 22 s on
+  the Mac with 6 workers (79 s serial), 45 s on Node 8 in Docker; workers: `AUTOMATIONS_TEST_JOBS`, 1 = serial,
+  else 6 in a container, else this machine's CPUs - 2; `--quick` runs 200 and only reports the coverage; a failure
+  prints its lowest failing seed, the script and the core's log; `node test/easy-exit/random-test.js 1 <seed>`
+  replays it; `random-test-test.js` tests these): no
   rearward fore-aft motor job goes out unless the car really stands (checked at every job), the sitting position
   is never overwritten while Out or Returning (either seat), no motor job while Fault (cleared only by a switch-on)
   or while Disabled, a remote start never starts a move (D28), every move ends with a STOP or done, a stop during a
