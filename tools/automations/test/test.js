@@ -189,6 +189,10 @@ class Client {
   send(o) { this.c.write((typeof o === 'string' ? o : JSON.stringify(o)) + '\n'); }
   states() { return this.lines.filter((l) => l.state).map((l) => l.state); }
   last() { const s = this.states(); return s[s.length - 1]; }
+  // Waits until the state sent on connect has arrived: at least one state, not exactly one. A startup broadcast can
+  // come in the same read (on Node 8 under load it does), and the count goes from 0 to 2 between two polls. Both
+  // carry the state as it is then, so last() is the current state either way.
+  waitFirstState(what) { return waitFor(() => this.states().length >= 1, what || 'first state'); }
   async waitStatus(status, ms) {
     await waitFor(() => { const l = this.last(); return l && l.rollerRemap.status === status; }, 'status ' + status, ms);
     return this.last();
@@ -210,7 +214,7 @@ test('first start: state sent on connect, roller off at medium, socket mode 0666
   // the server chmods right after listen: start() may see the socket a moment before
   await waitFor(() => (fs.statSync(t.b.sock).mode & 0o777) === 0o666, 'socket mode 0666');
   const c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   assert.deepStrictEqual(c.last(), { version: 1, master: { enabled: true, hookLoaded: true, restartNeeded: false }, rollerRemap: { enabled: false, status: 'off', detail: '', acceleration: 'medium', accelerationApplied: null },
     easyExit: { enabled: false, status: 'off', detail: '', exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null, rearBlock: true, returnIfMoved: true, shadow: true,
       passenger: { enabled: false, status: 'off', detail: '', exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null } } });
@@ -261,7 +265,7 @@ test('version-1 settings: low becomes medium, medium and high become medium, a m
 test('set on: ok reply, starting then active; setting saved atomically', async (t) => {
   await t.b.start();
   const c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   c.send({ cmd: 'set', id: 7, feature: 'rollerRemap', enabled: true });
   assert.deepStrictEqual(await t.c(c).reply(7), { ok: true, id: 7 });
   await c.waitStatus('active');
@@ -409,11 +413,12 @@ test('broadcasts are coalesced (at most one per 100 ms)', async (t) => {
   t.b.mode('wait');
   await t.b.start();
   const c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
+  const before = c.states().length;   // the state on connect, and a startup broadcast if it came with it
   const t0 = Date.now();
   for (let i = 0; i < 10; i++) c.send({ cmd: 'set', feature: 'rollerRemap', enabled: i % 2 === 0 });
   await sleep(450);   // deliberate: wait one window so the coalesced broadcasts are counted over it
-  const n = c.states().length - 1;
+  const n = c.states().length - before;
   assert.ok(n >= 1 && n <= Math.ceil((Date.now() - t0) / 100) + 1, n + ' broadcasts');
 });
 
@@ -651,7 +656,7 @@ const COND_RESIDING = 0x05;
 test('easy exit: switched on from the app, the car switches off in P, the fake seat ends 200 counts back (Automatic, Medium); the app sees each state', async (t) => {
   await t.b.start();
   const c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   c.send({ cmd: 'set', id: 0, feature: 'easyExit', shadow: false });
   assert.deepStrictEqual(await c.reply(0), { ok: true, id: 0 });
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
@@ -683,7 +688,7 @@ test('easy exit: "Disabled with rear passengers" is on by default: the rear-left
   'nothing and the app sees blocked; set off from the app, persisted', async (t) => {
   await t.b.start();
   const c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
   await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
   assert.strictEqual(c.last().easyExit.rearBlock, true);
@@ -708,7 +713,7 @@ test('easy exit: a rear-left belt buckled during the drive then unbuckled is per
   'and blocks the switch-off (blocked: rear passenger); the next switch-on after the off clears it', async (t) => {
   await t.b.start();
   let c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   c.send({ cmd: 'set', id: 0, feature: 'easyExit', shadow: false });
   assert.deepStrictEqual(await c.reply(0), { ok: true, id: 0 });
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
@@ -747,7 +752,7 @@ test('easy exit: "Return even if the seat was moved" is on by default; set off f
   'value is refused', async (t) => {
   await t.b.start();
   const c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   assert.strictEqual(c.last().easyExit.returnIfMoved, true);
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', returnIfMoved: false });
   assert.deepStrictEqual(await c.reply(1), { ok: true, id: 1 });
@@ -762,7 +767,7 @@ test('easy exit: settings from before version 3 read as off; off stops the car h
   fs.writeFileSync(t.b.settings, JSON.stringify({ version: 2, master: { enabled: true }, easyExit: { enabled: true } }));
   await t.b.start();
   const c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   assert.deepStrictEqual(c.last().easyExit, { enabled: false, status: 'off', detail: '', exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null, rearBlock: true, returnIfMoved: true, shadow: true,
     passenger: { enabled: false, status: 'off', detail: '', exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null } });
   assert.deepStrictEqual(t.b.helperPids('start', t.b.carLog), [], 'no car helper while off');
@@ -780,7 +785,7 @@ test('easy exit: out, the backend restarts: Out restored, nothing moves; the nex
   'clears the saved positions (written atomically); the gearbox memory stays', async (t) => {
   await t.b.start();
   let c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   c.send({ cmd: 'set', id: 0, feature: 'easyExit', shadow: false });
   assert.deepStrictEqual(await c.reply(0), { ok: true, id: 0 });
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
@@ -820,7 +825,7 @@ test('easy exit: "save current position" from the app stores the fake seat\'s fo
   '"Save all axes"); the exit settings persist and the next exit goes there', async (t) => {
   await t.b.start();
   let c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   assert.deepStrictEqual(c.last().easyExit, { enabled: false, status: 'off', detail: '', exitMode: 'automatic',
     moveBack: 'medium', saveAllAxes: false, exitPosition: null, rearBlock: true, returnIfMoved: true, shadow: true,
     passenger: { enabled: false, status: 'off', detail: '', exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null } });
@@ -883,7 +888,7 @@ test('easy exit passenger: nested settings load with the passenger off from a ve
   fs.writeFileSync(t.b.settings, JSON.stringify({ version: 3, master: { enabled: true }, easyExit: { enabled: false, shadow: true } }));
   await t.b.start();
   const c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   assert.strictEqual(c.last().easyExit.passenger.enabled, false);
   assert.strictEqual(c.last().easyExit.passenger.status, 'off');
   await t.b.stop();
@@ -891,7 +896,7 @@ test('easy exit passenger: nested settings load with the passenger off from a ve
     easyExit: { enabled: false, shadow: true, passenger: { enabled: true, exitMode: 'bogus', moveBack: 5, saveAllAxes: 'yes', exitPosition: { SLV: 1 } } } }));
   await t.b.start();
   const c2 = t.client();
-  await waitFor(() => c2.states().length === 1, 'first state invalid');
+  await c2.waitFirstState('first state invalid');
   assert.deepStrictEqual(c2.last().easyExit.passenger, Object.assign({}, off, { enabled: false }));
   assert.deepStrictEqual(t.b.helperPids('start', t.b.carLog), [], 'no helper for an invalid enabled passenger part with the driver off');
 });
@@ -899,7 +904,7 @@ test('easy exit passenger: nested settings load with the passenger off from a ve
 test('easy exit passenger: enabled alone runs the helper, unbuckling while occupied and standing exits 0x6E only, a new buckle with the door shut returns; no request goes to 0x6D', async (t) => {
   await t.b.start();
   const c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', shadow: false });
   assert.deepStrictEqual(await c.reply(1), { ok: true, id: 1 });
   c.send({ cmd: 'set', id: 2, feature: 'easyExit', passenger: { enabled: true, exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false } });
@@ -960,7 +965,7 @@ test('easy exit passenger: enabled alone runs the helper, unbuckling while occup
 test('easy exit: with the passenger off nothing at all goes to 0x6E, during a full driver exit and return', async (t) => {
   await t.b.start();
   const c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', shadow: false });
   await c.reply(1);
   c.send({ cmd: 'set', id: 2, feature: 'easyExit', enabled: true });
@@ -987,7 +992,7 @@ test('easy exit: with the passenger off nothing at all goes to 0x6E, during a fu
 test('easy exit passenger: saveExitPosition with seat passenger saves the passenger seat and its settings; seat driver still works; an unknown seat is refused', async (t) => {
   await t.b.start();
   const c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', passenger: { enabled: true, exitMode: 'fixed' } });
   assert.deepStrictEqual(await c.reply(1), { ok: true, id: 1 });
   await waitFor(() => c.last().easyExit.passenger.status === 'ready', 'passenger ready');
@@ -1023,7 +1028,7 @@ test('easy exit passenger: a save answered after the passenger seat was switched
   t.b.carOpts = '';   // the car's real round trip: the switch-off below has to land while the position read is out
   await t.b.start();
   const c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   // the driver stays on so the helper keeps running while the passenger seat is read
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true, passenger: { enabled: true, exitMode: 'fixed' } });
   assert.deepStrictEqual(await c.reply(1), { ok: true, id: 1 });
@@ -1044,7 +1049,7 @@ test('easy exit passenger: a save answered after the passenger seat was switched
 test('easy exit: changing shadow is refused while the passenger seat is on; switching shadow off and on covers both seats in shadow state', async (t) => {
   await t.b.start();
   const c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', passenger: { enabled: true } });
   await c.reply(1);
   await waitFor(() => c.last().easyExit.passenger.status === 'ready', 'passenger ready');
@@ -1064,7 +1069,7 @@ test('easy exit: changing shadow is refused while the passenger seat is on; swit
 test('easy exit shadow: both seats move virtually, no motor byte reaches the helper for either address, both virtual offsets persist and restore', async (t) => {
   await t.b.start();
   let c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
   await c.reply(1);
   c.send({ cmd: 'set', id: 2, feature: 'easyExit', passenger: { enabled: true } });
@@ -1104,7 +1109,7 @@ test('easy exit shadow: both seats move virtually, no motor byte reaches the hel
 test('easy exit: master off and Comfort on stop both seats and report the reason for both', async (t) => {
   await t.b.start();
   const c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', shadow: false });
   await c.reply(1);
   c.send({ cmd: 'set', id: 2, feature: 'easyExit', enabled: true });
@@ -1178,7 +1183,7 @@ test('easy exit: Comfort\'s easy exit on (or its data file missing while Comfort
   t.b.comfort(null);
   await t.b.start();
   const c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   await waitFor(() => c.last().easyExit.status === 'comfort', 'comfort (no data file: Comfort\'s default is on)');
   t.b.comfort(COMFORT_ON);
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
@@ -1200,7 +1205,7 @@ test('easy exit: Comfort changed while the master switch is off is read afresh w
   t.b.comfort(COMFORT_OFF);
   await t.b.start();
   const c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
   await c.reply(1);
   await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
@@ -1240,7 +1245,7 @@ test('easy exit: Comfort\'s easy exit switched on while ours moves the seat: it 
   t.b.comfort(COMFORT_OFF);
   await t.b.start();
   const c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   const sat = await exitStarted(t, c);
   const pid = t.b.helperPids('start', t.b.carLog)[0];
   t.b.comfort(COMFORT_ON);
@@ -1264,7 +1269,7 @@ test('easy exit: the master switch off while the seat moves stops it at once (ma
   'sitting position kept', async (t) => {
   await t.b.start();
   const c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   const sat = await exitStarted(t, c);
   c.send({ cmd: 'set', id: 1, feature: 'master', enabled: false });
   assert.deepStrictEqual(await c.reply(1), { ok: true, id: 1 });
@@ -1311,7 +1316,7 @@ test('easy exit shadow: a full exit and return run the core (exiting, out, retur
   'reaches the helper, the fake seat does not move, and the decision log records the move and signals', async (t) => {
   await t.b.start();
   const c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
   assert.deepStrictEqual(await c.reply(1), { ok: true, id: 1 });
   await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
@@ -1368,7 +1373,7 @@ test('easy exit shadow: a full exit and return run the core (exiting, out, retur
 test('easy exit shadow: switching the driver off mid-move still lets its finishing reads and session close pass; nothing goes to 0x6E when the passenger was never on', async (t) => {
   await t.b.start();
   const c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
   assert.deepStrictEqual(await c.reply(1), { ok: true, id: 1 });
   await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
@@ -1392,7 +1397,7 @@ test('easy exit shadow: switching the driver off mid-move still lets its finishi
 test('easy exit shadow: switching the passenger off mid-move still lets its finishing reads and session close pass', async (t) => {
   await t.b.start();
   const c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', passenger: { enabled: true } });
   assert.deepStrictEqual(await c.reply(1), { ok: true, id: 1 });
   await waitFor(() => c.last().easyExit.passenger.status === 'ready', 'passenger ready');
@@ -1423,7 +1428,7 @@ test('easy exit shadow: an interruption during the exit (switch-on) triggers a S
   'helper sees no motor job or STOP and the fake seat does not move', async (t) => {
   await t.b.start();
   const c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
   await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
   await waitFor(() => t.b.car(), 'the fake car writes its state');
@@ -1461,7 +1466,7 @@ test('easy exit: shadow defaults on for missing, non-boolean, old-file and broke
     fs.writeFileSync(t.b.settings, text);
     await t.b.start();
     const c = t.client();
-    await waitFor(() => c.states().length === 1, 'first state');
+    await c.waitFirstState();
     assert.strictEqual(c.last().easyExit.shadow, want, text);
     await t.b.stop();
   }
@@ -1471,7 +1476,7 @@ test('easy exit: shadow is in the state and set; changing it is refused while en
   'with enabled: true; accepted while off; saved', async (t) => {
   await t.b.start();
   const c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   assert.strictEqual(c.last().easyExit.shadow, true);
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
   await c.reply(1);
@@ -1504,7 +1509,7 @@ test('easy exit: shadow is in the state and set; changing it is refused while en
 test('easy exit: switching shadow off and on keeps the state files separate; a virtual out causes no real move', async (t) => {
   await t.b.start();
   const c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
   await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
   await waitFor(() => t.b.car(), 'the fake car writes its state');
@@ -1554,7 +1559,7 @@ test('easy exit shadow: a restart while virtually out restores Out from the shad
   'moving no real seat', async (t) => {
   await t.b.start();
   let c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
   await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
   await waitFor(() => t.b.car(), 'the fake car writes its state');
@@ -1594,7 +1599,7 @@ test('easy exit live: the decision log records the same entries (mode live, posi
     easyExit: { enabled: true, shadow: false } }));
   await t.b.start();
   const c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
   await waitFor(() => t.b.car(), 'the fake car writes its state');
   const sat = t.b.car().seat;
@@ -1747,7 +1752,7 @@ test('easy exit shadow: real seat movement still shows through the offset; saveE
   'position (offset removed)', async (t) => {
   await t.b.start();
   const c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
   await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
   await waitFor(() => t.b.car(), 'the fake car writes its state');
@@ -1803,7 +1808,7 @@ test('easy exit shadow: an unwritable decision log and a directory there never b
   fs.mkdirSync(t.b.eeLog);   // the log path is a directory: every write fails
   await t.b.start();
   const c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
   await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
   await waitFor(() => t.b.car(), 'the fake car writes its state');
@@ -1883,7 +1888,7 @@ test('easy exit decision log: changes only, never periodic signals; rotation at 
   // periodic gear/belt repeats in the process test: an idle standing car appends nothing to the log
   await t.b.start();
   const c = t.client();
-  await waitFor(() => c.states().length === 1, 'first state');
+  await c.waitFirstState();
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
   await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
   await sleep(500);   // negative: no periodic entries after the initial signals settle
