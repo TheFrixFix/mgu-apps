@@ -1,7 +1,7 @@
 # Adding a car signal to easy exit
 
 One new SOME/IP signal touches about eight places in `tools/automations/`, and no test notices a missed one.
-Go through the steps in order. The driver profile (`0x100b 0x8004`) is the worked example: search for `profile` to see each place filled in, except step 9: `random-test.js` doesn't generate it yet.
+Go through the steps in order. The driver profile (`0x100b 0x8004`) is the worked example: search for `profile` to see each place filled in.
 
 ## Before any code
 
