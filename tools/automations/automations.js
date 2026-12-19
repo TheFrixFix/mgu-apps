@@ -13,7 +13,7 @@
 //   AUTOMATIONS_PROC       /proc root (tests)        /proc
 //   AUTOMATIONS_HOOK_POLL_MS  how often the HMI's maps are read   5000
 //   AUTOMATIONS_TIMING     JSON, overrides lib/helper.js DEFAULTS (tests)
-//   AUTOMATIONS_EASY_EXIT_HELPER  easy exit's car helper  <this folder>/easy-exit-helper (ticket 09 builds it)
+//   AUTOMATIONS_EASY_EXIT_HELPER  easy exit's car helper  <this folder>/easy-exit-helper
 //   AUTOMATIONS_EASY_EXIT_STATE   easy exit's saved state /var/opt/automations/easy-exit.json
 //   AUTOMATIONS_EASY_EXIT_SHADOW_STATE  shadow mode's saved state (core + virtual offset)
 //                                       /var/opt/automations/easy-exit-shadow.json (beside easy-exit.json)

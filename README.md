@@ -38,6 +38,15 @@ Removing: uninstall the three in the Store (the hook first), then restart the he
 
 **Rebuilding the binaries.** After a change in `native/automations/`, run `native/automations/build.sh prebuilt` and commit the three binaries with `SHA256SUMS`; `build.sh test` fails while the committed binaries differ from a fresh build (`native/automations/prebuilt/README.md`).
 
+## Conventions
+
+- **Behaviour is written in one place.** What a feature does, and why, lives in its spec in the workspace, not here.
+  Here, `docs/automations-protocol.md` holds the wire facts only: the app protocol, the helper's lines, subscriptions, byte layouts, saved-state keys and files.
+- **Code comments say what a function does,** in a line or two, not the history of the rule; a file's header maps its parts to function names.
+  They cite no spec decision number, ticket or review finding: this repo is public and those are not.
+- **READMEs say what each file is for and how to run its tests,** not their behaviour, and give no test counts: each suite prints its own.
+  A release's entry in a README is a sentence or two on what changed.
+
 ## License
 
 GPL-3.0-or-later ([`LICENSE`](LICENSE)), unless a file's SPDX header says otherwise. Code adapted from robertnisipeanu/idrive-apps (GPL-3.0-or-later) keeps its copyright line and says where it came from. Third-party files keep their own licenses: the vsomeip interface headers in `native/automations/third_party/vsomeip/` are MPL-2.0.

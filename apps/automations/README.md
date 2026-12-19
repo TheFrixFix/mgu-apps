@@ -56,7 +56,7 @@ the layout of the combined Automations UI prototype). Its
 | `ready` | ticked | "Ready" |
 | `exiting` | ticked | "Moving out" |
 | `blocked` (`detail` `rear passenger`) | ticked | "Blocked: rear passenger" |
-| `out` | ticked | "Out"; "Out, stopped: rear passenger" with `detail` `rear passenger`; "Out, returns at the next standstill" with that `detail`; "Out, returns when the door shuts" with that `detail` (the driver buckled or switched on with the door open; the seat returns when the door shuts); "Out: unbuckle and buckle to return" with `detail` `buckle again` (nothing new will return the seat, D44; an older app shows "Out") |
+| `out` | ticked | "Out"; "Out, stopped: rear passenger" with `detail` `rear passenger`; "Out, returns at the next standstill" with that `detail`; "Out, returns when the door shuts" with that `detail` (the driver buckled or switched on with the door open; the seat returns when the door shuts); "Out: unbuckle and buckle to return" with `detail` `buckle again` (nothing new will return the seat; an older app shows "Out") |
 | `returning` | ticked | "Returning" |
 | `fault` | ticked | "Fault: " and the backend's reason (`detail`), "Fault" without one |
 | `error` | ticked | "Not working" |
@@ -148,7 +148,7 @@ The bench test takes about 3 s. It sets `AUTOMATIONS_PRESS_DEDUPE_MS` (20 ms ins
 
 CI (`.github/workflows/test.yml` at the repo root) runs the same `docker run` line on every push, in its own `app` job.
 
-`tools/test.js` stops at its first failure. Its last line is enough alone, so a run cut with `tail -1` keeps it: `PASSED: 55 passed (node v8.16.2)`, or `FAILED: 4 passed, then failed after "<the last step that passed>" [<first line of the error>] (node v8.16.2)`.
+`tools/test.js` stops at its first failure. Its last line is enough alone, so a run cut with `tail -1` keeps it: `PASSED: <n> passed (node v8.16.2)`, or `FAILED: <n> passed, then failed after "<the last step that passed>" [<first line of the error>] (node v8.16.2)`.
 
 The Store installs the app from the repo tree (`../../mgu-repo.json`, `"build": "unit"`): the updater packs this folder itself, and the head unit's deploy tool links it against its own oap-sdk, as for Maps on cluster. `tools/build.js` makes the same source package for the bench and for a check by hand.
 

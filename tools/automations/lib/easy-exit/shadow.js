@@ -2,22 +2,18 @@
 // Easy exit shadow mode: the cut-off between the core (core.js) and the car helper, and a virtual seat. Pure: no
 // clock, timers or I/O; times are passed in, and wakeAt() says when the shell should wake it.
 //
-// The core never knows about shadow mode. In shadow mode every line it sends goes through send() here:
-//   - sub lines and gateway calls to a seat allowed by st.seats (driver 0x6D, passenger 0x6E) that decode exactly
-//     to the position read (22 d7 02), or the extended (10 03) or default (10 01) session, pass to the real
-//     helper; the shell sets st.seats true for a seat that is on or whose switched-off move is still ending, and
-//     false for an off seat (so a never-on 0x6E is never sent);
-//   - motor jobs and STOPs of either seat (exact 2e d7 08 <axis> <dir> <pwm> gateway calls, the STOP's optional
-//     "urgent") never reach the helper: each seat's virtual offset changes, and send() queues the helper's answers
-//     in the real wire format for that seat (ok <id> 00000001, then its gateway event 0x8001 about 200 ms later);
-//   - anything else never reaches the helper, and is answered with error <id> ... when the line has an id.
-// Position reads from the real helper pass through transform() with that seat's virtual offset added, so real seat
-// movement (the seat switch, a memory recall) still shows through. Every other helper line passes through unchanged.
+// The core never knows about shadow mode. What passes, what is answered and what is blocked:
+// docs/automations-protocol.md, "Shadow mode".
 //
-// Each virtual seat is an offset per axis from the real seat, moved at the per-axis, per-direction speeds motion.js
-// and sim-car.js use, with their action/answer/start/coast timings and the module's own 3 s stop after the last
-// job. No end stops or obstructions are known. The offset and motors are plain numbers with explicit times.
-// Node 8 compatible.
+//   classify(line), ALLOWED     what a core line decodes to, against the positive allowlist
+//   init, send(st, line, now)   the cut-off: passes a line to the helper, answers it from the virtual seat, or
+//                               blocks it; st.seats says which seat's module calls may pass (set by the shell)
+//   take(st, now), wakeAt(st)   the virtual seat's answers that are due, and when the next one is
+//   transformLine(st, line)     a real position answer with that seat's virtual offset added
+//   offsetAt, resetOffset       a seat's virtual offset per axis
+//   helperDown(st)              drops pending answers, actions and motors
+//
+// The offset and motors are plain numbers with explicit times. Node 8 compatible.
 'use strict';
 
 const P = require('./protocol');

@@ -6,15 +6,15 @@
 // the app, log lines, and when to tick next. The persisted state (opts.stateFile) is written atomically (temp file,
 // fsync, rename) only when the core says so, deleted when it says null, and handed to the core at start, which
 // restores Out from it without moving anything. While the master switch is on it also reads Comfort's easy exit
-// setting (opts.comfortFile, every opts.comfortPollMs; spec D9) and tells the core when it changes: while it is on,
+// setting (opts.comfortFile, every opts.comfortPollMs) and tells the core when it changes: while it is on,
 // ours is Disabled, its car helper stopped, and switching ours on is refused.
 //
-// Two seats (ticket 17): the driver's settings stay at the top level of the section; the passenger's are nested
+// Two seats: the driver's settings stay at the top level of the section; the passenger's are nested
 // in `passenger` (enabled off by default, exitMode, moveBack, saveAllAxes, exitPosition); rearBlock, returnIfMoved
 // and shadow stay shared. Either seat can be on alone; the helper runs while either is on. The state for the app
 // carries both seats' settings, status and detail; saveExitPosition takes a seat ("driver" by default, or
 // "passenger"). State files from the current version load as the driver's with the passenger off; an invalid
-// passenger part falls back safely to off. Writes follow D27: never during a move of either seat.
+// passenger part falls back safely to off. Writes never happen during a move of either seat.
 //
 // Shadow mode (easyExit.shadow, default true; lib/easy-exit/shadow.js): every line the core sends goes through one
 // place here, sendLine: only sub lines and exact gateway calls to a seat that is on (or switched off while a move
@@ -48,7 +48,7 @@ const STOP_WAIT_MS = 5000;   // the longest wait for a STOP to be answered (and 
 const COMFORT_POLL_MS = 2000;
 const COMFORT_ON = 'Comfort\'s easy exit is on';
 
-// The section (spec "Settings and protocol"; D3, D12, D16, D20, D34-D37):
+// The section:
 //   enabled       bool, default off
 //   exitMode      'automatic' (default: fore-aft back by moveBack) | 'fixed' (to exitPosition, fore-aft never forward)
 //   moveBack      'little' | 'medium' (default) | 'max': 100, 200, 250 counts (lib/easy-exit/core.js MOVE_BACK)
@@ -56,9 +56,9 @@ const COMFORT_ON = 'Comfort\'s easy exit is on';
 //   exitPosition  { SLV, SHV[, LNV, SNV] } (hall counts) | null: set only by saveExitPosition, from the seat
 //   passenger     { enabled (default off), exitMode, moveBack, saveAllAxes, exitPosition } (the same for the
 //                 passenger seat; its enabled also requires the file's version to be 3 or newer)
-//   rearBlock     bool, default on: "Disabled with rear passengers" (D18, D26, D36): the rear belt behind a seat
+//   rearBlock     bool, default on: "Disabled with rear passengers": the rear belt behind a seat
 //                 buckled skips that seat's exit, and a buckle during it stops it
-//   returnIfMoved bool, default on: "Return even if the seat was moved" (D14, D22, D36): off, a seat moved while
+//   returnIfMoved bool, default on: "Return even if the seat was moved": off, a seat moved while
 //                 out (or by the seat switch during the return) stays where it was put; the driver's seat switch is
 //                 the car's own 0xb512 0x8017 signal or the position fallback (lib/easy-exit/signals.js, motion.js)
 //   shadow        bool, default ON: true keeps every motor command away from the real car and logs what easy exit
@@ -140,7 +140,7 @@ function parseSet(msg, current) {
   return { patch: patch };
 }
 
-// Comfort's easy exit setting (the workspace's .scratch/easy-exit/notes/comfort-settings.md; the README here,
+// Comfort's easy exit setting (the README here,
 // "Comfort's easy exit"): `settings.easyExit` in its data file, one line of JSON written by temp file and rename.
 // Comfort counts it as on unless it is exactly false, so a missing or unreadable file, or one that isn't JSON, is
 // on too, as long as Comfort is installed (its folder exists). No folder: Comfort isn't installed, not on.
@@ -683,7 +683,7 @@ function createEasyExit(opts) {
 
   f.name = NAME;
   f.loadSettings = loadSettings;
-  // D9: switching ours on is refused while Comfort's easy exit is on (read afresh).
+  // Switching ours on is refused while Comfort's easy exit is on (read afresh).
   // Shadow may be changed only while easy exit is already off for both seats and no move is running, and not
   // together with enabled or passenger.enabled true in the same set.
   f.parseSet = (msg) => {
