@@ -185,10 +185,16 @@ class SignalTracker {
     } else if (msg.key === P.EV.brake) {
       const v = this.car.brake;
       add(this.change('brake', v, 'signal parking brake ' + (v === null ? 'unknown' : v)));
-    } else if (msg.key === P.EV.seat) {
-      const fa = this.car.seatFA, m1 = this.car.seatMem1;
-      add(this.change('seatFA', fa, 'signal seat fore-aft switch ' + (fa === null ? 'unknown' : fa ? 'held' : 'released')));
-      add(this.change('seatMem1', m1, 'signal seat memory 1 ' + (m1 === null ? 'unknown' : m1 ? 'held' : 'released')));
+    } else if (msg.key === P.EV.seat || msg.key === P.EV.seatPS) {
+      const bytes = P.bytes(msg.hex);
+      if (bytes.length >= 15) {
+        const passenger = msg.key === P.EV.seatPS;
+        const state = passenger ? this.car.seatPS : this.car.seatDR;
+        const text = signals.switchText(bytes);
+        const line = state === true ? 'signal seat switch held: ' + text
+          : state === false ? 'signal seat switch released' : 'signal seat switch unknown: ' + text;
+        add(this.change(passenger ? 'seatPS' : 'seatDR', state + '|' + text, (passenger ? 'passenger: ' : '') + line));
+      }
     }
     return out;
   }

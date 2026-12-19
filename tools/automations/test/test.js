@@ -1296,8 +1296,10 @@ test('easy exit shadow: a full exit and return run the core (exiting, out, retur
   assert.ok(/signal remote start/.test(log), 'remote start');
   assert.ok(/signal parking brake/.test(log), 'parking brake');
   assert.ok(/signal speed 0 km\/h \(standing\)/.test(log), 'speed crossing the standing threshold');
-  assert.ok(/signal seat fore-aft switch released/.test(log) && /signal seat memory 1 released/.test(log),
-    'seat switches');
+  assert.ok(log.split('\n').some((l) => /^\S+ signal seat switch released$/.test(l)),
+    'driver seat switch');
+  assert.ok(log.split('\n').some((l) => /^\S+ passenger: signal seat switch released$/.test(l)),
+    'passenger seat switch');
   assert.ok(/motor job SLV rearward \(-\) would send start/.test(log), 'job start');
   assert.ok(/motor job SLV .* would send STOP at/.test(log), 'STOP');
   assert.ok(/move exit start real position \{/.test(log), 'exit start real position');
@@ -1787,16 +1789,30 @@ test('easy exit decision log: changes only, never periodic signals; rotation at 
   assert.deepStrictEqual(tr.update('ev 0xb519 0x8008 0200'), ['signal speed 8 km/h (rolling)']);
   assert.deepStrictEqual(tr.update('ev 0xb519 0x8008 0280'), [], 'no log while still rolling');
   assert.deepStrictEqual(tr.update('ev 0xb519 0x8008 0000'), ['signal speed 0 km/h (standing)']);
-  const seatIdle = '000000000000000000000101010101';
-  const seatMid = '0000000000000000';
-  const seatTail = '0101010101';
-  assert.deepStrictEqual(tr.update('ev 0xb512 0x8017 ' + seatIdle),
-    ['signal seat fore-aft switch released', 'signal seat memory 1 released']);
-  assert.deepStrictEqual(tr.update('ev 0xb512 0x8017 ' + seatIdle), [], 'no change');
-  assert.deepStrictEqual(tr.update('ev 0xb512 0x8017 02' + seatMid + '00' + seatTail), ['signal seat fore-aft switch held']);
-  assert.deepStrictEqual(tr.update('ev 0xb512 0x8017 00' + seatMid + '00' + seatTail), ['signal seat fore-aft switch released']);
-  assert.deepStrictEqual(tr.update('ev 0xb512 0x8017 00' + seatMid + '01' + seatTail), ['signal seat memory 1 held']);
-  assert.deepStrictEqual(tr.update('ev 0xb512 0x8017 00' + seatMid + '00' + seatTail), ['signal seat memory 1 released']);
+  const seatHex = (pairs) => {
+    const b = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1];
+    pairs.forEach((p) => { b[p[0]] = p[1]; });
+    return Proto.hexOf(b);
+  };
+  const drv = (pairs) => tr.update('ev 0xb512 0x8017 ' + seatHex(pairs));
+  const ps = (pairs) => tr.update('ev 0xb512 0x8015 ' + seatHex(pairs));
+  assert.deepStrictEqual(drv([]), ['signal seat switch released']);
+  assert.deepStrictEqual(drv([]), [], 'no change');
+  assert.deepStrictEqual(drv([[0, 1]]), ['signal seat switch held: fore-aft forward']);
+  assert.deepStrictEqual(drv([[0, 1]]), [], 'no change');
+  assert.deepStrictEqual(drv([[0, 2]]), ['signal seat switch held: fore-aft rearward']);
+  assert.deepStrictEqual(drv([[1, 2]]), ['signal seat switch held: height down']);
+  assert.deepStrictEqual(drv([]), ['signal seat switch released']);
+  assert.deepStrictEqual(drv([[9, 1]]), ['signal seat switch held: memory 1']);
+  assert.deepStrictEqual(drv([]), ['signal seat switch released']);
+  assert.deepStrictEqual(drv([[9, 2]]), ['signal seat switch held: memory 2']);
+  assert.deepStrictEqual(drv([]), ['signal seat switch released']);
+  assert.deepStrictEqual(drv([[5, 1]]), ['signal seat switch unknown: byte 5 = 01 (unknown)']);
+  assert.deepStrictEqual(drv([[5, 1]]), [], 'no change');
+  assert.deepStrictEqual(drv([]), ['signal seat switch released']);
+  assert.deepStrictEqual(ps([]), ['passenger: signal seat switch released']);
+  assert.deepStrictEqual(ps([[1, 1]]), ['passenger: signal seat switch held: height up']);
+  assert.deepStrictEqual(ps([]), ['passenger: signal seat switch released']);
   // periodic gear/belt repeats in the process test: an idle standing car appends nothing to the log
   await t.b.start();
   const c = t.client();

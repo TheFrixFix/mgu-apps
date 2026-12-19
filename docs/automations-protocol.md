@@ -177,18 +177,21 @@ below hold for every feature alike, and a new feature adds its own key and its o
   progress without standing still (less than 30 % of the expected progress), or any clear movement back against the
   drive, is the seat switch: STOP, the move ends as `seat switch` (out, never tried again), no further motor job,
   even a brief 200-400 ms tap, or the switch held the way we drove (the seat still moves after three answered
-  STOPs); these position checks remain as the fallback for switches, directions and memory buttons the car's own
-  signal was never captured for. The seat switch signal itself (`0xb512 0x8017`, not yet tested on a car) stops any
+  STOPs); these position checks remain as the fallback for anything the car's own signal does not cover (other
+  values, bytes 4-8, the memory SET button) or when it is absent. Each seat's own switch signal itself (`0xb512
+  0x8017` driver, `0xb512 0x8015` passenger; not yet tested on a car: any non-zero byte 0-3 or 9 is held, whatever
+  the switch, direction, value or memory button; bytes 10-14 ignored) stops that seat's
   running move at once as the seat switch in every phase, with one abort, STOP for the running axes, `switched` in
-  the result, no further motor job, no retry, no Fault count and nothing learned; a switch heard held when a move
-  would start (the exit, the return, a retry) starts nothing and keeps the state and any sitting position, so no
-  motor job goes out while it is held. A press while the rearward rest of a return waits (D17) cancels that rest
-  like the driver's door opening, also while still driving and as a held level (including first heard held):
-  nothing moves while held or after release, Out keeps the sitting position (or drops it to Idle with
-  `returnIfMoved` off) until the next return event. A press after a return's motors were confirmed stopped, while
-  only the session is being closed, ends as a finished return (Idle, sitting position dropped) in both settings,
-  without remembering it in the cross-trip sitting memory; a press before the motors are confirmed stopped leaves
-  the return stopped in Out (`returnIfMoved` on) or Idle (off) as above. A drive that stands still at the end stop
+  the result, no further motor job, no retry, no Fault count and nothing learned; one seat's switch never stops,
+  blocks or cancels anything of the other seat. A switch heard held when a move of that seat would start (the exit,
+  the passenger's waiting exit, the return, a retry) starts nothing and keeps the state and any sitting position, so
+  no motor job goes out for it while it is held. A press while the rearward rest of a return waits (D17) cancels
+  that rest like that seat's door opening, also while still driving and as a held level (including first heard
+  held): nothing moves while held or after release, Out keeps the sitting position (or drops it to Idle with
+  `returnIfMoved` off) until the next return event. A switch press of that seat after a return's motors were
+  confirmed stopped, while only the session is being closed, ends as a finished return (Idle, sitting position
+  dropped) in both settings, without remembering it in the cross-trip sitting memory; a press before the motors
+  are confirmed stopped leaves the return stopped in Out (`returnIfMoved` on) or Idle (off) as above. A drive that stands still at the end stop
   is still done, not a fault. Moves are
   steered by position, at most two motors at once (three stall the backrest), with speed and coast learned per axis
   and direction; every move ends with a STOP on each axis it ran, waits for position reads to confirm each stopped
@@ -251,9 +254,15 @@ below hold for every feature alike, and a new feature adds its own key and its o
   unbuckling while simply Out (not a return running or waiting) does nothing and never replaces the sitting
   position. A belt first heard in either state, or going unknown, is no edge. Automatic relative to an existing
   sitting position (when the passenger exits again after an interrupted return) never drives forward
-  (`noForward`). The passenger seat has no memory buttons, and the driver's seat switch signal (`0xB512 0x8017`)
-  and memory 1 never stop or block the passenger's seat; its own switch is seen only as uncommanded motion from the
-  positions (`switched`, `stalled`). The driver's seat keeps its switch-off exit and switch-on/buckle return; a switch-on
+  (`noForward`). The passenger seat has no memory buttons; the driver's seat switch signal (`0xB512 0x8017`) and
+  memory 1/2 never stop or block the passenger's seat, and the passenger's byte 9 is only a press that stops the
+  passenger seat, never a memory drop. The passenger's own signal (`0xB512 0x8015`, same 15-byte layout as the
+  driver's; any non-zero byte 0-3 or 9 is held, bytes 4-8 alone unknown, bytes 10-14 ignored; not yet tested on a
+  car) stops the passenger's running move (exit or return) at once as the seat switch in every phase with the same
+  result and position fallback as the driver's, refuses to start its waiting exit, return or retry while held,
+  cancels its waiting rest of a return like the passenger door opening (Out keeping the sitting position, or Idle
+  with `returnIfMoved` off), and never stops, blocks or cancels anything of the driver's seat. The driver's seat
+  keeps its switch-off exit and switch-on/buckle return; a switch-on
   clears both seats' faults, and a fault or stop in one seat leaves the other working. The helper runs while either
   seat is on; each seat's saved sitting position and rear-belt memory are its own; a passenger part that is invalid
   in an older state file restores nothing. Auto start/stop keeps the condition at driving and never triggers either
@@ -298,25 +307,32 @@ below hold for every feature alike, and a new feature adds its own key and its o
   not heard yet, or a belts message with a bad CRC, counts as not buckled / not shut.
 - **Interruptions:** the exit stops at once (STOP) and leaves the feature `out` with the sitting position kept when
   the car is switched on, stops standing (out of P, a speed, a gear P gone stale) or the seat switch is used. The
-  return stops (`out`) when the driver's door opens, until the next return event. The seat switch is read from the
-  car's own signal `0xb512 0x8017` (not yet tested on a car; `StatusSeatAdjustmentDR`, 15 bytes, only byte 0 = `02`
-  fore-aft held / `00` released and byte 9 = `01` memory 1 held / `00` released were ever captured; any other
-  value is unknown, never guessed; a short payload is ignored) and, as the fallback for the switches, directions
-  and memory buttons never captured or when the signal is absent, from seat motion the backend didn't command (in
+  return stops (`out`) when that seat's door opens, until the next return event. Each seat's switch is read from the
+  car's own signals `0xb512 0x8017` (driver, `StatusSeatAdjustmentDR`) and `0xb512 0x8015` (passenger,
+  `statusSeatAdjustmentPS`), 15 bytes with the same layout (car-tested at visit 8): byte 0 fore-aft (`01` forward,
+  `02` rearward), byte 1 height (`01` up, `02` down), byte 2 backrest (`01` forward, `02` back), byte 3 tilt (`01`
+  up, `02` down), byte 9 memory (`01` memory 1, `02` memory 2; driver only). Any non-zero byte 0-3 or 9 is held
+  (any value); bytes 4-8 all `00` with those zero is released; a non-zero byte 4-8 alone is unknown; bytes 10-14
+  (always `01`) and a short payload are ignored; not yet tested on a car. The core uses each seat's own signal for
+  that seat only (one seat's switch never stops, blocks or cancels anything of the other seat); the passenger's
+  byte 9 is only a press that stops the passenger seat. As the fallback for anything the signal does not cover (other values,
+  bytes 4-8, the memory SET button) or when the signal is absent, seat motion the backend didn't command is used (in
   its position reads during a move: an axis it doesn't drive leaving its place, a driven axis going back 4 counts
   or more, or too little progress for the time the motor has run without standing still at the end of its rails).
-  Either stops any move as the seat switch (STOP, no further motor job, whatever the driver does next; the result
-  is `switched`, nothing is learned and a failed move is not retried or counted towards Fault), also when the
+  Either stops that seat's move as the seat switch (STOP, no further motor job, whatever the driver does next; the
+  result is `switched`, nothing is learned and a failed move is not retried or counted towards Fault; the other
+  seat's move goes on), also when the
   switch is held in or against our drive direction or the seat is standing still, and during the return leaves the
   feature `out` (`returnIfMoved` on) or drops the sitting position (off); after the motors were confirmed stopped
   (only closing the session left) it ends as a finished return (Idle, sitting position dropped) in both settings,
-  without remembering it for drift. A switch heard held when a move would start starts nothing: the exit stays
-  `ready`, the return stays `out` with the sitting position kept, and a failed move is not retried; the next proper
-  switch-off or return event works once the switch is released. A press while the rearward rest of a return waits
-  (D17) cancels that rest like the driver's door opening, also while still driving and as a held level (also first
-  heard held): `resume` is cleared, nothing moves while held or after release, and the next return event is needed;
-  Out keeps the sitting position (`returnIfMoved` on) or drops it to Idle (off). After a head-unit sleep or a helper
-  restart the held state is unknown again. The return goes on while the car
+  without remembering it for drift. A switch heard held when a move of that seat would start starts nothing: the
+  exit stays `ready`, a passenger waiting exit is dropped, the return stays `out` with the sitting position kept,
+  and a failed move of that seat is not retried; the next proper switch-off or return event works once the switch
+  is released. A press of that seat's switch while the rearward rest of a return waits (D17) cancels that rest
+  like that seat's door opening, also while still driving and as a held level (also first heard held): `resume` is
+  cleared, nothing moves while held or after release, and the next return event is needed; Out keeps the sitting
+  position (`returnIfMoved` on) or drops it to Idle (off). After a head-unit sleep or a helper restart the held
+  state is unknown again. The return goes on while the car
   pulls away, but a rearward fore-aft drive needs the car standing and, with `rearBlock` on, the rear-left belt
   not heard buckled, checked before every motor job: otherwise that drive is held (STOP if it runs) and runs, without
   a new return event, the next time both hold with the driver's door shut (`out`, detail `returns at the next
@@ -327,17 +343,20 @@ below hold for every feature alike, and a new feature adds its own key and its o
   sitting position it was returning to and the final position read where the seat stopped; at the next exit's first
   read, per axis, a position within 2 counts of that final read is read noise and keeps the remembered sitting
   position (however far the return missed its target), while a larger change is the driver moving the seat and the
-  new position counts. Memory 1 heard held (`0xb512 0x8017` byte 9 = 01, also first heard held) drops that memory so
+  new position counts. Memory 1 or 2 heard held (`0xb512 0x8017` byte 9 = `01` or `02`, `seatMemDR` = 1 or 2, also
+  first heard held) drops that memory so
   the next exit takes the seat's real position; during an exit whose sitting position has not been read yet the drop
   waits until that exit ends, so the exit's own sitting position still uses it, and a press during a return never
-  leaves it set (not yet tested on a car). A return that failed, was stopped or found the seat moved does not set it.
+  leaves it set (not yet tested on a car). The passenger's byte 9 only stops the passenger seat and never drops this
+  memory. A return that failed, was stopped or found the seat moved does not set it.
 - **Faults:** per seat. A move that fails (no answer, a refusal, a stalled motor other than fore-aft, a deadline) is
   tried again at once, the exit to the same place, where it could start now: the driver's exit while the car stands,
-  isn't switched on, no rear-left belt blocks it and no seat switch is held; the passenger's exit while the car
-  stands and no rear-right belt blocks it (the car being on is fine for the passenger exit, and occupancy is not
-  rechecked on a retry); the driver's return with the driver's door shut and no seat switch held; the passenger's
-  return with the passenger door shut. A stop heard while a failed move is still ending (a switch-on, a rear buckle,
-  the door opening, a buckle/unbuckle, or a driver seat switch press, its STOPs and the session's close unanswered)
+  isn't switched on, no rear-left belt blocks it and no driver seat switch is held; the passenger's exit while the
+  car stands, no rear-right belt blocks it and no passenger seat switch is held (the car being on is fine for the
+  passenger exit, and occupancy is not rechecked on a retry); the driver's return with the driver's door shut and
+  no driver seat switch held; the passenger's return with the passenger door shut and no passenger seat switch
+  held. A stop heard while a failed move is still ending (a switch-on, a rear buckle,
+  the door opening, a buckle/unbuckle, or a seat switch press of that seat, its STOPs and the session's close unanswered)
   wins: no try again, no Fault count for the seat switch; three failures in a row put that seat into `fault`
   (`detail` the last reason): no automatic move of it until the next switch-on, which clears both seats' faults (to
   `out` if a sitting position is kept; the return waits for the next return event). A move that finishes starts the
@@ -376,7 +395,9 @@ below hold for every feature alike, and a new feature adds its own key and its o
   version when available; a change of mode (`mode live`, `mode shadow`); every core log line; every status change;
   changes of the deciding car signals (condition, gear, speed across the 0.5 km/h standing threshold, the driver's,
   passenger's, rear-left and rear-right belts, the passenger occupancy, both doors, remote start, parking brake, the
-  driver's seat fore-aft switch and memory 1; never periodic repeats); each motor job
+  driver's and passenger's seat switches: `signal seat switch held: <switchText>` / `signal seat switch released` /
+  `signal seat switch unknown: <switchText>`, one entry per seat only when its decoded state or text changes, the
+  passenger's prefixed `passenger: `; never periodic repeats); each motor job
   sequence (axis, direction, start, STOP, positions; repeated sends summarised) with `would send` in shadow mode,
   `sent` in live mode, or `not sent: helper down` when dropped; and the real position at the start and end of each
   move. The driver's existing lines are unchanged (`motor job SLV …`, `move exit …`, `status out`); every passenger
@@ -472,9 +493,12 @@ Every request has a decimal id, repeated in its answer; answers may come in any 
   `0xb519 1 1 1 0x8008 0x803e` (speed, parking brake), `0x3530 1 1 1 0x8001` (belts: the driver's in byte 2,
   bits 0-1; CRC in byte 0), `0x5530 1 1 1 0x8001` (doors: the driver's in byte 2, 1 open, 0 shut),
   `0xb538 1 1 1 0x8016` (park functions: byte 5 = 2 while a remote start is active),
-  `0xb512 1 1 1 0x8017` (**optional**; driver's seat switches: byte 0 = `02` fore-aft held, byte 9 = `01` memory 1
-  held, `00` released, 15 bytes; any other value is unknown, not a press; refused or never answered, easy exit still
-  becomes ready and works with the position fallback, logging a refusal; not yet tested on a car),
+  `0xb512 1 1 1 0x8017 0x8015` (**optional**; both seat switch signals, 15 bytes with the same layout: byte 0
+  fore-aft, byte 1 height, byte 2 backrest, byte 3 tilt (`01`/`02` each), byte 9 memory button (`01` memory 1,
+  `02` memory 2; driver only, `0x8015` has none); any non-zero byte 0-3 or 9 is held, bytes 4-8 all `00` with
+  those zero is released, a non-zero byte 4-8 alone is unknown, bytes 10-14 ignored, short payloads ignored;
+  refused or never answered, easy exit still becomes ready and works with the position fallback, logging a
+  refusal; not yet tested on a car),
   `0xf8a6 128 1 1 0x8001` (the gateway's answers).
 - Close to `hmictl serve`'s lines (the workspace bench speaks those), plus request ids and `urgent`.
 - The process ending counts as every request failing; the backend restarts it with backoff and subscribes again.

@@ -7,9 +7,11 @@
 //   car.input(line, t)      a request line from the backend at time t (ms)
 //   car.quiet(keys, on)     stops / resumes sending these signals (['gear', ...]); their values still change
 //   car.set(patch, t)       the car changes: { cond, gear, speedKmh, brake, beltDR, beltPS, beltRL, beltRR, occPS,
-//                           doorDR, doorPS, remoteStart, seatFA, seatMem1 } (belts 0 unbuckled, 1 buckled; occPS 3
-//                           occupied, 0 empty; doors 0 shut, 1 open; remoteStart true/false; seatFA / seatMem1 true =
-//                           the fore-aft switch / memory 1 held in 0xb512 0x8017)
+//                           doorDR, doorPS, remoteStart, seatDR, seatPS, seatFA, seatMem1 } (belts 0 unbuckled, 1
+//                           buckled; occPS 3 occupied, 0 empty; doors 0 shut, 1 open; remoteStart true/false; seatDR /
+//                           seatPS: an array of [byteIndex, value] pairs held in the driver's 0xb512 0x8017 /
+//                           passenger's 0xb512 0x8015 payload, or [] / null released; seatFA / seatMem1 remain as
+//                           aliases: true = byte 0 = 02 fore-aft / byte 9 = 01 memory 1 for the driver)
 //   car.sleep(t)            the head unit sleeps: nothing more is sent, signal events not yet delivered are lost
 //                           (values still change with set())
 //   car.wake(t)             it wakes: every subscribed signal is sent again, as the car's services come back
@@ -36,8 +38,9 @@
 // The seat switch and the seat's own fold move: the module drives an axis without a job from us, and a job or
 // STOP for that axis does nothing until it ends (the switch overrides a diagnostic job). When the switch is
 // released, a later motor job from us drives the seat again. `seatSwitch()` moves the seat without sending the car's
-// own switch signal (0xb512 0x8017), so position-based fallback tests keep exercising the fallback; set({ seatFA,
-// seatMem1 }) sends the captured signal (byte 0 02/00, byte 9 01/00) on subscribe and on change.
+// own switch signals (driver 0xb512 0x8017, passenger 0xb512 0x8015), so position-based fallback tests keep
+// exercising the fallback; set({ seatDR / seatPS }) sends both 15-byte signals on subscribe and on change (bytes
+// 10-14 = 01; seatFA/seatMem1 are aliases for the driver's captured byte 0 = 02 / byte 9 = 01).
 //   car.seatSwitch(axis, dir, t, ms[, seat])   the driver/passenger holds the switch: axis driven in dir for ms
 //   car.driveTo(axis, to, t[, seat]) -> end    the module drives axis to `to` by itself (a fold and its return): the
 //                                              time it gets there
@@ -72,7 +75,7 @@ const DEFAULTS = {
   refuseSubs: [],       // services whose sub answers `error <id> subscription refused (0x07)`, e.g. ['0xb512']
   silentSubs: [],       // services whose sub is never answered and sends no values, e.g. ['0xb512']
   car: { cond: 0x0a, gear: 3, speedKmh: 0, brake: 1, beltDR: 0, beltPS: 0, beltRL: 0, beltRR: 0, occPS: 0,
-    doorDR: 0, doorPS: 0, remoteStart: false, seatFA: false, seatMem1: false },
+    doorDR: 0, doorPS: 0, remoteStart: false, seatFA: false, seatMem1: false, seatDR: null, seatPS: null },
 };
 
 const SUB_KEYS = { '0x1531': ['cond'], '0x1536': ['gear'], '0xb519': ['speed', 'brake'], '0x3530': ['belt'],
@@ -117,6 +120,18 @@ class SimCar {
 
   speedHex() { return P.hexN(Math.min(0xfffe, Math.round(this.c.speedKmh * 64)), 4); }
 
+  // A seat switch 15-byte payload: bytes 10-14 = 01, the held [byteIndex, value] pairs (see set()).
+  seatHex(seat) {
+    const b = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1];
+    if (seat !== 'passenger') {
+      if (this.c.seatFA) b[0] = 0x02;
+      if (this.c.seatMem1) b[9] = 0x01;
+    }
+    const pairs = seat === 'passenger' ? this.c.seatPS : this.c.seatDR;
+    if (Array.isArray(pairs)) pairs.forEach((p) => { b[p[0]] = p[1]; });
+    return P.hexOf(b);
+  }
+
   sendSignal(t, key) {
     if (!this.subs[key] || this.o.quiet.indexOf(key) >= 0 || this.asleep) return;
     // as the car sends it: the condition in byte 5 (byte 0 usually repeats it, but not always: decode byte 5)
@@ -139,9 +154,10 @@ class SimCar {
     }
     if (key === 'remote') this.ev(t, 'remote', '0101010' + (this.c.remoteStart ? '20002' : '10001') + '020f');
     if (key === 'seat') {
-      // StatusSeatAdjustmentDR: byte 0 = 02 fore-aft switch held, byte 9 = 01 memory 1 held; bytes 1-8 00, bytes
-      // 10-14 01 as captured (workspace car-docs/vehicle-signals.md, visit 7)
-      this.ev(t, 'seat', (this.c.seatFA ? '02' : '00') + '0000000000000000' + (this.c.seatMem1 ? '01' : '00') + '0101010101');
+      // StatusSeatAdjustmentDR (0x8017) and statusSeatAdjustmentPS (0x8015): same 15-byte layout (workspace
+      // car-docs/vehicle-signals.md, visit 8)
+      this.ev(t, 'seat', this.seatHex('driver'));
+      this.ev(t, 'seatPS', this.seatHex('passenger'));
     }
   }
 
@@ -186,7 +202,7 @@ class SimCar {
     }
     if (changed('doorDR') || changed('doorPS')) { this.sendSignal(t, 'door'); this.repeat(t, 'door'); }
     if (changed('remoteStart')) this.sendSignal(t, 'remote');
-    if (changed('seatFA') || changed('seatMem1')) this.sendSignal(t, 'seat');
+    if (changed('seatFA') || changed('seatMem1') || changed('seatDR') || changed('seatPS')) this.sendSignal(t, 'seat');
     if (changed('speedKmh')) {
       this.sendSignal(t, 'speed');                 // the first value at once; the final 0 too
       this.next.speed = this.c.speedKmh > 0 && this.subs.speed ? t + this.o.speedEveryMs : Infinity;
