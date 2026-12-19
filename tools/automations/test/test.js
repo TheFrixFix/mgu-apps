@@ -14,10 +14,32 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const FAKE = path.join(__dirname, 'fake-helper.js');
 const FAKE_CAR = path.join(__dirname, 'fake-car-helper.js');
+const workerCount = require('./jobs').workerCount;
 // The service's version, as the decision log's "service start" line names it; read so a release edits no test.
 const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'component.json'), 'utf8')).version;
 const VERSION_RE = VERSION.replace(/\./g, '\\.');
 const TIMING = JSON.stringify({ backoffMinMs: 100, backoffMaxMs: 400, stableMs: 5000, errorAfter: 3, stopTimeoutMs: 500 });
+
+// The fake car runs CAR_SPEED times faster than the real one: these tests check easy exit's wiring, and its behaviour
+// at the car's own speeds is the core seam's (test/easy-exit/). The round trip and the module's reaction shrink with
+// it (actMs stays half of udsMs), so the backend's first STOP, planned at the real speeds until it has measured the
+// seat's, still lands within 10 counts (at 3 it doesn't: a return on a fresh helper ends 12-14 counts past). Kept:
+// watchdogMs (motion.js plans its resends on the module's 3 s stop), and shadow mode's virtual car (shadow.js's own
+// defaults), and the signals' repeat periods (a repeat changes nothing). What a faster car doesn't shorten, because
+// the backend times it: motion.js's settleMs 300 + confirmMs 200 after each STOP, startGraceMs 400 + speedWindowMs 300
+// before a live speed, staggerMs 600; the Comfort and hook polls (100 ms here) and the 100 ms broadcast coalescing.
+const CAR_SPEED = 2;
+const SIM_DEFAULTS = require('./easy-exit/sim-car').DEFAULTS;
+// FAKE_CAR_OPTS for the fast car; extra goes over it as given (not scaled), its rates axis by axis.
+function carOpts(extra) {
+  const rates = {};
+  Object.keys(SIM_DEFAULTS.rates).forEach((a) => { rates[a] = SIM_DEFAULTS.rates[a].map((r) => r * CAR_SPEED); });
+  const o = { rates: rates, udsMs: Math.round(SIM_DEFAULTS.udsMs / CAR_SPEED), actMs: Math.round(SIM_DEFAULTS.actMs / CAR_SPEED),
+    startMs: Math.round(SIM_DEFAULTS.startMs / CAR_SPEED) };
+  extra = extra || {};
+  Object.assign(o, extra, { rates: Object.assign(o.rates, extra.rates) });
+  return JSON.stringify(o);
+}
 
 let passed = 0;
 const failures = [];   // '<name> [<first line of the error>]', repeated on the last line so a run cut with tail keeps them
@@ -70,7 +92,7 @@ class Backend {
     this.helper = FAKE;
     this.out = '';
     this.nodeArgs = null;
-    this.carOpts = '';
+    this.carOpts = carOpts();
   }
   mode(m) { fs.writeFileSync(this.modeFile, m); }
   start() {
@@ -124,6 +146,14 @@ class Backend {
   decisionLog() {
     try { return fs.readFileSync(this.eeLog, 'utf8'); } catch (e) { return ''; }
   }
+  // The decision log's length now, for heard() to look only past it.
+  logMark() { return this.decisionLog().length; }
+  // Resolves once the decision log has text past mark (a signal the backend heard).
+  heard(mark, text, what, ms) {
+    return waitFor(() => this.decisionLog().slice(mark).indexOf(text) >= 0, what, ms || 3000);
+  }
+  // Resolves once no motor of the fake car runs.
+  stopped(what, ms) { return waitFor(() => { const c = this.car(); return !!c && c.motors.length === 0; }, what, ms || 3000); }
   helperPids(kind, log) {
     let s = '';
     try { s = fs.readFileSync(log || this.helperLog, 'utf8'); } catch (e) { return []; }
@@ -299,7 +329,7 @@ test('quick off/on: one helper ends up running', async (t) => {
   c.send({ cmd: 'set', id: 2, feature: 'rollerRemap', enabled: false });
   c.send({ cmd: 'set', id: 3, feature: 'rollerRemap', enabled: true });
   await c.reply(3);
-  await sleep(500);
+  await sleep(500);   // negative: no second helper is left running
   await c.waitStatus('active');
   const running = t.b.helperPids('start').filter(alive);
   assert.strictEqual(running.length, 1);
@@ -311,7 +341,7 @@ test('helper waiting for the AudioManager: starting; flapping: starting then act
   const c = t.client();
   c.send({ cmd: 'set', id: 1, feature: 'rollerRemap', enabled: true });
   await c.waitStatus('starting');
-  await sleep(300);
+  await sleep(300);   // negative: the status stays starting while the helper waits for the AudioManager
   assert.strictEqual(c.last().rollerRemap.status, 'starting');
   c.send({ cmd: 'set', id: 2, feature: 'rollerRemap', enabled: false });
   await c.waitStatus('off');
@@ -382,7 +412,7 @@ test('broadcasts are coalesced (at most one per 100 ms)', async (t) => {
   await waitFor(() => c.states().length === 1, 'first state');
   const t0 = Date.now();
   for (let i = 0; i < 10; i++) c.send({ cmd: 'set', feature: 'rollerRemap', enabled: i % 2 === 0 });
-  await sleep(450);
+  await sleep(450);   // deliberate: wait one window so the coalesced broadcasts are counted over it
   const n = c.states().length - 1;
   assert.ok(n >= 1 && n <= Math.ceil((Date.now() - t0) / 100) + 1, n + ' broadcasts');
 });
@@ -636,7 +666,7 @@ test('easy exit: switched on from the app, the car switches off in P, the fake s
   t.b.setCar({ cond: COND_ENDING });
   setTimeout(() => t.b.setCar({ cond: COND_RESIDING }), 240);
   await waitFor(() => c.last().easyExit.status === 'out', 'out', 10000);
-  await sleep(300);
+  await t.b.stopped('the seat stopped');
   const car = t.b.car();
   assert.ok(Math.abs(car.seat.SLV - (before - 200)) <= 10, 'fore-aft ' + before + ' -> ' + car.seat.SLV);
   assert.strictEqual(car.jobs[car.jobs.length - 1].dir, 0, 'the last job is a STOP');
@@ -659,9 +689,9 @@ test('easy exit: "Disabled with rear passengers" is on by default: the rear-left
   assert.strictEqual(c.last().easyExit.rearBlock, true);
   await waitFor(() => t.b.car(), 'the fake car writes its state');
   t.b.setCar({ beltRL: 1 });
-  await sleep(300);
+  await waitFor(() => /signal belt rear-left 1 \(buckled\)/.test(t.b.decisionLog()), 'the rear-left belt heard', 3000);
   t.b.setCar({ cond: COND_ENDING });
-  await sleep(240);
+  await waitFor(() => /switched off while standing, the rear-left belt buckled/.test(t.b.decisionLog()), 'the switch-off handled', 3000);
   t.b.setCar({ cond: COND_RESIDING });
   await waitFor(() => c.last().easyExit.status === 'blocked', 'blocked', 5000);
   assert.strictEqual(c.last().easyExit.detail, 'rear passenger');
@@ -686,9 +716,12 @@ test('easy exit: a rear-left belt buckled during the drive then unbuckled is per
   await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
   await waitFor(() => t.b.car(), 'the fake car writes its state');
   t.b.setCar({ beltRL: 1 });
-  await sleep(300);
+  await waitFor(() => /signal belt rear-left 1 \(buckled\)/.test(t.b.decisionLog()), 'the rear-left belt buckle heard', 3000);
   t.b.setCar({ beltRL: 0 });
-  await sleep(300);
+  await waitFor(() => {
+    const log = t.b.decisionLog();
+    return log.lastIndexOf('signal belt rear-left 0 (unbuckled)') > log.indexOf('signal belt rear-left 1 (buckled)');
+  }, 'the rear-left belt unbuckle heard', 3000);
   const saved = () => { try { return JSON.parse(fs.readFileSync(t.b.eeState, 'utf8')); } catch (e) { return {}; } };
   await waitFor(() => saved().rearBelt === true, 'the memory saved');
   await t.b.stop();
@@ -696,10 +729,10 @@ test('easy exit: a rear-left belt buckled during the drive then unbuckled is per
   await t.b.start();
   c = t.client();
   await waitFor(() => c.last() && c.last().easyExit.status === 'ready', 'ready after the restart');
-  await sleep(500);
+  await sleep(500);   // negative: a restart while the car is on does not clear the rear-belt memory
   assert.strictEqual(saved().rearBelt, true, 'a restart while the car is on does not clear it');
   t.b.setCar({ cond: COND_ENDING });
-  await sleep(240);
+  await waitFor(() => /switched off while standing, the rear-left belt .*blocked, no exit/.test(t.b.decisionLog()), 'the switch-off handled', 3000);
   t.b.setCar({ cond: COND_RESIDING });
   await waitFor(() => c.last().easyExit.status === 'blocked', 'blocked', 5000);
   assert.strictEqual(c.last().easyExit.detail, 'rear passenger');
@@ -768,16 +801,17 @@ test('easy exit: out, the backend restarts: Out restored, nothing moves; the nex
   await t.b.start();
   c = t.client();
   await waitFor(() => c.last() && c.last().easyExit.status === 'out', 'out after the restart');
-  await sleep(1500);
+  await sleep(1500);   // negative: the restart moves nothing
   assert.deepStrictEqual(t.b.car().jobs, [], 'nothing moved after the restart');
   assert.strictEqual(c.last().easyExit.status, 'out');
   assert.ok(Math.abs(t.b.car().seat.SLV - out) <= 2, 'still out');
+  const mark = t.b.logMark();
   t.b.setCar({ beltDR: 0 });
-  await sleep(500);
+  await t.b.heard(mark, 'signal belt driver 0 (unbuckled)', 'the driver belt unbuckle heard');
   t.b.setCar({ beltDR: 1 });
   await waitFor(() => c.states().some((s) => s.easyExit.status === 'returning'), 'returning', 5000);
   await waitFor(() => c.last().easyExit.status === 'ready', 'ready again', 10000);
-  await sleep(300);
+  await t.b.stopped('the seat stopped');
   assert.ok(Math.abs(t.b.car().seat.SLV - sat) <= 10, 'back: ' + sat + ' -> ' + t.b.car().seat.SLV);
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(t.b.eeState, 'utf8')), { automatic: true }, 'the positions cleared');
 });
@@ -877,11 +911,14 @@ test('easy exit passenger: enabled alone runs the helper, unbuckling while occup
   assert.strictEqual(saved.enabled, false);
   assert.deepStrictEqual(saved.passenger, { enabled: true, exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null });
   t.b.setCar({ beltPS: 1, occPS: 3 });
-  await sleep(250);
+  await waitFor(() => {
+    const log = t.b.decisionLog();
+    return /signal belt passenger 1 \(buckled\)/.test(log) && /signal passenger occupancy 3/.test(log);
+  }, 'the passenger buckled and occupied heard', 3000);
   const driverBefore = t.b.car().seat.SLV, psBefore = t.b.car().passengerSeat.SLV;
   t.b.setCar({ beltPS: 0 });
   await waitFor(() => c.last().easyExit.passenger.status === 'out', 'passenger out', 10000);
-  await sleep(250);
+  await t.b.stopped('the passenger seat stopped');
   const out = t.b.car().passengerSeat.SLV;
   assert.ok(Math.abs(out - (psBefore - 200)) <= 10, 'passenger fore-aft ' + psBefore + ' -> ' + out);
   assert.strictEqual(t.b.car().seat.SLV, driverBefore, 'the driver seat did not move');
@@ -890,19 +927,22 @@ test('easy exit passenger: enabled alone runs the helper, unbuckling while occup
   assert.strictEqual(st.passenger.sitting.SLV, psBefore);
   assert.ok(st.passenger.out && st.passenger.out.SLV <= out + 2, 'passenger out persisted');
   assert.strictEqual(st.sitting, undefined, 'no driver state');
+  let mark = t.b.logMark();
   t.b.setCar({ doorPS: 1 });
-  await sleep(150);
+  await t.b.heard(mark, 'signal door passenger open', 'the passenger door open heard');
   t.b.setCar({ beltPS: 1 });
-  await sleep(300);
+  await sleep(300);   // negative: a buckle with the door open must not start a return
   assert.strictEqual(c.last().easyExit.passenger.status, 'out', 'door open at the buckle: no return');
+  mark = t.b.logMark();
   t.b.setCar({ doorPS: 0 });
-  await sleep(150);
+  await t.b.heard(mark, 'signal door passenger shut', 'the passenger door shut heard');
+  mark = t.b.logMark();
   t.b.setCar({ beltPS: 0 });
-  await sleep(150);
+  await t.b.heard(mark, 'signal belt passenger 0 (unbuckled)', 'the passenger belt unbuckle heard');
   t.b.setCar({ beltPS: 1 });
   await waitFor(() => c.states().some((s) => s.easyExit.passenger.status === 'returning'), 'passenger returning', 5000);
   await waitFor(() => c.last().easyExit.passenger.status === 'ready', 'passenger ready again', 10000);
-  await sleep(250);
+  await t.b.stopped('the passenger seat stopped');
   assert.ok(Math.abs(t.b.car().passengerSeat.SLV - psBefore) <= 10, 'passenger back: ' + psBefore + ' -> ' + t.b.car().passengerSeat.SLV);
   // nothing at all was sent to the driver's seat module 0x6D
   const reqs = t.b.requests();
@@ -931,8 +971,9 @@ test('easy exit: with the passenger off nothing at all goes to 0x6E, during a fu
   t.b.setCar({ cond: COND_ENDING });
   setTimeout(() => t.b.setCar({ cond: COND_RESIDING }), 240);
   await waitFor(() => c.last().easyExit.status === 'out', 'out', 10000);
+  const mark = t.b.logMark();
   t.b.setCar({ beltDR: 0 });
-  await sleep(300);
+  await t.b.heard(mark, 'signal belt driver 0 (unbuckled)', 'the driver belt unbuckle heard');
   t.b.setCar({ beltDR: 1 });
   await waitFor(() => c.states().some((s) => s.easyExit.status === 'returning'), 'returning', 5000);
   await waitFor(() => c.last().easyExit.status === 'ready', 'ready again', 10000);
@@ -953,7 +994,7 @@ test('easy exit passenger: saveExitPosition with seat passenger saves the passen
   await waitFor(() => t.b.car(), 'the fake car writes its state');
   const car = t.b.car();
   t.b.setCar({ beltPS: 0, occPS: 3 });
-  await sleep(300);
+  await waitFor(() => /signal passenger occupancy 3/.test(t.b.decisionLog()), 'the passenger occupancy heard', 3000);
   c.send({ cmd: 'saveExitPosition', id: 2, seat: 'passenger' });
   assert.deepStrictEqual(await c.reply(2), { ok: true, id: 2 });
   await waitFor(() => c.last().easyExit.passenger.exitPosition, 'passenger exit position in state');
@@ -979,6 +1020,7 @@ test('easy exit passenger: saveExitPosition with seat passenger saves the passen
 });
 
 test('easy exit passenger: a save answered after the passenger seat was switched off keeps it off (patch from settings now)', async (t) => {
+  t.b.carOpts = '';   // the car's real round trip: the switch-off below has to land while the position read is out
   await t.b.start();
   const c = t.client();
   await waitFor(() => c.states().length === 1, 'first state');
@@ -1031,10 +1073,13 @@ test('easy exit shadow: both seats move virtually, no motor byte reaches the hel
   await waitFor(() => t.b.car(), 'the fake car writes its state');
   const before = t.b.car();
   t.b.setCar({ beltDR: 1, beltPS: 1, occPS: 3 });
-  await sleep(250);
+  await waitFor(() => {
+    const log = t.b.decisionLog();
+    return /signal belt driver 1 \(buckled\)/.test(log) && /signal belt passenger 1 \(buckled\)/.test(log) && /signal passenger occupancy 3/.test(log);
+  }, 'both belts buckled and passenger occupied heard', 3000);
   t.b.setCar({ cond: COND_ENDING });
   setTimeout(() => t.b.setCar({ cond: COND_RESIDING }), 240);
-  await sleep(200);
+  await waitFor(() => c.last().easyExit.status === 'exiting', 'driver exiting', 5000);
   t.b.setCar({ beltPS: 0 });
   await waitFor(() => c.last().easyExit.status === 'out' && c.last().easyExit.passenger.status === 'out', 'both virtual out', 15000);
   await waitFor(() => fs.existsSync(t.b.eeShadowState), 'shadow state saved');
@@ -1051,7 +1096,7 @@ test('easy exit shadow: both seats move virtually, no motor byte reaches the hel
   await t.b.start();
   c = t.client();
   await waitFor(() => c.last() && c.last().easyExit.status === 'out' && c.last().easyExit.passenger.status === 'out', 'both out after restart');
-  await sleep(600);
+  await sleep(600);   // negative: the restart moves no real seat
   assert.deepStrictEqual([t.b.car().seat, t.b.car().passengerSeat], [before.seat, before.passengerSeat], 'still no real movement');
   assertShadowHelperLines(t.b.requests());
 });
@@ -1069,16 +1114,22 @@ test('easy exit: master off and Comfort on stop both seats and report the reason
   await waitFor(() => c.last().easyExit.status === 'ready' && c.last().easyExit.passenger.status === 'ready', 'both ready');
   await waitFor(() => t.b.car(), 'the fake car writes its state');
   t.b.setCar({ beltDR: 1, beltPS: 1, occPS: 3 });
-  await sleep(250);
+  await waitFor(() => {
+    const log = t.b.decisionLog();
+    return /signal belt driver 1 \(buckled\)/.test(log) && /signal belt passenger 1 \(buckled\)/.test(log) && /signal passenger occupancy 3/.test(log);
+  }, 'both belts buckled and passenger occupied heard', 3000);
   t.b.setCar({ cond: COND_ENDING }); setTimeout(() => t.b.setCar({ cond: COND_RESIDING }), 240);
-  await sleep(150);
+  await waitFor(() => c.last().easyExit.status === 'exiting', 'driver exiting', 6000);
   t.b.setCar({ beltPS: 0 });
   await waitFor(() => c.last().easyExit.status === 'exiting' && c.last().easyExit.passenger.status === 'exiting', 'both moving', 6000);
-  await sleep(700);   // the first position reads have come back: both sitting positions are saved
+  await waitFor(() => {
+    const car = t.b.car();
+    return car.jobs.some((j) => j.seat === 'driver' && j.dir !== 0) && car.jobs.some((j) => j.seat === 'passenger' && j.dir !== 0);
+  }, 'both seats moving on their first position read', 6000);
   c.send({ cmd: 'set', id: 4, feature: 'master', enabled: false });
   await c.reply(4);
   await waitFor(() => c.last().easyExit.status === 'master-off' && c.last().easyExit.passenger.status === 'master-off', 'both master-off', 6000);
-  await waitFor(() => (t.b.car().motors || []).length === 0, 'both seats stopped', 4000);
+  await t.b.stopped('both seats stopped', 4000);
   assert.deepStrictEqual(t.b.car().motors, [], 'both seats stopped');
   c.send({ cmd: 'set', id: 5, feature: 'master', enabled: true });
   await c.reply(5);
@@ -1113,8 +1164,8 @@ async function exitStarted(t, c) {
 
 // The seat has stopped part way: no motor runs, the last job a STOP, fore-aft between where it sat and its target.
 async function stoppedBetween(t, sat) {
-  await waitFor(() => t.b.car().motors.length === 0, 'the seat stops', 3000);
-  await sleep(400);
+  await t.b.stopped('the seat stops');
+  await sleep(400);   // negative: the seat stays stopped after it stops
   const car = t.b.car();
   assert.deepStrictEqual(car.motors, [], 'no motor runs');
   assert.strictEqual(car.jobs[car.jobs.length - 1].dir, 0, 'the last job is a STOP');
@@ -1135,7 +1186,7 @@ test('easy exit: Comfort\'s easy exit on (or its data file missing while Comfort
   assert.strictEqual(c.last().easyExit.enabled, false);
   assert.deepStrictEqual(t.b.helperPids('start', t.b.carLog), [], 'no car helper');
   t.b.comfort('{"settings":');   // not JSON: counts as on (Comfort reads it so too)
-  await sleep(300);
+  await sleep(300);   // negative: a broken Comfort data file does not turn Comfort's easy exit off
   assert.strictEqual(c.last().easyExit.status, 'comfort');
   t.b.comfort(COMFORT_OFF);
   await waitFor(() => c.last().easyExit.status === 'off', 'off once Comfort\'s is off');
@@ -1160,7 +1211,7 @@ test('easy exit: Comfort changed while the master switch is off is read afresh w
   await c.reply(2);
   await waitFor(() => c.last().easyExit.status === 'master-off', 'master off');
   t.b.comfort(COMFORT_OFF);
-  await sleep(300);
+  await sleep(300);   // negative: the status stays master-off while the master is off
   assert.strictEqual(c.last().easyExit.status, 'master-off');
   c.send({ cmd: 'set', id: 3, feature: 'master', enabled: true });
   await c.reply(3);
@@ -1170,7 +1221,7 @@ test('easy exit: Comfort changed while the master switch is off is read afresh w
   await c.reply(4);
   await waitFor(() => c.last().easyExit.status === 'master-off', 'master off again');
   t.b.comfort(COMFORT_ON);
-  await sleep(300);
+  await sleep(300);   // deliberate: let the poll see Comfort's change while the master is off; master on reads it afresh
   c.send({ cmd: 'set', id: 5, feature: 'master', enabled: true });
   await c.reply(5);
   await waitFor(() => c.last().easyExit.status === 'comfort', 'comfort after master on', 5000);
@@ -1200,11 +1251,12 @@ test('easy exit: Comfort\'s easy exit switched on while ours moves the seat: it 
   t.b.comfort(COMFORT_OFF);
   await waitFor(() => c.last().easyExit.status === 'out', 'out again (the sitting position kept)', 5000);
   assert.ok(Math.abs(t.b.car().seat.SLV - between) <= 2, 'nothing moved');
+  const mark = t.b.logMark();
   t.b.setCar({ beltDR: 0 });
-  await sleep(500);
+  await t.b.heard(mark, 'signal belt driver 0 (unbuckled)', 'the driver belt unbuckle heard');
   t.b.setCar({ beltDR: 1 });
   await waitFor(() => c.last().easyExit.status === 'ready', 'returned', 10000);
-  await sleep(300);
+  await t.b.stopped('the seat stopped');
   assert.ok(Math.abs(t.b.car().seat.SLV - sat) <= 10, 'back where the driver sat: ' + sat + ' -> ' + t.b.car().seat.SLV);
 });
 
@@ -1267,7 +1319,7 @@ test('easy exit shadow: a full exit and return run the core (exiting, out, retur
   const before = t.b.car().seat;
   shadowSwitchOff(t);
   await waitFor(() => c.last().easyExit.status === 'exiting', 'exiting', 5000);
-  await sleep(400);
+  await sleep(400);   // negative: no move entries are written to the log while the move is buffered
   assert.ok(!/status exiting/.test(t.b.decisionLog()), 'entries are buffered during the move');
   await waitFor(() => c.last().easyExit.status === 'out', 'out', 10000);
   assert.ok(!fs.existsSync(t.b.eeState), 'shadow mode never writes the real easy-exit.json');
@@ -1276,12 +1328,13 @@ test('easy exit shadow: a full exit and return run the core (exiting, out, retur
   assert.ok(st.core && st.core.sitting && st.core.out, 'core state saved with the offset: ' + JSON.stringify(st));
   assert.ok(Math.abs(st.offset.SLV + 200) <= 10, 'virtual offset back 200: ' + st.offset.SLV);
   await waitFor(() => /move exit end/.test(t.b.decisionLog()), 'the exit log flushed');
+  const mark = t.b.logMark();
   t.b.setCar({ beltDR: 0 });
-  await sleep(400);
+  await t.b.heard(mark, 'signal belt driver 0 (unbuckled)', 'the driver belt unbuckle heard');
   t.b.setCar({ beltDR: 1 });
   await waitFor(() => c.states().some((s) => s.easyExit.status === 'returning'), 'returning', 5000);
   await waitFor(() => c.last().easyExit.status === 'ready', 'ready again', 10000);
-  await sleep(300);
+  await sleep(300);   // negative: the fake seat never moved (the return was virtual)
   assert.deepStrictEqual(t.b.car().seat, before, 'the fake seat never moved');
   assertShadowHelperLines(t.b.requests());
   const seen = c.states().map((s) => s.easyExit.status).filter((x, i, a) => x !== a[i - 1]);
@@ -1322,7 +1375,7 @@ test('easy exit shadow: switching the driver off mid-move still lets its finishi
   await waitFor(() => t.b.car(), 'the fake car writes its state');
   shadowSwitchOff(t);
   await waitFor(() => c.last().easyExit.status === 'exiting', 'exiting', 5000);
-  await sleep(500);
+  await waitFor(() => t.b.requests().filter((l) => /f26d22/i.test(l)).length >= 2, 'the driver move has started', 5000);
   const before = t.b.requests().length;
   c.send({ cmd: 'set', id: 2, feature: 'easyExit', enabled: false });
   assert.deepStrictEqual(await c.reply(2), { ok: true, id: 2 });
@@ -1345,10 +1398,13 @@ test('easy exit shadow: switching the passenger off mid-move still lets its fini
   await waitFor(() => c.last().easyExit.passenger.status === 'ready', 'passenger ready');
   await waitFor(() => t.b.car(), 'the fake car writes its state');
   t.b.setCar({ beltPS: 1, occPS: 3 });
-  await sleep(250);
+  await waitFor(() => {
+    const log = t.b.decisionLog();
+    return /signal belt passenger 1 \(buckled\)/.test(log) && /signal passenger occupancy 3/.test(log);
+  }, 'the passenger buckled and occupied heard', 3000);
   t.b.setCar({ beltPS: 0 });
   await waitFor(() => c.last().easyExit.passenger.status === 'exiting', 'passenger exiting', 5000);
-  await sleep(500);
+  await waitFor(() => t.b.requests().filter((l) => /f26e22/i.test(l)).length >= 2, 'the passenger move has started', 5000);
   const before = t.b.requests().length;
   c.send({ cmd: 'set', id: 2, feature: 'easyExit', passenger: { enabled: false } });
   assert.deepStrictEqual(await c.reply(2), { ok: true, id: 2 });
@@ -1374,7 +1430,7 @@ test('easy exit shadow: an interruption during the exit (switch-on) triggers a S
   const before = t.b.car().seat;
   shadowSwitchOff(t);
   await waitFor(() => c.last().easyExit.status === 'exiting', 'exiting', 5000);
-  await sleep(900);
+  await waitFor(() => t.b.requests().filter((l) => /f26d22/i.test(l)).length >= 2, 'the exit move has started', 5000);
   t.b.setCar({ cond: 0x08 });   // switched on during the exit: STOP, Out
   await waitFor(() => c.last().easyExit.status === 'out', 'out after the stop', 5000);
   await waitFor(() => /STOP/.test(t.b.decisionLog()), 'the STOP logged', 3000);
@@ -1469,7 +1525,7 @@ test('easy exit: switching shadow off and on keeps the state files separate; a v
   c.send({ cmd: 'set', id: 4, feature: 'easyExit', enabled: true });
   await c.reply(4);
   await waitFor(() => c.last().easyExit.status === 'ready', 'real mode ready, not out');
-  await sleep(400);
+  await sleep(400);   // negative: real mode stays ready and moves nothing
   assert.strictEqual(c.last().easyExit.status, 'ready');
   assert.deepStrictEqual(t.b.car().seat, before, 'no real move');
   assert.deepStrictEqual(t.b.car().jobs, [], 'no real motor job');
@@ -1487,7 +1543,7 @@ test('easy exit: switching shadow off and on keeps the state files separate; a v
   c.send({ cmd: 'set', id: 7, feature: 'easyExit', enabled: true });
   await c.reply(7);
   await waitFor(() => c.last().easyExit.status === 'ready', 'shadow mode ready, not out from real state');
-  await sleep(400);
+  await sleep(400);   // negative: shadow mode ignores the real saved state (stays ready, moves nothing)
   assert.strictEqual(c.last().easyExit.status, 'ready');
   assert.strictEqual(fs.readFileSync(t.b.eeState, 'utf8'), real, 'real state still untouched');
   assert.deepStrictEqual(t.b.car().seat, before, 'still no real move');
@@ -1513,15 +1569,16 @@ test('easy exit shadow: a restart while virtually out restores Out from the shad
   await t.b.start();
   c = t.client();
   await waitFor(() => c.last() && c.last().easyExit.status === 'out', 'out after the restart');
-  await sleep(800);
+  await sleep(800);   // negative: the restart moves no real seat
   assert.deepStrictEqual(t.b.car().seat, before, 'no real movement after the restart');
   assert.ok(!fs.existsSync(t.b.eeState), 'still never the real state file');
+  const mark = t.b.logMark();
   t.b.setCar({ beltDR: 0 });
-  await sleep(400);
+  await t.b.heard(mark, 'signal belt driver 0 (unbuckled)', 'the driver belt unbuckle heard');
   t.b.setCar({ beltDR: 1 });
   await waitFor(() => c.states().some((s) => s.easyExit.status === 'returning'), 'returning', 5000);
   await waitFor(() => c.last().easyExit.status === 'ready', 'returned', 10000);
-  await sleep(300);
+  await sleep(300);   // negative: the virtual return moves no real seat
   assert.deepStrictEqual(t.b.car().seat, before, 'the return moved only the virtual seat');
   assertShadowHelperLines(t.b.requests());
   const log = t.b.decisionLog();
@@ -1545,7 +1602,7 @@ test('easy exit live: the decision log records the same entries (mode live, posi
   t.b.setCar({ cond: COND_ENDING });
   setTimeout(() => t.b.setCar({ cond: COND_RESIDING }), 240);
   await waitFor(() => c.last().easyExit.status === 'exiting', 'exiting', 5000);
-  await sleep(400);
+  await sleep(400);   // negative: no move entries are written to the log while the live move is buffered
   assert.ok(!/status exiting/.test(t.b.decisionLog()), 'entries are buffered during a live move');
   await waitFor(() => c.last().easyExit.status === 'out', 'out', 10000);
   await waitFor(() => /move exit end/.test(t.b.decisionLog()), 'the live move log flushed');
@@ -1575,7 +1632,7 @@ test('easy exit live: a decision logger whose every method throws does not stop 
     const proc = fakeProc(dir, 'hook');
     const b = new Backend({ dir: dir, proc: proc });
     b.mode('ok');
-    b.carOpts = JSON.stringify({ rates: { SLV: [20, 20] } });
+    b.carOpts = carOpts({ rates: { SLV: [20, 20] } });
     const clients = [];
     try {
       if (throwing) b.nodeArgs = ['-e', preload];
@@ -1594,8 +1651,8 @@ test('easy exit live: a decision logger whose every method throws does not stop 
       await waitFor(() => b.car().seat.SLV < sat - 30, 'the seat moves', 6000);
       b.setCar({ cond: 0x08 });   // switch-on during the exit: an urgent STOP
       await waitFor(() => c.last().easyExit.status === 'out', 'out after the stop', 6000);
-      await waitFor(() => b.car().motors.length === 0, 'the seat stops', 3000);
-      await sleep(300);
+      await b.stopped('the seat stops');
+      await sleep(300);   // negative: the seat stays stopped after the STOP
       const car = b.car();
       return { status: c.last().easyExit.status, seat: car.seat.SLV, last: car.jobs[car.jobs.length - 1],
         motors: car.motors, requests: b.requests() };
@@ -1639,22 +1696,27 @@ test('easy exit: the helper dying mid-exit and mid-return gives the same status 
       await waitFor(() => c.last() && c.last().easyExit.status === 'ready', 'ready ' + mode + ' ' + phase, 8000);
       await waitFor(() => b.car(), 'the fake car writes its state');
       b.setCar({ beltDR: 1 });
+      let moveReqMark = b.requests().length;
       b.setCar({ cond: COND_ENDING });
       setTimeout(() => b.setCar({ cond: COND_RESIDING }), 240);
       if (phase === 'return') {
         await waitFor(() => c.last().easyExit.status === 'out', 'out for return ' + mode, 10000);
+        const mark = b.logMark();
         b.setCar({ beltDR: 0 });
-        await sleep(400);
+        await b.heard(mark, 'signal belt driver 0 (unbuckled)', 'the driver belt unbuckle heard ' + mode, 4000);
+        moveReqMark = b.requests().length;
         b.setCar({ beltDR: 1 });
         await waitFor(() => c.last().easyExit.status === 'returning', 'returning ' + mode, 5000);
       } else {
         await waitFor(() => c.last().easyExit.status === 'exiting', 'exiting ' + mode, 5000);
       }
-      await sleep(300);
+      // a second position read: the move is under way (in shadow mode no motor job reaches the helper to wait for)
+      await waitFor(() => b.requests().slice(moveReqMark).filter((l) => /f26d22/i.test(l)).length >= 2,
+        'the move under way ' + phase + ' ' + mode, 5000);
       const pids = b.helperPids('start', b.carLog);
       process.kill(pids[pids.length - 1], 'SIGKILL');
       await waitFor(() => b.helperPids('start', b.carLog).length > pids.length, 'helper restart ' + mode, 5000);
-      await sleep(600);
+      await sleep(600);   // negative: the helper restart does not add statuses (the core stays in exiting/returning)
       const seq = [];
       c.states().map((s) => s.easyExit.status).forEach((s) => {
         if (!seq.length || seq[seq.length - 1] !== s) seq.push(s);
@@ -1702,12 +1764,13 @@ test('easy exit shadow: real seat movement still shows through the offset; saveE
   t.b.driveTo('SLV', movedTo);
   await waitFor(() => Math.abs(t.b.car().seat.SLV - movedTo) <= 1, 'the real seat moved', 4000);
   const realNow = t.b.car().seat;
+  const mark = t.b.logMark();
   t.b.setCar({ beltDR: 0 });
-  await sleep(400);
+  await t.b.heard(mark, 'signal belt driver 0 (unbuckled)', 'the driver belt unbuckle heard');
   t.b.setCar({ beltDR: 1 });
   await waitFor(() => c.states().some((s) => s.easyExit.status === 'returning'), 'returning', 5000);
   await waitFor(() => c.last().easyExit.status === 'ready', 'ready', 10000);
-  await sleep(300);
+  await sleep(300);   // negative: the virtual return does not move the real seat
   const car = t.b.car();
   assert.ok(Math.abs(car.seat.SLV - realNow.SLV) <= 2, 'real seat stayed where it was moved: ' + realNow.SLV + ' -> ' + car.seat.SLV);
   const log = t.b.decisionLog();
@@ -1723,8 +1786,9 @@ test('easy exit shadow: real seat movement still shows through the offset; saveE
     JSON.stringify(afterReturn.offset));
   assert.ok(!afterReturn.core.sitting, 'no sitting position after the return');
   // the next exit starts from the real seat (where it was actually moved to)
+  const onMark = t.b.logMark();
   t.b.setCar({ cond: 0x0a });
-  await sleep(250);
+  await t.b.heard(onMark, 'signal condition 10 (driving)', 'the car switched on');
   t.b.setCar({ cond: COND_ENDING });
   setTimeout(() => t.b.setCar({ cond: COND_RESIDING }), 240);
   await waitFor(() => c.last().easyExit.status === 'out', 'the next exit is out', 10000);
@@ -1822,9 +1886,9 @@ test('easy exit decision log: changes only, never periodic signals; rotation at 
   await waitFor(() => c.states().length === 1, 'first state');
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
   await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
-  await sleep(500);
+  await sleep(500);   // negative: no periodic entries after the initial signals settle
   const log1 = t.b.decisionLog();
-  await sleep(900);
+  await sleep(900);   // negative: periodic gear/belt repeats add no log entries
   const log2 = t.b.decisionLog();
   assert.strictEqual(log2, log1, 'no periodic entries while the car repeats its signals');
   assert.ok((log1.match(/signal gear/g) || []).length <= 1, 'gear logged once: ' + log1);
@@ -2017,39 +2081,118 @@ test('easy exit shadow allowlist: only canonical sub lines and exact driver-seat
 function firstLine(e) { return String(e && e.message || e).split('\n')[0]; }
 function firstFive(list) { return list.slice(0, 5).join('; ') + (list.length > 5 ? '; and ' + (list.length - 5) + ' more' : ''); }
 
+// A worker is this file again with AUTOMATIONS_TEST_WORKER=<index into tests>: it runs that one test, prints what the
+// serial run prints for it, and ends with one RESULT line the parent takes off.
+const RESULT = '#result ';
+
 async function main() {
+  const worker = process.env.AUTOMATIONS_TEST_WORKER;
+  if (worker !== undefined) {
+    const r = await runOne(tests[+worker]);
+    process.stdout.write(RESULT + JSON.stringify(r) + '\n', () => process.exit(0));
+    return;
+  }
   const only = process.argv[2];
-  for (const tc of tests) {
-    if (only && tc.name.indexOf(only) < 0) continue;
-    const dir = tmpdir();
-    const proc = fakeProc(dir, 'hook');
-    const b = new Backend({ dir: dir, proc: proc });
-    b.mode('ok');
-    const clients = [];
-    const t = { dir: dir, proc: proc, b: b, client: () => { const c = new Client(b.sock); clients.push(c); return c; }, c: (c) => c };
-    let timer;
-    try {
-      await Promise.race([tc.fn(t), new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('test timed out')), tc.timeout || 15000); })]);
-      console.log('ok   ' + tc.name);
-      passed++;
-    } catch (e) {
-      console.log('FAIL ' + tc.name + '\n     ' + (e && e.stack || e).toString().split('\n').slice(0, 3).join('\n     '));
-      console.log('     backend log:\n' + b.out.split('\n').slice(-15).map((l) => '       ' + l).join('\n'));
-      failures.push(tc.name + ' [' + firstLine(e) + ']');
-    } finally {
-      clearTimeout(timer);
-      clients.forEach((c) => c.c.destroy());
-      if (b.p) {
-        if (b.p.exitCode === null && b.p.signalCode === null) b.p.kill('SIGKILL');
-        await b.exited;
-      }
-      b.helperPids('start').concat(b.helperPids('start', b.carLog)).forEach((pid) => { if (alive(pid)) process.kill(pid, 'SIGKILL'); });
-      rmrf(dir);
-    }
+  const picked = tests.map((tc, i) => i).filter((i) => !only || tests[i].name.indexOf(only) >= 0);
+  const w = workerCount(picked.length, 'test');   // test/jobs.js: 1 runs them one at a time, here
+  console.log('# process tests: ' + picked.length + ' tests, ' + w.n + (w.n === 1 ? ' worker, serial' : ' workers') + ' (' + w.why + ')');
+  if (w.n === 1) {
+    for (const i of picked) tally(await runOne(tests[i]));
+  } else {
+    await pool(picked, w.n);
   }
   // exit once it is written: a pipe on macOS is written asynchronously, and an exit right away can lose it
   process.stdout.write((failures.length ? 'FAILED' : 'PASSED') + ': ' + passed + ' passed, ' + failures.length + ' failed' +
     (failures.length ? ': ' + firstFive(failures) : '') + ' (node ' + process.version + ')\n', () => process.exit(failures.length ? 1 : 0));
+}
+
+function tally(r) { if (r.ok) passed++; else failures.push(r.failure); }
+
+// Runs the tests at these indexes n at a time, each in its own worker; a test's lines print together when it ends.
+// Last test first: the long easy exit tests are at the end of the file, and started late they would set the time.
+function pool(indexes, n) {
+  return new Promise((resolve) => {
+    const queue = indexes.slice().reverse();
+    let running = 0;
+    function next() {
+      if (!queue.length && !running) { resolve(); return; }
+      while (running < n && queue.length) start(queue.shift());
+    }
+    function start(i) {
+      running++;
+      const p = childProcess.spawn(process.execPath, [__filename],
+        { env: Object.assign({}, process.env, { AUTOMATIONS_TEST_WORKER: String(i) }), stdio: ['ignore', 'pipe', 'pipe'] });
+      let out = '';
+      let err = '';
+      p.stdout.setEncoding('utf8');
+      p.stderr.setEncoding('utf8');
+      p.stdout.on('data', (d) => { out += d; });
+      p.stderr.on('data', (d) => { err += d; });
+      let ended = false;
+      // once, on close or on a failed spawn (which may close too)
+      const end = (how) => {
+        if (ended) return;
+        ended = true;
+        running--;
+        const lines = out.split('\n');
+        let at = -1;
+        lines.forEach((l, k) => { if (l.indexOf(RESULT) === 0) at = k; });   // the last one: the worker's own
+        let r = null;
+        if (at >= 0) {
+          try { r = JSON.parse(lines[at].slice(RESULT.length)); } catch (e) { /* garbled: as if none */ }
+          lines.splice(at, 1);
+        }
+        const text = lines.join('\n').replace(/\n+$/, '');
+        if (text) console.log(text);
+        if (err && r) process.stderr.write(err);   // as the serial run lets it through; without a result it is below
+        if (!r) {
+          // the worker died without a result (a crash outside the test's own try, or no worker at all)
+          const why = 'worker ' + how + ' without a result';
+          console.log('FAIL ' + tests[i].name + '\n     ' + why + (err ? '\n     stderr:\n' +
+            err.split('\n').slice(-15).map((l) => '       ' + l).join('\n') : ''));
+          r = { ok: false, failure: tests[i].name + ' [' + why + ']' };
+        }
+        tally(r);
+        next();
+      };
+      p.on('error', (e) => end('failed to start (' + e.message + ')'));
+      p.on('close', (code, sig) => end('exited ' + (sig || code)));
+    }
+    next();
+  });
+}
+
+// Runs one test in this process and prints its lines; { ok, failure }.
+async function runOne(tc) {
+  const dir = tmpdir();
+  const proc = fakeProc(dir, 'hook');
+  const b = new Backend({ dir: dir, proc: proc });
+  b.mode('ok');
+  const clients = [];
+  const t = { dir: dir, proc: proc, b: b, client: () => { const c = new Client(b.sock); clients.push(c); return c; }, c: (c) => c };
+  let timer;
+  const began = Date.now();
+  const secs = () => ' (' + ((Date.now() - began) / 1000).toFixed(1) + ' s)';
+  let r;
+  try {
+    await Promise.race([tc.fn(t), new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('test timed out')), tc.timeout || 15000); })]);
+    console.log('ok   ' + tc.name + secs());
+    r = { ok: true };
+  } catch (e) {
+    console.log('FAIL ' + tc.name + secs() + '\n     ' + (e && e.stack || e).toString().split('\n').slice(0, 3).join('\n     '));
+    console.log('     backend log:\n' + b.out.split('\n').slice(-15).map((l) => '       ' + l).join('\n'));
+    r = { ok: false, failure: tc.name + ' [' + firstLine(e) + ']' };
+  } finally {
+    clearTimeout(timer);
+    clients.forEach((c) => c.c.destroy());
+    if (b.p) {
+      if (b.p.exitCode === null && b.p.signalCode === null) b.p.kill('SIGKILL');
+      await b.exited;
+    }
+    b.helperPids('start').concat(b.helperPids('start', b.carLog)).forEach((pid) => { if (alive(pid)) process.kill(pid, 'SIGKILL'); });
+    rmrf(dir);
+  }
+  return r;
 }
 
 // an error outside a test (its setup or cleanup) still ends the run on one FAILED line, with exit 1

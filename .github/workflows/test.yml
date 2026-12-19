@@ -42,7 +42,7 @@ jobs:
           - suite: process
             dir: tools/automations
             run: test/test.js
-            minutes: 12
+            minutes: 5
           - suite: app
             dir: apps/automations
             run: tools/test.js
