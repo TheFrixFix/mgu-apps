@@ -15,7 +15,7 @@ My own apps and tools for the car (BMW M440i, MGU head unit, iDrive 7, firmware 
 
 Research, car facts and the issue trackers stay in the workspace: `../car-docs/`, `../research/`, `../.scratch/steering-roller-remap/`.
 
-The roller remap was installed by hand once, for its first car test (visit 4), and removed the same day. It was then installed from the Store as below (visit 5). Easy exit for the driver's seat passed its parked motion test on the car with service 0.2.1 (visit 7). What 0.2.2 to 0.3.2 add (the rear belt memory, the seat switch signals, the passenger's seat, the return after a missed event) is tested off the car only.
+The roller remap was installed by hand once, for its first car test (visit 4), and removed the same day. It was then installed from the Store as below (visit 5). Easy exit for the driver's seat passed its parked motion test on the car with service 0.2.1 (visit 7). What 0.2.2 to 0.3.3 add (the rear belt memory, the seat switch signals, the passenger's seat, the return after a missed event, a driver-profile change cancelling the return) is tested off the car only.
 
 ## Installing from the mgu-store
 

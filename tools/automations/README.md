@@ -112,6 +112,12 @@ Disabled or leaving Out forget it, and a door stop during a return does not set 
 8's R, where the belts went silent and came back all 3 after a wake). A wall clock jump of at most 60 s within 5 s
 of a wake is the clock being corrected, not another sleep, so the readings heard since the wake are kept (D42). A
 restart or wake after the driver already buckled and switched on still moves nothing (D43).
+**0.3.3** (ticket 18; not yet tested on a car; works with app 0.3.0 and 0.3.1): a driver-profile change cancels
+the driver's return (D38). The exit saves the profile number heard at switch-off (`0x100b 0x8004`, persisted as
+`profile`); a known number (0-6, 10) heard later that differs drops the sitting position while Out, Disabled or
+Fault, and stops a running exit or return with no try again, whatever "Return even if the seat was moved" says.
+Changing back keeps the return cancelled. 14, 15, other values, no number heard and an older saved state without
+`profile` change nothing; the passenger seat is not affected. The subscription is optional.
 
 Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
 
@@ -554,7 +560,7 @@ visit 5 (2026-12-14, the roller remap). Easy exit (0.2.0) decided
 right in shadow mode on the car and moved the seat there and back, but stops on purpose came about 3 s late; 0.2.1
 fixes that and passed the parked motion test on the car (visit 7, 2026-12-15). 0.2.2 (the belt memory) and
 0.3.0 (the seat switch signal, the memory 1 fix, the passenger seat), 0.3.1 (both seats' switch signals acting
-per seat, memory 2) and 0.3.2 (the return after a missed event: a switch-on after a sleep, the door shut last, a
-belt through unknown) are tested off the car only.
+per seat, memory 2), 0.3.2 (the return after a missed event: a switch-on after a sleep, the door shut last, a
+belt through unknown) and 0.3.3 (a driver-profile change cancels the return) are tested off the car only.
 Shadow mode is still the default on a fresh install: real seat motion needs `easyExit.shadow` set to `false`; an
 update keeps the setting.
