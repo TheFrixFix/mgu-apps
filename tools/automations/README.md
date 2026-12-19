@@ -29,6 +29,7 @@ It also adds the passenger seat (`easyExit.passenger`, off by default).
 **0.3.2** (not yet tested on a car; app 0.3.1 shows its new hint, app 0.3.0 works with it): the driver's seat no longer stays Out when its return event was missed: a switch-on after a head-unit sleep, a buckle or switch-on with the door open, a buckle heard through unknown belt values.
 **0.3.3** (not yet tested on a car; works with app 0.3.0 and 0.3.1): a driver-profile change cancels the driver's return (`0x100b 0x8004`, an optional subscription; saved state key `profile`).
 **0.3.4** (not yet tested on a car; app 0.3.2 shows its hint, apps 0.3.0 and 0.3.1 show "Out"): Out gets the detail `buckle again` when nothing new will return the seat.
+**0.3.5** (comments only, no change in behaviour; works with the same apps as 0.3.4): code comments describe what each part does and point at the protocol doc.
 
 Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
 
