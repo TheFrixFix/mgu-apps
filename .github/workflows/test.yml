@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Every suite on the car's Node (8.16.2) for each push, and on a pull request a check that each part it changes has a
+# version above main's (docs/releasing.md). One job per suite, each with its own cap (about 3x its time on Node 8),
+# so a red run names its suite.
+#
+# The suites run in `docker run node:8.16.2-slim` rather than as a container job: the actions' own Node 20 doesn't
+# run on that image's glibc (Debian stretch), so actions/checkout runs on the runner and only the tests in the image.
+# The runners are x86_64, as the car is (a Mac's colima runs the image as arm64).
+#
+# A branch in this repo runs the suites on push, and its pull request shows those results; the pull_request event
+# adds the version check, and the suites only for a pull request from a fork (which has no push run here).
+name: test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  suite:
+    name: ${{ matrix.suite }} (Node 8.16.2)
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: core
+            dir: tools/automations
+            run: test/easy-exit/core-test.js
+            minutes: 5
+          - suite: random
+            dir: tools/automations
+            run: test/easy-exit/random-test.js
+            minutes: 15
+          - suite: process
+            dir: tools/automations
+            run: test/test.js
+            minutes: 12
+          - suite: app
+            dir: apps/automations
+            run: tools/test.js
+            minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: ${{ matrix.suite }} suite
+        timeout-minutes: ${{ matrix.minutes }}
+        run: >-
+          docker run --rm --init -v "$PWD/${{ matrix.dir }}":/work:ro -w /work node:8.16.2-slim
+          node ${{ matrix.run }}
+
+  versions:
+    name: versions ahead of main
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: bump.js tests
+        run: node scripts/test/bump-test.js
+      - name: bump.js --check
+        run: node scripts/bump.js --check
