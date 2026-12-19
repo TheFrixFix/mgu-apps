@@ -53,7 +53,16 @@
 // the remembered sitting position from the last return so the next exit takes the seat's real position; during an
 // exit whose sitting position has not been read yet the drop waits until that exit ends, so the exit's own sitting
 // position still uses it, and a press during a return never leaves it set. The passenger's byte 9 is only a press
-// (it stops the passenger seat) and never drops a remembered sitting position.
+// (it stops the passenger seat) and never drops a remembered sitting position. Ticket 18 (D38): a change of the
+// active driver profile number (0x100b 0x8004) between the start of the exit and the end of the return cancels the
+// return and forgets the driver's sitting position, whatever "Return even if the seat was moved" says; the number
+// heard when the exit starts is saved with the sitting position, the cancellation stays if the number changes back,
+// and the passenger seat is untouched. A change while a move of the driver's seat runs stops it (no retry, no Fault
+// count) and drops the sitting position once it has ended; a change with no move running drops it at once (Disabled
+// and Fault keep their phase: enable() and the switch-on fault clearing pick Idle when nothing is remembered). A
+// change also drops the last return remembered for drift. Numbers other than 0-6 and 10 (14 default, 15 none) are
+// not known and change nothing. A sleep, wake or helper restart forgets the number heard (null) until it is heard
+// again: an unheard number is not a change.
 // A failed move is tried again
 // at once, where it could start now (a stop heard while it was failing ends it instead); three in a row put it into
 // Fault until the next switch-on (D25). A rear-left belt (driver) or rear-right belt (passenger) heard buckled also
@@ -73,14 +82,17 @@
 // Ticket 20 (D39-D42): the driver's buckle or a non-remote switch-on with the driver's door not shut is remembered
 // (`doorWait`, status detail "returns when the door shuts"), and the return starts when the door is heard shut, if
 // the driver is still heard buckled or the car on and no remote start is heard active; a switch-off, a sleep, a
-// helper restart, the driver's seat switch or memory button held, easy exit Disabled or leaving Out forget it
+// helper restart, the driver's seat switch or memory button held, a driver profile change (D38), easy exit Disabled
+// or leaving Out forget it
 // (D40; not set by a door stop during a return, D21). The remote-start value survives a wake (the car does not send
 // it again) and only a heard "active" is a remote start (D39). A wall clock jump within WAKE_SETTLE_MS of a wake
 // is the clock being corrected, not a second sleep (D42). The driver's belt 0 -> unknown -> 1 within 30 s is a
 // buckle (D41, signals.js).
-// Persisted (D27, D15, D32): { automatic, rearBelt, sitting, out, passenger: { rearBelt, sitting, out } } when a seat's
-// exit finishes (or stops, or ends in Fault), and when a stopped return leaves the seat elsewhere (the new out
-// position); { automatic, rearBelt } / { automatic, passenger: { rearBelt } } when a seat's rear belt memory changes;
+// Persisted (D27, D15, D32, D38): { automatic, rearBelt, sitting, out, profile, passenger: { rearBelt, sitting, out } }
+// when a seat's exit finishes (or stops, or ends in Fault), and when a stopped return leaves the seat elsewhere (the
+// new out position); profile (driver only, with sitting) is the known driver profile number heard when the exit
+// started, absent when none was heard or it is unknown, and an older file without it restores null;
+// { automatic, rearBelt } / { automatic, passenger: { rearBelt } } when a seat's rear belt memory changes;
 // { automatic } (or null on a manual) when a return finishes or the sitting position is dropped; { automatic: true }
 // once, when gear P is first seen. Never during a move of either seat: a write asked for while one runs waits until
 // it has ended.
@@ -123,7 +135,7 @@ function validPosition(p) {
 }
 
 // One seat's machine state. Driver: the top level of the state; passenger: state.passenger.
-function freshSeat(sitting, out, rearBelt) {
+function freshSeat(sitting, out, rearBelt, profile) {
   return {
     phase: 'disabled',
     motion: null,
@@ -134,6 +146,8 @@ function freshSeat(sitting, out, rearBelt) {
     faultWhy: '',
     learned: {},          // speed and coast per axis and direction (lib/easy-exit/motion.js); kept while running
     sitting: sitting || null,  // where the person sat, kept from the exit until the return
+    profile: profile === undefined ? null : profile, // driver: the profile number saved with sitting (ticket 18)
+    profileDrop: false,   // driver: a profile change was heard during a move of this seat; drop sitting at its end
     returned: null,       // the last return that finished: { sitting, pos }; not persisted
     returnedDrop: false,  // memory 1 or 2 was heard during an exit: its `returned` is dropped once that exit ends
     out: out || null,     // where the exit left the seat
@@ -149,10 +163,11 @@ function freshSeat(sitting, out, rearBelt) {
 }
 
 // The saved state: { automatic: true } once gear P has been seen (D15), { rearBelt: true } while the driver's rear-left
-// belt is remembered (D32), plus { sitting, out } while Out; passenger: { rearBelt, sitting, out } nested. An older
-// file without rearBelt reads as not remembered; a missing or invalid passenger part restores nothing.
+// belt is remembered (D32), plus { sitting, out, profile } while Out (profile, D38, only with a valid driver sitting
+// position and a known number); passenger: { rearBelt, sitting, out } nested. An older file without rearBelt reads as
+// not remembered; an older file without profile reads as null; a missing or invalid passenger part restores nothing.
 function restored(saved) {
-  const r = { automatic: false, rearBelt: false, sitting: null, out: null,
+  const r = { automatic: false, rearBelt: false, sitting: null, out: null, profile: null,
     passenger: { rearBelt: false, sitting: null, out: null } };
   if (!saved || typeof saved !== 'object') return r;
   r.automatic = saved.automatic === true;
@@ -160,6 +175,7 @@ function restored(saved) {
   if (validPosition(saved.sitting) && saved.sitting.SLV !== undefined) {
     r.sitting = saved.sitting;
     r.out = validPosition(saved.out) ? saved.out : null;
+    r.profile = signals.knownProfile(saved.profile) ? saved.profile : null;
   }
   const p = saved.passenger;
   if (p && typeof p === 'object' && !Array.isArray(p)) {
@@ -191,7 +207,7 @@ function toSave(s) {
   const v = {};
   if (s.automatic) v.automatic = true;
   if (s.rearBelt) v.rearBelt = true;
-  if (s.sitting) { v.sitting = s.sitting; v.out = s.out; }
+  if (s.sitting) { v.sitting = s.sitting; v.out = s.out; if (s.profile !== null) v.profile = s.profile; }
   const p = s.passenger;
   const pv = {};
   if (p.rearBelt) pv.rearBelt = true;
@@ -216,8 +232,9 @@ function init(opts) {
     wokeAt: null,         // mono of the last wake (D42)
     automatic: saved.automatic,       // gear P has ever been seen: an automatic (D15)
     automaticSaved: saved.automatic,  // ... and that is on disk
+    lastProfile: null,                // the last known driver profile number heard (ticket 18); not persisted
     savePending: false                // a write asked for, held until no move runs (D27)
-  }, freshSeat(saved.sitting, saved.out, saved.rearBelt));
+  }, freshSeat(saved.sitting, saved.out, saved.rearBelt, saved.profile));
   s.passenger = freshSeat(saved.passenger.sitting, saved.passenger.out, saved.passenger.rearBelt);
   return s;
 }
@@ -426,6 +443,38 @@ function memoryHeld(s, ctx) {
   s.returnedDrop = false;
 }
 
+// Ticket 18 (D38): a change of the active driver profile number cancels the return and drops the driver's sitting
+// position, whatever "Return even if the seat was moved" says; the passenger seat is untouched. The number saved at
+// the exit's start is compared with the known number heard now: no saved number (or the same) behaves as before.
+// A change during a move of the driver's seat aborts it (unless already aborted, as by the door opening: the drop
+// still happens at its end); otherwise it drops the sitting position at once and saves. A change also drops the last
+// returned position remembered for drift. Numbers other than 0-6 and 10 are not known and change nothing.
+function profileCheck(s, ctx) {
+  const v = s.car.profile;
+  if (!signals.knownProfile(v)) return;
+  if (s.lastProfile !== null && v !== s.lastProfile && s.returned) {
+    ctx.log('profile changed: the remembered sitting position is dropped');
+    s.returned = null;
+    s.returnedDrop = false;
+  }
+  s.lastProfile = v;
+  if (s.profile === null || v === s.profile) return;
+  ctx.log('driver profile changed (' + s.profile + ' -> ' + v +
+    '): the return is cancelled, the sitting position is dropped');
+  if (s.motion) {
+    if (!s.motion.aborted) motion.abort(s.motion, s.link, seatCtx(s, 'driver', ctx), 'profile changed');
+    s.profileDrop = true;
+  } else {
+    forgetDoorWait(s, ctx, 'the profile change');
+    s.resume = false;
+    s.sitting = null;
+    s.out = null;
+    s.profile = null;
+    if (s.phase === 'out') s.phase = 'idle';
+    save(s);
+  }
+}
+
 // The standing check while a move runs (D13, D17): the exit stops when the car no longer stands; the return goes
 // on, but never rearward (motion.js holds the rearward fore-aft drive and STOPs it if it runs).
 function guard(s, ctx) {
@@ -551,6 +600,7 @@ function onLine(s, ctx, line) {
       if (saved) save(s);
     }
     if (msg.key === P.EV.seat && signals.memoryPressed(s.car)) memoryHeld(s, ctx);
+    if (msg.key === P.EV.profile) profileCheck(s, ctx);
     guard(s, ctx);
     edges.forEach((e) => onEdge(s, ctx, e));
     // by level too: the belt may go through unknown (no edge) and still be heard as exactly 0 or 1
@@ -601,7 +651,8 @@ function answers(s, ctx, list) {
       if (a.ok) {
         if (!optional) s.subsLeft = Math.max(0, s.subsLeft - 1);
       } else if (optional) {
-        ctx.log('subscribe ' + name + ': ' + a.why + ' (optional: the seat switch falls back to the positions)');
+        ctx.log('subscribe ' + name + ': ' + a.why + (name === 'profile'
+          ? ' (optional: a profile change is not seen)' : ' (optional: the seat switch falls back to the positions)'));
       } else {
         s.subError = 'subscribe ' + name + ': ' + a.why;
         ctx.log(s.subError);
@@ -718,6 +769,7 @@ function onEdge(s, ctx, e) {
   ctx.log('switched off while standing: exit');
   s.phase = 'exiting';
   s.exitTargets = targets;
+  s.profile = signals.knownProfile(s.car.profile) ? s.car.profile : null;
   startExit(s, 'driver', ctx);
 }
 
@@ -909,6 +961,8 @@ function dropSitting(s, seat, ctx) {
   const d = seatOf(s, seat);
   d.phase = 'idle';
   d.sitting = null;
+  d.profile = null;
+  d.profileDrop = false;
   d.out = null;
   d.pendingExit = false;
   d.buckleEdge = false;
@@ -942,6 +996,23 @@ function moveDone(s, d, seat, ctx, r) {
   const failed = !r.ok && !r.aborted;
   if (r.ok && !r.held.length && !r.notAt) d.failures = 0;
   if (failed) d.failures++;
+  // ticket 18 (D38): a driver profile change heard while this move ran ends it here: no retry, no movedOut, no
+  // Fault count for the aborted move, the sitting position dropped (Disabled and Fault keep their phase)
+  if (seat === 'driver' && d.profileDrop) {
+    d.profileDrop = false;
+    d.sitting = null;
+    d.out = null;
+    d.profile = null;
+    d.resume = false;
+    if (d.returnedDrop) {
+      d.returned = null;
+      d.returnedDrop = false;
+    }
+    if (d.phase === 'exiting' || d.phase === 'returning' || d.phase === 'out') d.phase = 'idle';
+    save(s);
+    ctx.log('stopped for the profile change: the sitting position is dropped');
+    return;
+  }
   if (moving === 'return') {
     if (d.phase !== 'returning') return;     // stopped (disabled): the sitting position is kept
     if (seat === 'passenger' && r.aborted && /passenger unbuckled/.test(r.why || '')) {
@@ -1056,8 +1127,9 @@ function moveDone(s, d, seat, ctx, r) {
   }
   if (d.phase !== 'exiting' && d.phase !== 'disabled') return;
   if (!d.sitting) {
-    // nothing moved: the sitting position was never read
+    // nothing moved: the sitting position was never read (nor is the profile number kept without it)
     if (d.phase === 'exiting') d.phase = 'idle';
+    d.profile = null;
     return;
   }
   if (d.phase === 'exiting') d.phase = 'out';

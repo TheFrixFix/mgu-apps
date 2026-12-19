@@ -19,6 +19,7 @@ const SUBS = [
   ['doors', '0x5530 1 1 1 0x8001'],         // doors: driver's door byte 2, passenger's byte 3 (1 open, 0 shut)
   ['remote', '0xb538 1 1 1 0x8016'],        // park functions: byte 5 = 2 while a remote start is active
   ['seat', '0xb512 1 1 1 0x8017 0x8015', true],   // driver's and passenger's seat switches: optional
+  ['profile', '0x100b 1 1 4 0x8004', true],  // the active driver profile number (car-tested at visit 7/8): optional
   ['gateway', '0xf8a6 128 1 1 0x8001'],     // TASU diagnostic gateway: the seat module's answers
 ];
 
@@ -32,6 +33,7 @@ const EV = {
   remote: '0xb538 0x8016',
   seat: '0xb512 0x8017',
   seatPS: '0xb512 0x8015',
+  profile: '0x100b 0x8004',
   gateway: '0xf8a6 0x8001',
 };
 
