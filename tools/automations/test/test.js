@@ -829,7 +829,7 @@ test('easy exit: "save current position" from the app stores the fake seat\'s fo
   assert.deepStrictEqual(t.b.car().jobs.filter((j) => j.dir !== 0), [], 'already there: no motor job');
 });
 
-// Passenger seat (ticket 17): the process seam, settings and shadow mode across both seats.
+// Passenger seat: the process seam, settings and shadow mode across both seats.
 const SEAT_TO = (car, seat) => (seat === 'passenger' ? car.passengerSeat : car.seat);
 
 test('easy exit passenger: nested settings load with the passenger off from a version-3 file and invalid parts fall back safely', async (t) => {
@@ -1089,7 +1089,7 @@ test('easy exit: master off and Comfort on stop both seats and report the reason
   await waitFor(() => c.last().easyExit.status === 'out' && c.last().easyExit.passenger.status === 'out', 'both out after comfort off', 5000);
 });
 
-// Comfort's easy exit (ticket 08, D9) and the master switch: the Disabled reasons.
+// Comfort's easy exit and the master switch: the Disabled reasons.
 const COMFORT_ON = { exit: { driver: { SLV: 32898, SHV: 32754, LNV: 32471, SNV: 32710 }, passenger: null }, settings: { easyExit: true } };
 const COMFORT_OFF = { exit: { driver: null, passenger: null }, settings: { easyExit: false } };
 

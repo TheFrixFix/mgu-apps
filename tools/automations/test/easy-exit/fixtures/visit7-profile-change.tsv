@@ -1,5 +1,5 @@
-# speed-capture v5, node v8.16.2, getters every 250 ms, read-only (workspace .scratch/visits/visit07.md, part P)
-# trimmed for easy exit's core tests (ticket 18, a driver profile change while Out): the ev lines of condition, gear, speed and parking brake, doors 0x8001 and the active driver profile 0x100b 0x8004; columns 1-4 (ms since the first line, kind, signal, raw hex), the decoded column dropped
+# speed-capture v5, node v8.16.2, getters every 250 ms, read-only (visit 7, part P)
+# trimmed for easy exit's core tests (a driver profile change while Out): the ev lines of condition, gear, speed and parking brake, doors 0x8001 and the active driver profile 0x100b 0x8004; columns 1-4 (ms since the first line, kind, signal, raw hex), the decoded column dropped
 # left out: no belts in this capture (not subscribed); the seat switch 0xb512 0x8017 (P1's rearward press and its memory 1 presses, which drop the sitting position by themselves) and the seat's coarse position 0xb512 0x800a
 # the car stood in P, on (driving), parking brake on, the driver in the seat and the doors shut throughout; easy exit was unticked, so the capture holds no exit: the tests restore Out from a saved state
 # timeline: profile 0 (the user) heard on subscribe ms 82; changed on the screen to 10 (guest) ms 117062, back to 0 ms 156041, to 10 ms 208048, back to 0 ms 238041; after each change the car moved the seat itself, 0.15-1.2 s after the number (0xb512 0x800a, left out)
