@@ -150,10 +150,10 @@ times against a simulated car (`test/easy-exit/`):
   module's own moves (a fold): `seatSwitch(axis, dir, t, ms)`, `driveTo(axis, to, t)`, which a job or STOP doesn't
   override while held, and once released a later job from us drives the seat again; the belts message (every
   200 ms, both front and both rear belts, passenger occupancy, CRC and alive counter as the car's), the doors (every
-  5 s and on change) and remote start (`set({ beltDR, beltPS, beltRL, beltRR, occPS, doorDR, doorPS, remoteStart,
-  seatDR, seatPS, seatFA, seatMem1 })`); both seat switch signals `0xb512 0x8017` (driver) and `0xb512 0x8015`
-  (passenger) on subscribe and on change (`set({ seatDR, seatPS })`: `[byteIndex, value]` pairs held in the
-  15-byte payload, bytes 10-14 `01`; `seatFA` / `seatMem1` stay aliases for byte 0 = `02` / byte 9 = `01`;
+  5 s and on change), remote start and the driver profile `0x100b 0x8004` (`set({ beltDR, beltPS, beltRL,
+  beltRR, occPS, doorDR, doorPS, remoteStart, seatDR, seatPS, seatFA, seatMem1, profile })`); both seat
+  switch signals `0xb512 0x8017` (driver) and `0xb512 0x8015` (passenger) on subscribe and on change
+  (`set({ seatDR, seatPS })`: `[byteIndex, value]` pairs held in the 15-byte payload, bytes 10-14 `01`; `seatFA` / `seatMem1` stay aliases for byte 0 = `02` / byte 9 = `01`;
   `quiet` keeps them from sending, `refuseSubs` / `silentSubs` make their subscription answer `error` / never
   answer), while
   `seatSwitch()` moves the seat without it so the position fallback tests stay fallback tests; `quiet` keeps
@@ -178,6 +178,8 @@ times against a simulated car (`test/easy-exit/`):
   `random-test-test.js` tests these;
 - `../fake-car-helper.js`: the same `SimCar` in real time behind stdin/stdout, as the process tests' helper; the
   test changes the car through `FAKE_CAR_CTL` and reads it back from `FAKE_CAR_STATE`.
+
+Adding a car signal touches the core, these tests and the protocol doc: [`docs/adding-a-car-signal.md`](../../docs/adding-a-car-signal.md) lists every place.
 
 ### Kept in step by hand
 
