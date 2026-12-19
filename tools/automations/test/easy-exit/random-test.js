@@ -29,10 +29,9 @@
 const MOTION = require('../../lib/easy-exit/motion').DEFAULTS;
 
 const assert = require('assert');
-const fs = require('fs');
-const os = require('os');
 const fork = require('child_process').fork;
 const Harness = require('./harness').Harness;
+const workerCount = require('../jobs').workerCount;
 const P = require('../../lib/easy-exit/protocol');
 const signals = require('../../lib/easy-exit/signals');
 
@@ -1180,29 +1179,6 @@ function runChunk(from, to, h) {
   return { totals: t, failure: null };
 }
 
-function inContainer() {
-  return fs.existsSync('/.dockerenv') || fs.existsSync('/run/.containerenv');
-}
-
-// How many workers, and why (workflow-improvement 02's rule).
-function workers(runs) {
-  const env = process.env.AUTOMATIONS_TEST_JOBS;
-  const cpus = os.cpus().length;
-  let n, why;
-  if (env !== undefined && env !== '') {
-    if (!/^\d+$/.test(env) || +env < 1) throw new Error('AUTOMATIONS_TEST_JOBS must be a whole number from 1: ' + env);
-    n = +env;
-    why = 'AUTOMATIONS_TEST_JOBS';
-  } else if (inContainer()) {
-    n = Math.min(6, cpus);
-    why = 'Docker: 6' + (cpus < 6 ? ', capped at its ' + cpus + ' CPUs' : '');
-  } else {
-    n = Math.max(1, cpus - 2);
-    why = 'this machine: ' + cpus + ' CPUs - 2';
-  }
-  if (n > runs) { n = Math.max(1, runs); why += ', at most one per run'; }
-  return { n: n, why: why };
-}
 
 // Runs seeds [first, first + runs) over n workers (1: here); done({ totals, failure, crash }).
 function schedule(first, runs, n, done) {
@@ -1271,7 +1247,7 @@ function main() {
   const first = +(pos[1] || 1);
   const tag = '(random, node ' + process.version + ')';
   let w;
-  try { w = workers(runs); } catch (e) { console.log('FAILED ' + tag + ': ' + e.message); process.exitCode = 2; return; }
+  try { w = workerCount(runs, 'run'); } catch (e) { console.log('FAILED ' + tag + ': ' + e.message); process.exitCode = 2; return; }
   console.log('# random-test: ' + w.n + (w.n === 1 ? ' worker, serial' : ' workers') + ' (' + w.why + ')');
   const started = Date.now();
   schedule(first, runs, w.n, (r) => {
