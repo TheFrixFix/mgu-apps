@@ -7,7 +7,8 @@
 // gateway, and every invariant is checked after every core step and at the end of the run. A failure prints its seed,
 // the script and the core's last log lines; the same seed replays it. Also the rear-left/rear-right belts and the
 // rear passenger block setting, the belt memories that clear only at a switch-on after the car was off, stops
-// arriving while a failed move is still ending, seat switch signal and passenger rules.
+// arriving while a failed move is still ending, seat switch signal and passenger rules, and driver profile changes
+// (0x100b 0x8004: the known numbers 0-6 and 10, and 14 and 15).
 //
 //   node test/easy-exit/random-test.js [runs] [first seed]       defaults: 2000 runs, seed 1: the gate before a PR
 //   node test/easy-exit/random-test.js --quick [runs] [first]    200 runs: coverage reported, not asserted
@@ -131,7 +132,7 @@ const INVARIANTS = [
     step(run, input, before, r) {
       if (!run.rearBlock) return;
       const now = run.h.t;
-      if (run.h.wallShift !== run.rlShift) { run.rlShift = run.h.wallShift; run.rlHeard = null; run.rrHeard = null; }
+      if (run.wakes !== run.rlShift) { run.rlShift = run.wakes; run.rlHeard = null; run.rrHeard = null; }
       const key = input.kind === 'line' ? (P.parseLine(input.line) || {}).key : null;
       if (key === P.EV.belt) {
         const b = P.bytes(input.line.split(/\s+/)[3]);
@@ -169,7 +170,7 @@ const INVARIANTS = [
     // it). With the block on it blocks that seat's exit start and retry, and it is cleared at nothing else.
     name: 'each rear belt memory blocks its seat and clears only at a switch-on after an off condition',
     step(run, input, before, r) {
-      if (run.h.wallShift !== run.rearWallShift) { run.rearWallShift = run.h.wallShift; run.rearCond = null; }
+      if (run.wakes !== run.rearWallShift) { run.rearWallShift = run.wakes; run.rearCond = null; }
       const msg = input.kind === 'line' ? P.parseLine(input.line) : null;
       if (msg && msg.type === 'ev') {
         const b = P.bytes(msg.hex);
@@ -300,8 +301,8 @@ const INVARIANTS = [
     // picks a random seat and any switch value (bytes 0-3 01/02, byte 9 01/02 for either seat).
     name: 'no motor job for a seat while its seat switch signal is heard held, or after its press until a new move starts',
     step(run, input, before, r) {
-      if (run.h.wallShift !== run.seatWallShift) {
-        run.seatWallShift = run.h.wallShift;
+      if (run.wakes !== run.seatWallShift) {
+        run.seatWallShift = run.wakes;
         run.seatHeld = { driver: null, passenger: null };
         run.seatMemDR = null;
       }
@@ -434,8 +435,8 @@ const INVARIANTS = [
     // buckle (return) since that passenger move started; a belt first heard or going unknown is no edge.
     name: 'the passenger moves only after its own heard unbuckling (exit) or new buckle (return), never with it off',
     step(run, input, before, r) {
-      if (run.h.wallShift !== run.psWallShift) {
-        run.psWallShift = run.h.wallShift;
+      if (run.wakes !== run.psWallShift) {
+        run.psWallShift = run.wakes;
         run.psPrevBelt = null;
         run.psUnbuckle = false;
         run.psBuckle = false;
@@ -650,11 +651,53 @@ const INVARIANTS = [
       });
     },
   },
+  {
+    // a known driver profile number (0-6, 10) heard while the driver's seat is Out, other than the known one heard
+    // when its exit started, drops the sitting position: the driver's seat leaves Out, and no motor job goes to it
+    // until a new exit starts (STOPs only). 14, 15 and any other number change nothing, nor does a change when the
+    // exit started with no known number. Heard: the last 0x100b 0x8004 message since the last head-unit sleep or
+    // helper start; checked against the raw lines.
+    name: 'a profile change while Out means no return move for the driver\'s seat',
+    step(run, input, before, r) {
+      if (run.wakes !== run.profileWallShift || input.kind === 'helper') {
+        run.profileWallShift = run.wakes;
+        run.profileHeard = null;
+      }
+      const b = seatState(before, 'driver'), a = seatState(r.state, 'driver');
+      const exitStarted = (b.phase !== 'exiting' && a.phase === 'exiting') ||
+        r.out.log.some((l) => /^switched off while standing: exit$/.test(l));
+      if (exitStarted) {
+        run.profileBlocked = false;
+        run.exitProfile = signals.knownProfile(run.profileHeard) ? run.profileHeard : null;
+      }
+      const msg = input.kind === 'line' ? P.parseLine(input.line) : null;
+      if (msg && msg.type === 'ev' && msg.key === P.EV.profile) {
+        const bytes = P.bytes(msg.hex);
+        if (bytes.length >= 1) {
+          const v = bytes[0];
+          if (b.phase === 'out' && !b.motion && run.exitProfile !== null && signals.knownProfile(v) && v !== run.exitProfile) {
+            run.profileBlocked = true;
+            run.profileDrops++;
+            assert.notStrictEqual(a.phase, 'out', 'still Out after the driver profile changed ' + run.exitProfile + ' -> ' + v);
+          } else if (b.phase === 'out' && !signals.knownProfile(v)) run.unknownProfilesOut++;
+          run.profileHeard = v;
+        }
+      }
+      if (!run.profileBlocked) return;
+      assert.ok(b.phase === 'returning' || a.phase !== 'returning', 'a driver return started after the profile change while Out');
+      r.out.helper.forEach((line) => {
+        const job = motorJobOf(line);
+        if (job && job.seat === 'driver') assert.strictEqual(job.dir, 0, 'a driver motor job after the profile change while Out: ' + line);
+      });
+    },
+  },
 ];
 const REAR_GRACE_MS = 500;
 const STOP_MS = 1000;
 const STOP_SILENT_MS = 4000;
 const DISABLED_GRACE_MS = 500;
+const WAKE_SETTLE_MS = 5000;        // core.js: a wall-clock jump this soon after a wake ...
+const CORRECTION_MAX_MS = 60000;    // ... and at most this long is the clock being corrected, not a sleep
 
 function crc3530(b) {
   let c = 0;
@@ -737,6 +780,8 @@ function makeRun(seed) {
   if (rand() < 0.3) driverExit.returnIfMoved = false;
   const exit = Object.assign({}, driverExit, { passenger: passengerExit });
   car.beltRL = rand() < 0.15 ? 1 : 0;
+  // the active driver profile number: heard from the start in most runs, unheard (null) until a change in some
+  car.profile = rand() < 0.7 ? pick([0, 1, 2, 10, 14]) : null;
   // in half the runs the car does not send the remote-start value again at a wake unless it changed (visit 8)
   const noWakeResend = rand() < 0.5 ? ['remote'] : [];
   const h = new Harness({ core: saved ? { saved: { automatic: true } } : undefined, settings: exit,
@@ -755,7 +800,7 @@ function makeRun(seed) {
       'door', 'door', 'doorPS', 'psSetting', 'psSetting',
       'remote', 'standby', 'quiet', 'sleep', 'wakeOff', 'settings', 'rear', 'rearRR', 'offRear',
       'rearMemory', 'rearRRMemory', 'seatSwitch', 'seatSignal', 'seatSignal', 'psSeatSwitch', 'fold', 'failing', 'rearReturn', 'master', 'comfort',
-      'failStop', 'failStop', 'doorIn', 'doorIn', 'beltGap', 'beltGap']);
+      'failStop', 'failStop', 'doorIn', 'doorIn', 'beltGap', 'beltGap', 'profile', 'profile']);
     let ev = null;
     if (kind === 'switchOff') ev = [[0, { cond: ENDING }], [240, { cond: RESIDING }]];
     else if (kind === 'switchOn') ev = [[0, { cond: READY }], [Math.round(between(100, 800)), { cond: DRIVING }]];
@@ -828,6 +873,7 @@ function makeRun(seed) {
       t += 300 + gap;
       continue;
     }
+    else if (kind === 'profile') ev = [[0, { profile: pick([0, 1, 2, 3, 4, 5, 6, 10, 14, 15]) }]];
     else if (kind === 'door') ev = [[0, { doorDR: pick([0, 1]) }]];
     else if (kind === 'doorPS') ev = [[0, { doorPS: pick([0, 1]) }]];
     else if (kind === 'psSetting') {
@@ -969,7 +1015,8 @@ function makeRun(seed) {
     memDropPending: false, gwOutstanding: null, gwOutstandingAt: 0,
     psPrevBelt: null, psWallShift: 0, psUnbuckle: false, psBuckle: false, psExits: 0, psReturns: 0,
     waitingExits: 0, buckleDuringExit: 0, unbuckleDuringReturn: 0, bothMoving: 0, psUnknownBelts: 0, quickStoppingBelts: 0,
-    doorWaits: 0, doorReturns: 0, zeroAt: null, lateBuckles: 0, buckleAgainDR: 0, buckleAgainPS: 0 };
+    doorWaits: 0, doorReturns: 0, zeroAt: null, lateBuckles: 0, buckleAgainDR: 0, buckleAgainPS: 0,
+    wallSeen: 0, wokeAt: null, wakes: 0, profileHeard: null, profileWallShift: 0, exitProfile: null, profileBlocked: false, profileDrops: 0, unknownProfilesOut: 0 };
   run.truth = () => {
     const c = h.car.c;
     // the manual-car rule: a car the backend has never seen in P stands on the speed alone
@@ -977,6 +1024,17 @@ function makeRun(seed) {
     return { standing: standing, remoteStart: c.remoteStart, cond: c.cond, gear: c.gear, speedKmh: c.speedKmh, brake: c.brake };
   };
   h.observe((hh, input, before, r) => {
+    // a head-unit sleep makes every reading stale (run.wakes counts them): the wall clock jumped against the
+    // monotonic one, unless the jump is at most CORRECTION_MAX_MS within WAKE_SETTLE_MS of the last wake, which the
+    // core takes for the clock being corrected and keeps its readings (core.js)
+    if (hh.wallShift !== run.wallSeen) {
+      const jump = hh.wallShift - run.wallSeen;
+      run.wallSeen = hh.wallShift;
+      if (run.wokeAt === null || hh.t - run.wokeAt > WAKE_SETTLE_MS || jump > CORRECTION_MAX_MS) {
+        run.wakes++;
+        run.wokeAt = hh.t;
+      }
+    }
     SEATS.forEach((seat) => {
       const b = seatState(before, seat), a = seatState(r.state, seat);
       if (MOVING.indexOf(b.phase) < 0 && MOVING.indexOf(a.phase) >= 0) {
@@ -1018,7 +1076,7 @@ const CHUNK = 10;   // seeds handed to a worker at a time
 const COUNTERS = ['exits', 'returns', 'rearStops', 'blocked', 'faults', 'rearReturns', 'disabledMoves', 'failingStops',
   'rearMemoryBlocks', 'seatPresses', 'bothMoving', 'waitingExits', 'buckleDuringExit', 'unbuckleDuringReturn', 'psExits',
   'psReturns', 'psUnknownBelts', 'quickStoppingBelts', 'doorWaits', 'doorReturns', 'lateBuckles', 'buckleAgainDR',
-  'buckleAgainPS'];
+  'buckleAgainPS', 'profileDrops', 'unknownProfilesOut'];
 
 function zero() { const t = {}; COUNTERS.forEach((k) => { t[k] = 0; }); return t; }
 function add(t, more) { COUNTERS.forEach((k) => { t[k] += more[k]; }); return t; }
@@ -1031,7 +1089,7 @@ function tally(t, run) {
   t.blocked += run.h.logs.filter((l) => /rear-(left|right) belt .*: blocked/.test(l)).length;
   ['faults', 'rearReturns', 'disabledMoves', 'failingStops', 'seatPresses', 'bothMoving', 'waitingExits', 'buckleDuringExit',
     'unbuckleDuringReturn', 'psExits', 'psReturns', 'psUnknownBelts', 'quickStoppingBelts', 'doorWaits', 'doorReturns',
-    'lateBuckles', 'buckleAgainDR', 'buckleAgainPS'].forEach((k) => { t[k] += run[k]; });
+    'lateBuckles', 'buckleAgainDR', 'buckleAgainPS', 'profileDrops', 'unknownProfilesOut'].forEach((k) => { t[k] += run[k]; });
 }
 
 // The runs must reach the cases that matter, or they prove little: what falls short of that, for this many runs.
@@ -1058,6 +1116,8 @@ function coverage(t, runs) {
     [t.lateBuckles > runs / 50, 'too few buckles through unknown belt values: ' + t.lateBuckles],
     [t.buckleAgainDR > runs / 100 && t.buckleAgainPS > runs / 100, 'too few buckle-again hints: ' + t.buckleAgainDR +
       ' driver, ' + t.buckleAgainPS + ' passenger'],
+    [t.profileDrops > runs / 50 && t.unknownProfilesOut > runs / 200, 'too few driver profile changes while Out: ' +
+      t.profileDrops + ' known, ' + t.unknownProfilesOut + ' not known'],
   ].filter((c) => !c[0]).map((c) => c[1]);
 }
 
@@ -1072,7 +1132,8 @@ function summary(t, runs, first) {
     t.psUnknownBelts + ' unknown passenger belts, ' + t.quickStoppingBelts + ' belt changes while stopping, ' +
     t.doorWaits + ' door-open triggers (' + t.doorReturns + ' returned at the door), ' + t.lateBuckles +
     ' buckles through unknown, ' + t.buckleAgainDR + ' driver and ' + t.buckleAgainPS +
-    ' passenger buckle-again hint steps, ' + t.faults + ' faults';
+    ' passenger buckle-again hint steps, ' + t.profileDrops + ' profile changes while Out (' + t.unknownProfilesOut +
+    ' not known), ' + t.faults + ' faults';
 }
 
 // The test hook: AUTOMATIONS_RANDOM_FAIL_SEEDS=7,12,crash:9
