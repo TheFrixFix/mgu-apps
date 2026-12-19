@@ -14,7 +14,7 @@ the exit even after unbuckling, a rear-left buckle during the exit stops the sea
 follows the belt heard buckled now; a rear-left belt not heard is no rear passenger); the
 driver's new buckle or switch-on, with the door shut, returns it (never a remote start), and the out state survives
 a restart. Both seats' own seat switch signals (`0xB512 0x8017` driver and `0xB512 0x8015` passenger: every switch,
-direction and the driver's memory buttons decoded; unreleased, on top of 0.3.0, **not yet tested on a car**) and
+direction and the driver's memory buttons decoded; 0.3.1, **not yet tested on a car**) and
 the position-based fallback stop that seat's running move as the seat switch (one seat's switch never touches the
 other); a switch heard held when a move of that seat would start starts nothing. A switch-on or losing standing
 stop the exit, the door opening stops the return, a rearward drive waits for the car to stand, and three failed moves in a row put it into Fault until the
@@ -90,7 +90,7 @@ so the next exit takes where the seat really is. It also adds the passenger seat
 (`easyExit.passenger`, off by default): its own exit on passenger unbuckling, return on a new buckle with the
 passenger door shut, per-seat saved state and rear-belt block, shared gateway link and shadow mode, app row and
 exit-position settings. App 0.3.0 needs it.
-**Unreleased** (on top of the released 0.3.0; not released; not tested on a car): the seat switch signals
+**0.3.1** (not yet tested on a car; app 0.3.0 works with it unchanged): the seat switch signals
 `0xB512 0x8017` (driver) and `0xB512 0x8015` (passenger) are decoded completely (same 15-byte layout: bytes 0-3
 fore-aft/height/backrest/tilt, byte 9 memory button `01`/`02` driver only; any non-zero byte 0-3 or 9 is held,
 bytes 4-8 alone unknown, bytes 10-14 ignored), with `seatHeld(car, seat)`, `memoryPressed(car)` and
@@ -516,8 +516,7 @@ Hand-installed once for the first car test (visit 4, 2026-12-13) and removed the
 visit 5 (2026-12-14, the roller remap). Easy exit (0.2.0) decided
 right in shadow mode on the car and moved the seat there and back, but stops on purpose came about 3 s late; 0.2.1
 fixes that and passed the parked motion test on the car (visit 7, 2026-12-15). 0.2.2 (the belt memory) and
-0.3.0 (the seat switch signal, the memory 1 fix, the passenger seat) are tested off the car only. Unreleased work
-on top of 0.3.0 (both seats' switch signals acting per seat, memory 2) is not released and is tested off the car
-only.
+0.3.0 (the seat switch signal, the memory 1 fix, the passenger seat) and 0.3.1 (both seats' switch signals acting
+per seat, memory 2) are tested off the car only.
 Shadow mode is still the default on a fresh install: real seat motion needs `easyExit.shadow` set to `false`; an
 update keeps the setting.
