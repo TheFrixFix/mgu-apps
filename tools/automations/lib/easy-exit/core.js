@@ -88,6 +88,9 @@
 // it again) and only a heard "active" is a remote start (D39). A wall clock jump within WAKE_SETTLE_MS of a wake
 // is the clock being corrected, not a second sleep (D42). The driver's belt 0 -> unknown -> 1 within 30 s is a
 // buckle (D41, signals.js).
+// Ticket 22 (D44): Out with no other detail while that seat's belt is heard 1, its door shut and the car standing
+// (the driver's also with the car on) publishes detail "buckle again": nothing new will return the seat (D43), and
+// unbuckling and buckling will. Only what is published: no write, no move; a tick drops it when gear P goes stale.
 // Persisted (D27, D15, D32, D38): { automatic, rearBelt, sitting, out, profile, passenger: { rearBelt, sitting, out } }
 // when a seat's exit finishes (or stops, or ends in Fault), and when a stopped return leaves the seat elsewhere (the
 // new out position); profile (driver only, with sitting) is the known driver profile number heard when the exit
@@ -118,6 +121,7 @@ const WAKE_JUMP_MS = 1000;
 const WAKE_SETTLE_MS = 5000;
 const CORRECTION_MAX_MS = 60000;
 const DOOR_WAIT = 'returns when the door shuts';
+const BUCKLE_AGAIN = 'buckle again';   // D44: Out, and unbuckling and buckling is the way back
 // An axis further than this from both where the exit left it and where the driver sat has been moved while out
 // (D14, D22): the seat switch, a memory recall or someone else. The fold returns exactly (car-docs/vehicle-signals.md)
 const MOVED_COUNTS = 10;
@@ -242,7 +246,7 @@ function init(opts) {
 function enabled(s, seat) { return seatSettings(s, seat).enabled === true && s.master && !s.comfort; }
 function linkReady(s) { return s.link.up && s.subsLeft === 0; }
 
-function status(s, seat) {
+function status(s, seat, now) {
   const d = seatOf(s, seat);
   if (s.comfort && s.master) return { status: 'comfort', detail: '' };
   if (!seatSettings(s, seat).enabled) return { status: 'off', detail: '' };
@@ -252,9 +256,23 @@ function status(s, seat) {
   if (d.blocked && d.phase === 'idle') return { status: 'blocked', detail: d.blocked };
   if (d.doorWait && d.phase === 'out') return { status: 'out', detail: DOOR_WAIT };
   if (d.blocked && d.phase === 'out') return { status: 'out', detail: d.blocked };
+  if (d.phase === 'out' && d.resume) return { status: 'out', detail: 'returns at the next standstill' };
+  if (outHint(s, seat, now)) return { status: 'out', detail: BUCKLE_AGAIN };
   // disabled while switched on: a stopped move ending (enable), where it stops
   const map = { idle: 'ready', exiting: 'exiting', out: 'out', returning: 'returning', disabled: 'out' };
-  return { status: map[d.phase], detail: d.phase === 'out' && d.resume ? 'returns at the next standstill' : '' };
+  return { status: map[d.phase], detail: '' };
+}
+
+// D44 (ticket 22): Out with no other detail and nothing new to return it (D43: our service restarted, or the unit
+// woke, after the buckle or switch-on): the seat's own belt heard as exactly 1, its own door heard shut, standing
+// (D7, D29), and for the driver the car on (a remote start doesn't hide it, D28); the passenger's has no car-on
+// condition (D34, D35). Called after the other details are ruled out. A level: it changes only what is published.
+function outHint(s, seat, now) {
+  const d = seatOf(s, seat);
+  if (d.phase !== 'out' || d.doorWait || d.blocked || d.resume) return false;
+  const belt = seat === 'passenger' ? s.car.beltPS : s.car.beltDR;
+  if (belt !== 1 || !signals.doorShut(s.car, seat) || !signals.standing(s.car, now, s.automatic)) return false;
+  return seat === 'passenger' || signals.switchedOn(s.car);
 }
 
 // The context handed to motion.js for one seat: shared clock and output, and the seat's own rearward check and
@@ -322,16 +340,18 @@ function step(prev, input) {
     s.savePending = false;
     s.automaticSaved = !!(out.persist && out.persist.automatic);
   }
-  out.status = status(s, 'driver');
-  out.passengerStatus = status(s, 'passenger');
+  out.status = status(s, 'driver', ctx.now);
+  out.passengerStatus = status(s, 'passenger', ctx.now);
   let w = linkLib.wakeAt(s.link);
   SEATS.forEach((seat) => {
     const d = seatOf(s, seat);
     if (d.motion) w = Math.min(w, motion.wakeAt(d.motion));
   });
-  // while a move runs, a tick when the gear heard last goes stale: standing is lost then without an event
+  // while a move runs, or the Out hint (D44) is shown, a tick when the gear heard last goes stale: standing is lost
+  // then without an event
   const stale = signals.staleAt(s.car, s.automatic);
-  if (anyMotion(s) && stale > input.mono) w = Math.min(w, stale);
+  const hint = out.status.detail === BUCKLE_AGAIN || out.passengerStatus.detail === BUCKLE_AGAIN;
+  if ((anyMotion(s) || hint) && stale > input.mono) w = Math.min(w, stale);
   out.wakeAt = w === Infinity ? null : w;
   return { state: s, out: out };
 }

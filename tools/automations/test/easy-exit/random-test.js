@@ -23,6 +23,7 @@ const MOTION = require('../../lib/easy-exit/motion').DEFAULTS;
 const assert = require('assert');
 const Harness = require('./harness').Harness;
 const P = require('../../lib/easy-exit/protocol');
+const signals = require('../../lib/easy-exit/signals');
 
 const READY = 0x08;
 const DRIVING = 0x0a;
@@ -609,6 +610,35 @@ const INVARIANTS = [
       else if (v !== null && v !== 3) run.zeroAt = null;
     },
   },
+  {
+    // D44 (ticket 22): the published detail 'buckle again' on status 'out' is shown exactly while that seat's
+    // conditions all hold: Out with no other detail (not off/master-off/comfort/fault, no door wait, rear-passenger
+    // block or waiting rearward rest), its own belt heard as exactly 1, its own door heard shut, standing; the
+    // driver's also with the car on (a remote start does not hide it), the passenger's with no car-on condition.
+    name: 'buckle again exactly when its conditions hold (D44)',
+    step(run, input, before, r) {
+      const car = r.state.car;
+      const now = input.mono;
+      const standing = signals.standing(car, now, r.state.automatic);
+      SEATS.forEach((seat) => {
+        const d = seatState(r.state, seat);
+        const st = seat === 'driver' ? r.out.status : r.out.passengerStatus;
+        const belt = seat === 'driver' ? car.beltDR : car.beltPS;
+        const door = seat === 'driver' ? car.doorDR : car.doorPS;
+        const carOn = seat === 'driver' ? (car.cond === READY || car.cond === DRIVING) : true;
+        const expected = st.status === 'out' && d.phase === 'out' && !d.doorWait && !d.blocked && !d.resume &&
+          belt === 1 && door === 'shut' && carOn && standing;
+        assert.strictEqual(st.detail === 'buckle again', expected, seat + ' at ' + now + ': status ' + st.status +
+          (st.detail ? ': ' + st.detail : '') + ', phase ' + d.phase + ', belt ' + belt + ', door ' + door +
+          ', cond ' + car.cond + ', remote ' + car.remoteStart + ', standing ' + standing + ', automatic ' +
+          r.state.automatic + ', doorWait ' + d.doorWait + ', blocked ' + JSON.stringify(d.blocked) + ', resume ' + d.resume);
+        if (st.detail === 'buckle again') {
+          if (seat === 'driver') run.buckleAgainDR++;
+          else run.buckleAgainPS++;
+        }
+      });
+    },
+  },
 ];
 const REAR_GRACE_MS = 500;
 const STOP_MS = 1000;
@@ -928,7 +958,7 @@ function makeRun(seed) {
     memDropPending: false, gwOutstanding: null, gwOutstandingAt: 0,
     psPrevBelt: null, psWallShift: 0, psUnbuckle: false, psBuckle: false, psExits: 0, psReturns: 0,
     waitingExits: 0, buckleDuringExit: 0, unbuckleDuringReturn: 0, bothMoving: 0, psUnknownBelts: 0, quickStoppingBelts: 0,
-    doorWaits: 0, doorReturns: 0, zeroAt: null, lateBuckles: 0 };
+    doorWaits: 0, doorReturns: 0, zeroAt: null, lateBuckles: 0, buckleAgainDR: 0, buckleAgainPS: 0 };
   run.truth = () => {
     const c = h.car.c;
     // D29: a car the backend has never seen in P stands on the speed alone
@@ -994,6 +1024,8 @@ function main() {
   let doorWaits = 0;
   let doorReturns = 0;
   let lateBuckles = 0;
+  let buckleAgainDR = 0;
+  let buckleAgainPS = 0;
   for (let seed = first; seed < first + runs; seed++) {
     let run = null;
     try {
@@ -1031,6 +1063,8 @@ function main() {
     doorWaits += run.doorWaits;
     doorReturns += run.doorReturns;
     lateBuckles += run.lateBuckles;
+    buckleAgainDR += run.buckleAgainDR;
+    buckleAgainPS += run.buckleAgainPS;
   }
   // the runs must reach the cases that matter, or they prove little
   assert.ok(exits > runs / 5 && returns > runs / 20, 'too few moves: ' + exits + ' exits, ' + returns + ' returns');
@@ -1052,6 +1086,8 @@ function main() {
   assert.ok(doorWaits > runs / 20 && doorReturns > runs / 50, 'too few door-open triggers: ' + doorWaits + ' remembered, ' +
     doorReturns + ' returned at the door');
   assert.ok(lateBuckles > runs / 50, 'too few buckles through unknown belt values: ' + lateBuckles);
+  assert.ok(buckleAgainDR > runs / 100 && buckleAgainPS > runs / 100, 'too few buckle-again hints: ' + buckleAgainDR +
+    ' driver, ' + buckleAgainPS + ' passenger');
   console.log('PASSED: ' + runs + ' random runs (seeds ' + first + '-' + (first + runs - 1) + '), ' + INVARIANTS.length +
     ' invariants, ' + exits + ' exits, ' + returns + ' returns, ' + psExits + ' passenger exits, ' + psReturns + ' passenger returns, ' +
     blocked + ' blocked (' + rearMemoryBlocks + ' by the remembered belt), ' + rearStops + ' stopped by a rear buckle, ' +
@@ -1060,8 +1096,9 @@ function main() {
     waitingExits + ' waiting passenger exits, ' + buckleDuringExit + ' buckles during an exit, ' +
     unbuckleDuringReturn + ' unbuckles during a return, ' + psUnknownBelts + ' unknown passenger belts, ' +
     quickStoppingBelts + ' belt changes while stopping, ' + doorWaits + ' door-open triggers (' + doorReturns +
-    ' returned at the door), ' + lateBuckles + ' buckles through unknown, ' + faults + ' faults, ' + ((Date.now() - started) / 1000).toFixed(1) +
-    ' s (random, node ' + process.version + ')');
+    ' returned at the door), ' + lateBuckles + ' buckles through unknown, ' + buckleAgainDR +
+    ' driver and ' + buckleAgainPS + ' passenger buckle-again hint steps, ' + faults + ' faults, ' +
+    ((Date.now() - started) / 1000).toFixed(1) + ' s (random, node ' + process.version + ')');
 }
 
 if (require.main === module) main();

@@ -219,7 +219,9 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
     a wake is the clock being corrected and keeps them, D42), the driver's return event with the door open
     remembered until the door shuts (`doorWait`, detail `returns when the door shuts`; then the driver still
     buckled or the car on and no remote start; forgotten at a switch-off, a wake, a helper restart, a seat switch or
-    memory press, Disabled or leaving Out, D40), the rear passenger block per seat (`blocked` at the switch-off for the
+    memory press, Disabled or leaving Out, D40), the Out hint (detail `buckle again`, D44: Out with no other
+    detail while that seat's belt is heard 1, its door shut and the car standing, the driver's also with the car on,
+    remote start or not; only published, no write or move; a tick drops it when gear P goes stale), the rear passenger block per seat (`blocked` at the switch-off for the
     driver / at the standing check for the passenger by its rear belt heard buckled now or remembered from during
     the drive, D32/D36; it persists per seat, clears only at a switch-on after the car was off, and blocks only the
     exit; a stop during the exit), the passenger's exit waiting for standing while unbuckled and occupied,
