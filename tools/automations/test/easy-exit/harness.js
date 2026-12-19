@@ -10,8 +10,14 @@
 //   h.replay(events)   car lines at their times, beside the simulated car: [{ t, line }] (loadRecording)
 //   h.sleep(t, ms, wakeAfter)  the head unit sleeps at t for ms of wall time: the car goes silent, the wall clock
 //                      jumps by ms (the monotonic one pauses), and wakeAfter ms later (default 1000) the car wakes
-//                      and sends its current values again (sim-car wake)
-//   h.run(t)           runs until time t
+//                      and sends its current values again (sim-car wake). The core sees a sleep only when the
+//                      wall clock jumps by MORE than WAKE_JUMP_MS (1000, core.js) against the monotonic one: a jump
+//                      of exactly 1000 ms is no sleep and gets no correction; use 1500 ms or more
+//   h.run(t)           runs until time t, and that includes what is scheduled AT t: to check the state before an
+//                      event at t, run to t - 1. A move's first motor job isn't in h.car.jobs right after its
+//                      trigger: the core asks for the extended session, reads the position, then sends the job,
+//                      each a UDS round trip (sim-car udsMs, 200), so the job lands ~500 ms later. Run on past
+//                      it, or schedule what depends on the job at a fixed later time
 //   h.settings(s)      a settings change now
 //   h.master(on)       the master switch now (the settings as they were)
 //   h.comfort(on)      Comfort's easy exit setting now (D9)
