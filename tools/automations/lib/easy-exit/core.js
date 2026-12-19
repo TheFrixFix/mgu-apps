@@ -69,7 +69,15 @@
 // stopped return's exit waiting unless a new buckle came after the unbuckling; unbuckling cancels the D17 waiting
 // rearward rest and exits once standing. An Automatic exit relative to an existing sitting position never drives
 // forward (`noForward`). A return from restored Out, a switch-on or a helper restart with the belt already buckled
-// still needs a new buckle edge.
+// still needs a new buckle edge (D43: also a wake after the driver buckled and switched on).
+// Ticket 20 (D39-D42): the driver's buckle or a non-remote switch-on with the driver's door not shut is remembered
+// (`doorWait`, status detail "returns when the door shuts"), and the return starts when the door is heard shut, if
+// the driver is still heard buckled or the car on and no remote start is heard active; a switch-off, a sleep, a
+// helper restart, the driver's seat switch or memory button held, easy exit Disabled or leaving Out forget it
+// (D40; not set by a door stop during a return, D21). The remote-start value survives a wake (the car does not send
+// it again) and only a heard "active" is a remote start (D39). A wall clock jump within WAKE_SETTLE_MS of a wake
+// is the clock being corrected, not a second sleep (D42). The driver's belt 0 -> unknown -> 1 within 30 s is a
+// buckle (D41, signals.js).
 // Persisted (D27, D15, D32): { automatic, rearBelt, sitting, out, passenger: { rearBelt, sitting, out } } when a seat's
 // exit finishes (or stops, or ends in Fault), and when a stopped return leaves the seat elsewhere (the new out
 // position); { automatic, rearBelt } / { automatic, passenger: { rearBelt } } when a seat's rear belt memory changes;
@@ -92,6 +100,12 @@ const DEFAULT_MOVE_BACK = 'medium';
 // unit sleeps (workspace car-docs/head-unit.md, "Clocks across a sleep"). A wall clock set by hand or by the car
 // looks the same; it only makes the readings stale, the safe side.
 const WAKE_JUMP_MS = 1000;
+// D42: a jump this soon (monotonic ms) after a wake is the clock being corrected (seen 0.34 s and 2.3 s after it,
+// visit 8), not another sleep: the readings heard since the wake are kept. Only a jump of at most
+// CORRECTION_MAX_MS either way (the car's were about 1 s): a longer one is a sleep however soon it comes.
+const WAKE_SETTLE_MS = 5000;
+const CORRECTION_MAX_MS = 60000;
+const DOOR_WAIT = 'returns when the door shuts';
 // An axis further than this from both where the exit left it and where the driver sat has been moved while out
 // (D14, D22): the seat switch, a memory recall or someone else. The fold returns exactly (car-docs/vehicle-signals.md)
 const MOVED_COUNTS = 10;
@@ -127,8 +141,10 @@ function freshSeat(sitting, out, rearBelt) {
     rearBelt: rearBelt === true, // the rear belt behind this seat was heard buckled (D32, D36); persisted
     pendingExit: false,   // passenger: an exit is wanted (unbuckled while not standing, or a return stopped by
                           // unbuckling); started only when the belt is heard as exactly 0 and the car stands
-    buckleEdge: false     // passenger: a buckled edge was heard (a new buckle); unbuckled or consumed clears it,
+    buckleEdge: false,    // passenger: a buckled edge was heard (a new buckle); unbuckled or consumed clears it,
                           // unknown keeps it so a stopped move knows a new buckle came after the unbuckling
+    doorWait: false       // driver: a return event came with the door not shut; returns when it shuts (D40).
+                          // Not persisted
   };
 }
 
@@ -197,6 +213,7 @@ function init(opts) {
     subError: '',
     car: signals.init(),
     clockGap: null,       // wall - mono at the last input: a jump in it is a sleep
+    wokeAt: null,         // mono of the last wake (D42)
     automatic: saved.automatic,       // gear P has ever been seen: an automatic (D15)
     automaticSaved: saved.automatic,  // ... and that is on disk
     savePending: false                // a write asked for, held until no move runs (D27)
@@ -216,6 +233,7 @@ function status(s, seat) {
   if (!linkReady(s) && d.phase === 'idle') return { status: 'starting', detail: s.subError };
   if (d.phase === 'fault') return { status: 'fault', detail: d.faultWhy };
   if (d.blocked && d.phase === 'idle') return { status: 'blocked', detail: d.blocked };
+  if (d.doorWait && d.phase === 'out') return { status: 'out', detail: DOOR_WAIT };
   if (d.blocked && d.phase === 'out') return { status: 'out', detail: d.blocked };
   // disabled while switched on: a stopped move ending (enable), where it stops
   const map = { idle: 'ready', exiting: 'exiting', out: 'out', returning: 'returning', disabled: 'out' };
@@ -276,6 +294,7 @@ function step(prev, input) {
   guard(s, ctx);
   SEATS.forEach((seat) => enable(s, seat, ctx));
   SEATS.forEach((seat) => resume(s, seat, ctx));
+  doorWaitCheck(s, ctx);
   passengerCheck(s, ctx);
   linkLib.pump(s.link, ctx);
 
@@ -320,6 +339,31 @@ function resume(s, seat, ctx) {
   startReturn(s, seat, ctx);
 }
 
+// D40: the driver's return event that came with the door not shut, returned when the door is heard shut: the driver
+// still heard buckled or the car on, and no remote start heard active (D28); otherwise it is forgotten. Leaving
+// Out (a return started by another event, Disabled) forgets it too; a held seat switch or memory button forgets it
+// in seatSwitchCheck, before this runs.
+function doorWaitCheck(s, ctx) {
+  if (!s.doorWait) return;
+  if (s.phase !== 'out' || s.motion) { s.doorWait = false; return; }
+  if (!linkReady(s) || !signals.doorShut(s.car, 'driver')) return;
+  s.doorWait = false;
+  if (s.car.remoteStart === true) { ctx.log('the driver\'s door shut during a remote start: no return'); return; }
+  if (s.car.beltDR !== 1 && !signals.switchedOn(s.car)) {
+    ctx.log('the driver\'s door shut, but the driver is no longer buckled and the car is off: no return');
+    return;
+  }
+  if (signals.seatHeld(s.car, 'driver')) { ctx.log('the driver\'s door shut, the seat switch held: no return'); return; }
+  ctx.log('the driver\'s door shut after the buckle or switch-on: return');
+  startReturn(s, 'driver', ctx);
+}
+
+function forgetDoorWait(s, ctx, why) {
+  if (!s.doorWait) return;
+  s.doorWait = false;
+  ctx.log(why + ': the return no longer waits for the driver\'s door');
+}
+
 // A seat switch press while Out waits for the rest of a return (D17) cancels the rest like the seat's door opening:
 // Out keeps the sitting position, or drops it (Idle) with "Return even if the seat was moved" off, until the next
 // return event.
@@ -356,6 +400,7 @@ function seatSwitchCheck(s, ctx) {
   SEATS.forEach((seat) => {
     if (!signals.seatHeld(s.car, seat)) return;
     const d = seatOf(s, seat);
+    if (seat === 'driver') forgetDoorWait(s, ctx, signals.memoryPressed(s.car) ? 'memory ' + s.car.seatMemDR : 'the seat switch');
     if (d.motion) {
       if (d.motion.aborted) return;
       logSeat(seat, ctx, 'the seat switch: stop');
@@ -400,12 +445,24 @@ function guard(s, ctx) {
 
 // D7: after a sleep every reading is stale until it is heard again; the monotonic clock paused across it, so a gear
 // P from before a long sleep would otherwise look fresh.
+// D39: the remote-start value is kept (the car sends it only on subscribe and on change; a remote start that wakes
+// the unit is a change). D42: a jump within WAKE_SETTLE_MS of a wake is the clock being corrected: the readings heard
+// since the wake are kept. A wake forgets the driver's remembered return trigger (D40).
 function wakeCheck(s, ctx) {
   const gap = ctx.wall - ctx.now;
   if (s.clockGap !== null && Math.abs(gap - s.clockGap) > WAKE_JUMP_MS) {
-    ctx.log('woke from a sleep (the wall clock jumped ' + Math.round((gap - s.clockGap) / 1000) + ' s): every reading is stale');
-    s.car = signals.init();
-    clearPassengerWait(s, ctx, 'woke from a sleep');
+    const jump = Math.round((gap - s.clockGap) / 1000);
+    if (s.wokeAt !== null && ctx.now - s.wokeAt <= WAKE_SETTLE_MS && Math.abs(gap - s.clockGap) <= CORRECTION_MAX_MS) {
+      ctx.log('the wall clock jumped ' + jump + ' s right after the wake (corrected): the readings are kept');
+    } else {
+      ctx.log('woke from a sleep (the wall clock jumped ' + jump + ' s): every reading is stale');
+      const remote = s.car.remoteStart;
+      s.car = signals.init();
+      s.car.remoteStart = remote;
+      s.wokeAt = ctx.now;
+      clearPassengerWait(s, ctx, 'woke from a sleep');
+      forgetDoorWait(s, ctx, 'woke from a sleep');
+    }
   }
   s.clockGap = gap;
 }
@@ -446,6 +503,7 @@ function enable(s, seat, ctx) {
     // any -> Disabled: stop if moving; keep the sitting and out positions
     if (d.motion) motion.abort(d.motion, s.link, seatCtx(s, seat, ctx), 'disabled');
     d.phase = 'disabled';
+    if (seat === 'driver') forgetDoorWait(s, ctx, 'disabled');
     if (seat === 'passenger') clearPassengerWait(s, ctx, 'disabled');
   }
 }
@@ -458,6 +516,7 @@ function onHelper(s, ctx, up) {
     s.subError = '';
     s.car = signals.init();
     clearPassengerWait(s, ctx, 'helper restarted');
+    forgetDoorWait(s, ctx, 'helper restarted');
     P.SUBS.forEach((sub) => linkLib.sub(s.link, ctx, sub[1], 'sub:' + sub[0]));
     return;
   }
@@ -465,6 +524,7 @@ function onHelper(s, ctx, up) {
   answers(s, ctx, linkLib.down(s.link, ctx));
   s.car = signals.init();
   clearPassengerWait(s, ctx, 'helper gone');
+  forgetDoorWait(s, ctx, 'helper gone');
 }
 
 function onLine(s, ctx, line) {
@@ -570,6 +630,7 @@ function onEdge(s, ctx, e) {
     s.blocked = '';
     if (e.type === 'switched-on') s.passenger.blocked = '';
   }
+  if (e.type === 'switched-off') forgetDoorWait(s, ctx, 'switched off');
   // D32, D36: the rear belt memories clear at a switch-on after the car was off, and at nothing else. A service
   // restart while the car is on hears its first condition as on (no edge), so it is no switch-on. Auto start/stop
   // keeps the condition driving and a remote start keeps it standby (no edge); the driver's switch-on clears them
@@ -798,17 +859,22 @@ function exitTargets(s, seat, baseSitting) {
   return { SLV: { by: -MOVE_BACK[level] } };
 }
 
-// Out -> Returning (D5, D11, D34): the driver's belt newly buckled or a non-remote switch-on, the passenger's belt
-// newly buckled only; with that seat's door shut at that moment. Only edges heard while Out count.
+// Out -> Returning (D5, D11, D34): the driver's belt newly buckled (D41: also through unknown) or a non-remote
+// switch-on (D39: only a heard "active" is remote), the passenger's belt newly buckled only; with that seat's door
+// shut at that moment. Only edges heard while Out count. The driver's event with the door not shut is remembered
+// until the door shuts (D40, doorWaitCheck).
 function onReturnEvent(s, ctx, seat, e) {
   const d = seatOf(s, seat);
   if (d.phase !== 'out' || !linkReady(s) || d.motion) return;
   if (seat === 'passenger' && !signals.passengerBuckled(s.car)) return;   // only while the belt is heard buckled
-  const what = e.type === 'buckled' ? (seat === 'passenger' ? 'passenger buckled' : 'driver buckled') : 'switched on';
+  const what = e.type === 'buckled' ? (seat === 'passenger' ? 'passenger buckled' : 'driver buckled' +
+    (e.late ? ' (through unknown belt values)' : '')) : 'switched on';
   if (seat === 'driver' && e.type === 'switched-on' && e.remote) { ctx.log(what + ' during a remote start: no return'); return; }
   if (!signals.doorShut(s.car, seat)) {
-    logSeat(seat, ctx, what + (seat === 'passenger' ? ', the passenger door not shut: no return'
-      : ', the driver\'s door not shut: no return'));
+    if (seat === 'passenger') { logSeat(seat, ctx, what + ', the passenger door not shut: no return'); return; }
+    if (signals.seatHeld(s.car, seat)) { ctx.log(what + ', the driver\'s door not shut, the seat switch held: no return'); return; }
+    d.doorWait = true;
+    ctx.log(what + ', the driver\'s door not shut: returns when it shuts');
     return;
   }
   if (signals.seatHeld(s.car, seat)) { logSeat(seat, ctx, what + ', the seat switch held: no return'); return; }

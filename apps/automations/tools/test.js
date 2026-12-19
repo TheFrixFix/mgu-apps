@@ -459,6 +459,7 @@ async function main() {
     const eeCases = [['ready', 'Ready'], ['exiting', 'Moving out'], ['out', 'Out'], ['returning', 'Returning'], ['error', 'Not working'],
         ['blocked', 'Blocked: rear passenger', 'rear passenger'], ['out', 'Out, stopped: rear passenger', 'rear passenger'],
         ['out', 'Out, returns at the next standstill', 'returns at the next standstill'],
+        ['out', 'Out, returns when the door shuts', 'returns when the door shuts'],
         ['fault', 'Fault: session: no answer', 'session: no answer'], ['fault', 'Fault', '']];
     for (const [st, text, detail] of eeCases) {
         be2.pushFeature('easyExit', { enabled: true, status: st, detail: detail || '' });
@@ -466,7 +467,8 @@ async function main() {
     }
     ok('easy exit states: ready "Ready", exiting "Moving out", out "Out", returning "Returning", error "Not working", ' +
         'blocked "Blocked: rear passenger", out after a rear buckle "Out, stopped: rear passenger", out with the rest ' +
-        'held "Out, returns at the next standstill", fault "Fault: <reason>"');
+        'held "Out, returns at the next standstill", out with the door open at the return "Out, returns when the door ' +
+        'shuts", fault "Fault: <reason>"');
     be2.pushFeature('easyExit', { enabled: true, status: 'comfort', detail: '' });
     await until('easy exit comfort, on', () => eeOn.enabled && eeOn.checked() && eeStatus.visible &&
         eeStatus.text() === 'Disabled: Comfort\'s easy exit is on');

@@ -16,9 +16,11 @@
 // null while unheard or for any other value.
 //
 // Edges (what the state machine reacts to): switched-off, switched-on (into ready to drive or driving from any
-// other heard condition: a condition first heard as on is no edge; remote: true while the remote start is active
-// or not heard yet, D28), buckled and unbuckled (a belt from heard unbuckled to buckled, or heard buckled to
-// unbuckled: a belt first heard in either state, or going unknown, is no edge; seat: driver | passenger),
+// other heard condition: a condition first heard as on is no edge; remote: true only while the remote start is
+// heard active, D28, D39: unheard is not remote), buckled and unbuckled (a belt from heard unbuckled to buckled, or
+// heard buckled to unbuckled: a belt first heard in either state, or going unknown, is no edge; seat: driver |
+// passenger; D41: the driver's belt 0, then only unknown values (3, a bad CRC, or nothing heard), then 1 within
+// LATE_BUCKLE_MS of the last 0 is a buckle too, with late: true; never with a 1 or a 2 heard after that 0),
 // door-opened (a door heard open, after anything else; seat: driver | passenger), seat-switch-pressed (seat:
 // driver | passenger; heard released to held; a first-heard held value is no edge, but the held level counts) and
 // seat-memory-pressed (driver; button: 1 | 2; seatMemDR heard released to 1 or 2; a first-heard held memory is no
@@ -37,13 +39,18 @@ const GEAR_FRESH_MS = 2000;   // the car repeats the gear every ~0.5-0.7 s (at m
 
 const BELT_BUCKLED = 1;
 const BELT_UNBUCKLED = 0;
+const BELT_UNKNOWN = 3;
 const ALIVE_UNAVAILABLE = 15;
 const REMOTE_START_ACTIVE = 2;
+// D41: a driver's belt 0 -> unknown -> 1 counts as a buckle within this long of the last 0 (visit 8's R: the belts
+// went silent 18 s, came back all 3, then the driver 1)
+const LATE_BUCKLE_MS = 30000;
 
+// beltDRZeroAt: when the driver's belt was last heard 0 with only unknown values since (D41), else null.
 function init() {
   return { cond: null, gear: null, gearAt: null, speedKmh: null, speedAt: null, brake: null, beltDR: null, beltPS: null,
     beltRL: null, beltRR: null, occPS: null, doorDR: null, doorPS: null, remoteStart: null, seatDR: null, seatPS: null,
-    seatMemDR: null };
+    seatMemDR: null, beltDRZeroAt: null };
 }
 
 function isOn(cond) { return cond === COND.READY || cond === COND.DRIVING; }
@@ -67,7 +74,7 @@ function onEvent(car, ev, now) {
     if ((prev === COND.READY || prev === COND.DRIVING) && (car.cond === COND.ENDING || car.cond === COND.RESIDING)) {
       edges.push({ type: 'switched-off' });
     }
-    if (prev !== null && !isOn(prev) && isOn(car.cond)) edges.push({ type: 'switched-on', remote: car.remoteStart !== false });
+    if (prev !== null && !isOn(prev) && isOn(car.cond)) edges.push({ type: 'switched-on', remote: car.remoteStart === true });
   } else if (ev.key === P.EV.gear && b.length >= 1) {
     car.gear = b[0];
     car.gearAt = now;
@@ -86,7 +93,14 @@ function onEvent(car, ev, now) {
     car.occPS = ok ? (b[3] >> 2) & 7 : null;
     car.beltRL = ok ? b[4] & 3 : null;
     car.beltRR = ok ? b[5] & 3 : null;
+    const zeroAt = car.beltDRZeroAt;
+    const unknown = (v) => v === null || v === BELT_UNKNOWN;
+    if (car.beltDR === BELT_UNBUCKLED) car.beltDRZeroAt = now;
+    else if (!unknown(car.beltDR)) car.beltDRZeroAt = null;
     if (prevDR === BELT_UNBUCKLED && car.beltDR === BELT_BUCKLED) edges.push({ type: 'buckled', seat: 'driver' });
+    else if (unknown(prevDR) && car.beltDR === BELT_BUCKLED && zeroAt !== null && now - zeroAt <= LATE_BUCKLE_MS) {
+      edges.push({ type: 'buckled', seat: 'driver', late: true });   // D41
+    }
     if (prevPS === BELT_UNBUCKLED && car.beltPS === BELT_BUCKLED) edges.push({ type: 'buckled', seat: 'passenger' });
     if (prevDR === BELT_BUCKLED && car.beltDR === BELT_UNBUCKLED) edges.push({ type: 'unbuckled', seat: 'driver' });
     if (prevPS === BELT_BUCKLED && car.beltPS === BELT_UNBUCKLED) edges.push({ type: 'unbuckled', seat: 'passenger' });

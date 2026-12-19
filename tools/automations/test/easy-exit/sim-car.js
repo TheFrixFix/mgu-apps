@@ -16,7 +16,8 @@
 //                           (values still change with set())
 //   car.wake(t)             it wakes: every subscribed signal is sent again, as the car's services come back
 //                           (visit 4: the condition first, the gear 30 ms later, the doors, the park functions, the
-//                           parking brake ~280 ms after it), and the repeats resume
+//                           parking brake ~280 ms after it), and the repeats resume (opts.noWakeResend: ['remote']
+//                           only if it changed during the sleep)
 //   car.nextAt()            when it next has a line to send (Infinity: none)
 //   car.take(t)             the lines due by t, in order: [{ t, line }]
 //   car.seatAt(t[, seat])   a seat's hall counters at t: { SLV, SHV, LNV, SNV } (seat: 'driver' default | 'passenger')
@@ -74,6 +75,9 @@ const DEFAULTS = {
   gatewayQueue: false,  // true: old queueing (a request waits for the earlier answer); default: drop while unanswered
   refuseSubs: [],       // services whose sub answers `error <id> subscription refused (0x07)`, e.g. ['0xb512']
   silentSubs: [],       // services whose sub is never answered and sends no values, e.g. ['0xb512']
+  noWakeResend: [],     // signals the wake does not send again unless they changed during the sleep, e.g.
+                        // ['remote']: the car re-sends 0xb538 0x8016 only on subscribe and on change (visit 8;
+                        // a remote start that wakes the unit is a change, and is sent)
   car: { cond: 0x0a, gear: 3, speedKmh: 0, brake: 1, beltDR: 0, beltPS: 0, beltRL: 0, beltRR: 0, occPS: 0,
     doorDR: 0, doorPS: 0, remoteStart: false, seatFA: false, seatMem1: false, seatDR: null, seatPS: null },
 };
@@ -169,6 +173,7 @@ class SimCar {
   sleep() {
     this.asleep = true;
     this.resend = {};
+    this.atSleep = Object.assign({}, this.c);   // noWakeResend: what changed while asleep
     // signal events not yet delivered are lost with it
     const gw = 'ev ' + P.EV.gateway + ' ';
     this.queue = this.queue.filter((q) => q.line.indexOf('ev ') !== 0 || q.line.indexOf(gw) === 0);
@@ -180,6 +185,8 @@ class SimCar {
     const order = { cond: 0, gear: 30, door: 60, remote: 160, belt: 200, seat: 220, brake: 280, speed: 280 };
     Object.keys(order).forEach((k) => {
       if (!this.subs[k]) return;
+      if (k === 'remote' && this.o.noWakeResend.indexOf(k) >= 0 && this.atSleep &&
+        this.atSleep.remoteStart === this.c.remoteStart) return;
       if (PERIODIC[k]) this.next[k] = t + order[k];
       else this.resend[k] = t + order[k];
     });
