@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Throwaway: a shipped file changed without a version bump, so CI's version check must fail. Never merged.
 // Automations backend: runs a feature's helper as a child process while the feature is on, restarts it with
 // backoff, and turns its stderr into a phase: 'stopped', 'starting', 'active', 'backoff'. Commands go to the helper's
 // stdin (send(); roller-remap-helper reads it with --control-stdin); its "acceleration LEVEL" line sets
