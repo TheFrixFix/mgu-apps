@@ -10,7 +10,15 @@
 // rear passenger block setting, the belt memories that clear only at a switch-on after the car was off, stops
 // arriving while a failed move is still ending, ticket 15/16 seat switch signal and ticket 17 passenger rules.
 //
-//   node test/easy-exit/random-test.js [runs] [first seed]       defaults: 2000 runs, seed 1
+//   node test/easy-exit/random-test.js [runs] [first seed]       defaults: 2000 runs, seed 1: the gate before a PR
+//   node test/easy-exit/random-test.js --quick [runs] [first]    200 runs: coverage reported, not asserted
+//
+// The seeds are split over child_process.fork workers, handed out in chunks of up to 10; their counters are summed
+// and the coverage is checked on the total, so the output is the same as one process's (a failure: the lowest
+// failing seed). Workers: AUTOMATIONS_TEST_JOBS (1 = serial, in this process), else 6 in a container (/.dockerenv or
+// /run/.containerenv; at most its CPUs), else this machine's CPUs - 2; never more than runs. A line starting
+// "# random-test: " says how many and why. Test hook (test/easy-exit/random-test-test.js):
+// AUTOMATIONS_RANDOM_FAIL_SEEDS=7,12 fails those seeds; crash:<seed> exits the process running it.
 //
 // Adding an invariant (later tickets): push { name, step(run, input, before, r), end(run) } onto INVARIANTS (both
 // optional); throw (assert) to fail. run: { h (the Harness), seed, auto (the car is an automatic), truth() (the car as
@@ -21,6 +29,9 @@
 const MOTION = require('../../lib/easy-exit/motion').DEFAULTS;
 
 const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const fork = require('child_process').fork;
 const Harness = require('./harness').Harness;
 const P = require('../../lib/easy-exit/protocol');
 const signals = require('../../lib/easy-exit/signals');
@@ -999,106 +1010,236 @@ function runOne(seed) {
   return run;
 }
 
-function main() {
-  const runs = +(process.argv[2] || 2000);
-  const first = +(process.argv[3] || 1);
-  const started = Date.now();
-  let exits = 0;
-  let returns = 0;
-  let rearStops = 0;
-  let blocked = 0;
-  let faults = 0;
-  let rearReturns = 0;
-  let disabledMoves = 0;
-  let failingStops = 0;
-  let rearMemoryBlocks = 0;
-  let seatPresses = 0;
-  let bothMoving = 0;
-  let waitingExits = 0;
-  let buckleDuringExit = 0;
-  let unbuckleDuringReturn = 0;
-  let psExits = 0;
-  let psReturns = 0;
-  let psUnknownBelts = 0;
-  let quickStoppingBelts = 0;
-  let doorWaits = 0;
-  let doorReturns = 0;
-  let lateBuckles = 0;
-  let buckleAgainDR = 0;
-  let buckleAgainPS = 0;
-  for (let seed = first; seed < first + runs; seed++) {
+// ---- running the seeds: in this process or over workers, with the same output
+
+const FULL_RUNS = 2000;
+const QUICK_RUNS = 200;
+const CHUNK = 10;   // seeds handed to a worker at a time
+const COUNTERS = ['exits', 'returns', 'rearStops', 'blocked', 'faults', 'rearReturns', 'disabledMoves', 'failingStops',
+  'rearMemoryBlocks', 'seatPresses', 'bothMoving', 'waitingExits', 'buckleDuringExit', 'unbuckleDuringReturn', 'psExits',
+  'psReturns', 'psUnknownBelts', 'quickStoppingBelts', 'doorWaits', 'doorReturns', 'lateBuckles', 'buckleAgainDR',
+  'buckleAgainPS'];
+
+function zero() { const t = {}; COUNTERS.forEach((k) => { t[k] = 0; }); return t; }
+function add(t, more) { COUNTERS.forEach((k) => { t[k] += more[k]; }); return t; }
+
+// One passed run's counts.
+function tally(t, run) {
+  run.moves.forEach((m) => { if (m.phase === 'exiting') t.exits++; else t.returns++; });
+  t.rearStops += run.h.logs.filter((l) => /rear-(left|right) belt buckled during the exit/.test(l)).length;
+  t.rearMemoryBlocks += run.h.logs.filter((l) => /was buckled during the drive: blocked/.test(l)).length;
+  t.blocked += run.h.logs.filter((l) => /rear-(left|right) belt .*: blocked/.test(l)).length;
+  ['faults', 'rearReturns', 'disabledMoves', 'failingStops', 'seatPresses', 'bothMoving', 'waitingExits', 'buckleDuringExit',
+    'unbuckleDuringReturn', 'psExits', 'psReturns', 'psUnknownBelts', 'quickStoppingBelts', 'doorWaits', 'doorReturns',
+    'lateBuckles', 'buckleAgainDR', 'buckleAgainPS'].forEach((k) => { t[k] += run[k]; });
+}
+
+// The runs must reach the cases that matter, or they prove little: what falls short of that, for this many runs.
+function coverage(t, runs) {
+  return [
+    [t.exits > runs / 5 && t.returns > runs / 20, 'too few moves: ' + t.exits + ' exits, ' + t.returns + ' returns'],
+    [t.rearStops > runs / 200 && t.blocked > runs / 50, 'too few rear passenger blocks: ' + t.blocked + ' switch-offs, ' +
+      t.rearStops + ' exits stopped'],
+    [t.faults > runs / 200, 'too few faults: ' + t.faults],
+    [t.disabledMoves > runs / 100, 'too few moves stopped by Disabled: ' + t.disabledMoves],
+    [t.failingStops > runs / 100, 'too few stops during a failing move: ' + t.failingStops],
+    [t.rearReturns > runs / 100, 'too few rearward returns meeting a rear passenger: ' + t.rearReturns],
+    [t.rearMemoryBlocks > runs / 100, 'too few remembered-belt blocks: ' + t.rearMemoryBlocks],
+    [t.seatPresses > runs / 2, 'too few seat switch signal presses: ' + t.seatPresses],
+    [t.bothMoving > runs / 100, 'too few runs with both seats moving at once: ' + t.bothMoving],
+    [t.waitingExits > runs / 200, 'too few waiting passenger exits: ' + t.waitingExits],
+    [t.buckleDuringExit > runs / 500, 'too few passenger buckles during an exit: ' + t.buckleDuringExit],
+    [t.unbuckleDuringReturn > runs / 500, 'too few passenger unbuckles during a return: ' + t.unbuckleDuringReturn],
+    [t.psExits > runs / 25 && t.psReturns > runs / 50, 'too few passenger moves: ' + t.psExits + ' exits, ' + t.psReturns + ' returns'],
+    [t.psUnknownBelts > runs / 20, 'too few unknown passenger belt values: ' + t.psUnknownBelts],
+    [t.quickStoppingBelts > runs / 20, 'too few passenger belt changes while a stopped move was ending: ' + t.quickStoppingBelts],
+    [t.doorWaits > runs / 20 && t.doorReturns > runs / 50, 'too few door-open triggers: ' + t.doorWaits + ' remembered, ' +
+      t.doorReturns + ' returned at the door'],
+    [t.lateBuckles > runs / 50, 'too few buckles through unknown belt values: ' + t.lateBuckles],
+    [t.buckleAgainDR > runs / 100 && t.buckleAgainPS > runs / 100, 'too few buckle-again hints: ' + t.buckleAgainDR +
+      ' driver, ' + t.buckleAgainPS + ' passenger'],
+  ].filter((c) => !c[0]).map((c) => c[1]);
+}
+
+function summary(t, runs, first) {
+  return runs + ' random runs (seeds ' + first + '-' + (first + runs - 1) + '), ' + INVARIANTS.length +
+    ' invariants, ' + t.exits + ' exits, ' + t.returns + ' returns, ' + t.psExits + ' passenger exits, ' + t.psReturns +
+    ' passenger returns, ' + t.blocked + ' blocked (' + t.rearMemoryBlocks + ' by the remembered belt), ' + t.rearStops +
+    ' stopped by a rear buckle, ' + t.rearReturns + ' rearward returns met by one, ' + t.disabledMoves +
+    ' moves stopped by Disabled, ' + t.failingStops + ' stops during a failing move, ' + t.seatPresses +
+    ' seat switch presses, ' + t.bothMoving + ' both moving, ' + t.waitingExits + ' waiting passenger exits, ' +
+    t.buckleDuringExit + ' buckles during an exit, ' + t.unbuckleDuringReturn + ' unbuckles during a return, ' +
+    t.psUnknownBelts + ' unknown passenger belts, ' + t.quickStoppingBelts + ' belt changes while stopping, ' +
+    t.doorWaits + ' door-open triggers (' + t.doorReturns + ' returned at the door), ' + t.lateBuckles +
+    ' buckles through unknown, ' + t.buckleAgainDR + ' driver and ' + t.buckleAgainPS +
+    ' passenger buckle-again hint steps, ' + t.faults + ' faults';
+}
+
+// The test hook: AUTOMATIONS_RANDOM_FAIL_SEEDS=7,12,crash:9
+function hook() {
+  const fail = {}, crash = {};
+  String(process.env.AUTOMATIONS_RANDOM_FAIL_SEEDS || '').split(',').forEach((w) => {
+    const m = /^(crash:)?(\d+)$/.exec(w.trim());
+    if (m) (m[1] ? crash : fail)[+m[2]] = true;
+  });
+  return { fail: fail, crash: crash };
+}
+
+// What a failed seed prints (the run made again when the failure came before it existed).
+function failureText(seed, e) {
+  const again = e.run || makeRun(seed);
+  const lines = ['FAIL ' + (e.invariant || 'the run threw') + '\n     seed ' + seed + ' (replay: node test/easy-exit/random-test.js 1 ' +
+    seed + ')\n     ' + (e && e.message || e)];
+  lines.push('     car: ' + (again.auto ? 'automatic' : 'manual') + (again.saved ? ', automatic saved' : '') + ', starts ' +
+    JSON.stringify(again.start));
+  again.script.slice().sort((a, b) => a.t - b.t).forEach((x) => lines.push('     ' + x.t + ' ' + x.what));
+  lines.push('     core log (last 15, at ' + again.h.t + ' ms):');
+  again.h.logs.slice(-15).forEach((l) => lines.push('       ' + l));
+  return lines.join('\n');
+}
+
+// Seeds [from, to): their counts, or the first one that failed (later seeds of the chunk are not run).
+function runChunk(from, to, h) {
+  const t = zero();
+  for (let seed = from; seed < to; seed++) {
+    if (h.crash[seed]) process.exit(3);
     let run = null;
     try {
+      if (h.fail[seed]) {
+        const e = new Error('seed ' + seed + ' fails on purpose (AUTOMATIONS_RANDOM_FAIL_SEEDS)');
+        e.invariant = 'the test hook';
+        throw e;
+      }
       run = runOne(seed);
     } catch (e) {
-      const again = e.run || makeRun(seed);
-      console.log('FAIL ' + (e.invariant || 'the run threw') + '\n     seed ' + seed + ' (replay: node test/easy-exit/random-test.js 1 ' +
-        seed + ')\n     ' + (e && e.message || e));
-      console.log('     car: ' + (again.auto ? 'automatic' : 'manual') + (again.saved ? ', automatic saved' : '') + ', starts ' +
-        JSON.stringify(again.start));
-      again.script.slice().sort((a, b) => a.t - b.t).forEach((x) => console.log('     ' + x.t + ' ' + x.what));
-      console.log('     core log (last 15, at ' + again.h.t + ' ms):');
-      again.h.logs.slice(-15).forEach((l) => console.log('       ' + l));
-      console.log('FAILED (random, node ' + process.version + ')');
+      return { totals: t, failure: { seed: seed, text: failureText(seed, e), message: String(e && e.message || e).split('\n')[0] } };
+    }
+    tally(t, run);
+  }
+  return { totals: t, failure: null };
+}
+
+function inContainer() {
+  return fs.existsSync('/.dockerenv') || fs.existsSync('/run/.containerenv');
+}
+
+// How many workers, and why (workflow-improvement 02's rule).
+function workers(runs) {
+  const env = process.env.AUTOMATIONS_TEST_JOBS;
+  const cpus = os.cpus().length;
+  let n, why;
+  if (env !== undefined && env !== '') {
+    if (!/^\d+$/.test(env) || +env < 1) throw new Error('AUTOMATIONS_TEST_JOBS must be a whole number from 1: ' + env);
+    n = +env;
+    why = 'AUTOMATIONS_TEST_JOBS';
+  } else if (inContainer()) {
+    n = Math.min(6, cpus);
+    why = 'Docker: 6' + (cpus < 6 ? ', capped at its ' + cpus + ' CPUs' : '');
+  } else {
+    n = Math.max(1, cpus - 2);
+    why = 'this machine: ' + cpus + ' CPUs - 2';
+  }
+  if (n > runs) { n = Math.max(1, runs); why += ', at most one per run'; }
+  return { n: n, why: why };
+}
+
+// Runs seeds [first, first + runs) over n workers (1: here); done({ totals, failure, crash }).
+function schedule(first, runs, n, done) {
+  const h = hook();
+  const end = first + runs;
+  const size = Math.max(1, Math.min(CHUNK, Math.ceil(runs / n)));
+  const totals = zero();
+  let failure = null;
+  if (n === 1) {
+    for (let from = first; from < end; from += size) {
+      const r = runChunk(from, Math.min(from + size, end), h);
+      add(totals, r.totals);
+      if (r.failure) { failure = r.failure; break; }
+    }
+    done({ totals: totals, failure: failure, crash: null });
+    return;
+  }
+  let next = first;
+  let alive = n;
+  let crash = null;
+  let crashFrom = first;
+  // a chunk is handed out only below the lowest failing seed so far: every seed under it is still run, so the
+  // failure reported is the one a single process would have reported
+  const give = (child) => {
+    const limit = failure ? Math.min(end, failure.seed) : end;
+    if (crash || next >= limit) { child.chunk = null; child.send({ quit: true }); return; }
+    child.chunk = [next, Math.min(next + size, limit)];
+    next = child.chunk[1];
+    child.send({ from: child.chunk[0], to: child.chunk[1] });
+  };
+  for (let i = 0; i < n; i++) {
+    const child = fork(__filename, ['--worker']);
+    child.on('message', (m) => {
+      add(totals, m.totals);
+      if (m.failure && (!failure || m.failure.seed < failure.seed)) failure = m.failure;
+      give(child);
+    });
+    child.on('exit', (code, signal) => {
+      if ((code !== 0 || child.chunk) && !crash) {
+        crash = 'a worker exited (' + (signal || 'exit ' + code) + ')' + (child.chunk ? ' while running seeds ' +
+          child.chunk[0] + '-' + (child.chunk[1] - 1) : '');
+        crashFrom = child.chunk ? child.chunk[0] : first;
+      }
+      // a failing seed below the seeds that crashed is what a single process would have reported
+      if (--alive === 0) done({ totals: totals, failure: failure, crash: failure && failure.seed < crashFrom ? null : crash });
+    });
+    give(child);
+  }
+}
+
+function worker() {
+  const h = hook();
+  process.on('disconnect', () => process.exit(0));   // the parent is gone
+  process.on('message', (m) => {
+    if (m.quit) { process.disconnect(); return; }
+    process.send(runChunk(m.from, m.to, h));
+  });
+}
+
+function main() {
+  const args = process.argv.slice(2);
+  if (args[0] === '--worker') { worker(); return; }
+  const quick = args.indexOf('--quick') >= 0;
+  const pos = args.filter((a) => a !== '--quick');
+  const runs = +(pos[0] || (quick ? QUICK_RUNS : FULL_RUNS));
+  const first = +(pos[1] || 1);
+  const tag = '(random, node ' + process.version + ')';
+  let w;
+  try { w = workers(runs); } catch (e) { console.log('FAILED ' + tag + ': ' + e.message); process.exitCode = 2; return; }
+  console.log('# random-test: ' + w.n + (w.n === 1 ? ' worker, serial' : ' workers') + ' (' + w.why + ')');
+  const started = Date.now();
+  schedule(first, runs, w.n, (r) => {
+    if (r.crash) {
+      console.log('FAILED ' + tag + ': ' + r.crash);
       process.exitCode = 1;
       return;
     }
-    run.moves.forEach((m) => { if (m.phase === 'exiting') exits++; else returns++; });
-    rearStops += run.h.logs.filter((l) => /rear-(left|right) belt buckled during the exit/.test(l)).length;
-    faults += run.faults;
-    rearReturns += run.rearReturns;
-    disabledMoves += run.disabledMoves;
-    failingStops += run.failingStops;
-    rearMemoryBlocks += run.h.logs.filter((l) => /was buckled during the drive: blocked/.test(l)).length;
-    blocked += run.h.logs.filter((l) => /rear-(left|right) belt .*: blocked/.test(l)).length;
-    seatPresses += run.seatPresses;
-    bothMoving += run.bothMoving;
-    waitingExits += run.waitingExits;
-    buckleDuringExit += run.buckleDuringExit;
-    unbuckleDuringReturn += run.unbuckleDuringReturn;
-    psExits += run.psExits;
-    psReturns += run.psReturns;
-    psUnknownBelts += run.psUnknownBelts;
-    quickStoppingBelts += run.quickStoppingBelts;
-    doorWaits += run.doorWaits;
-    doorReturns += run.doorReturns;
-    lateBuckles += run.lateBuckles;
-    buckleAgainDR += run.buckleAgainDR;
-    buckleAgainPS += run.buckleAgainPS;
-  }
-  // the runs must reach the cases that matter, or they prove little
-  assert.ok(exits > runs / 5 && returns > runs / 20, 'too few moves: ' + exits + ' exits, ' + returns + ' returns');
-  assert.ok(rearStops > runs / 200 && blocked > runs / 50, 'too few rear passenger blocks: ' + blocked + ' switch-offs, ' +
-    rearStops + ' exits stopped');
-  assert.ok(faults > runs / 200, 'too few faults: ' + faults);
-  assert.ok(disabledMoves > runs / 100, 'too few moves stopped by Disabled: ' + disabledMoves);
-  assert.ok(failingStops > runs / 100, 'too few stops during a failing move: ' + failingStops);
-  assert.ok(rearReturns > runs / 100, 'too few rearward returns meeting a rear passenger: ' + rearReturns);
-  assert.ok(rearMemoryBlocks > runs / 100, 'too few remembered-belt blocks: ' + rearMemoryBlocks);
-  assert.ok(seatPresses > runs / 2, 'too few seat switch signal presses: ' + seatPresses);
-  assert.ok(bothMoving > runs / 100, 'too few runs with both seats moving at once: ' + bothMoving);
-  assert.ok(waitingExits > runs / 200, 'too few waiting passenger exits: ' + waitingExits);
-  assert.ok(buckleDuringExit > runs / 500, 'too few passenger buckles during an exit: ' + buckleDuringExit);
-  assert.ok(unbuckleDuringReturn > runs / 500, 'too few passenger unbuckles during a return: ' + unbuckleDuringReturn);
-  assert.ok(psExits > runs / 25 && psReturns > runs / 50, 'too few passenger moves: ' + psExits + ' exits, ' + psReturns + ' returns');
-  assert.ok(psUnknownBelts > runs / 20, 'too few unknown passenger belt values: ' + psUnknownBelts);
-  assert.ok(quickStoppingBelts > runs / 20, 'too few passenger belt changes while a stopped move was ending: ' + quickStoppingBelts);
-  assert.ok(doorWaits > runs / 20 && doorReturns > runs / 50, 'too few door-open triggers: ' + doorWaits + ' remembered, ' +
-    doorReturns + ' returned at the door');
-  assert.ok(lateBuckles > runs / 50, 'too few buckles through unknown belt values: ' + lateBuckles);
-  assert.ok(buckleAgainDR > runs / 100 && buckleAgainPS > runs / 100, 'too few buckle-again hints: ' + buckleAgainDR +
-    ' driver, ' + buckleAgainPS + ' passenger');
-  console.log('PASSED: ' + runs + ' random runs (seeds ' + first + '-' + (first + runs - 1) + '), ' + INVARIANTS.length +
-    ' invariants, ' + exits + ' exits, ' + returns + ' returns, ' + psExits + ' passenger exits, ' + psReturns + ' passenger returns, ' +
-    blocked + ' blocked (' + rearMemoryBlocks + ' by the remembered belt), ' + rearStops + ' stopped by a rear buckle, ' +
-    rearReturns + ' rearward returns met by one, ' + disabledMoves + ' moves stopped by Disabled, ' + failingStops +
-    ' stops during a failing move, ' + seatPresses + ' seat switch presses, ' + bothMoving + ' both moving, ' +
-    waitingExits + ' waiting passenger exits, ' + buckleDuringExit + ' buckles during an exit, ' +
-    unbuckleDuringReturn + ' unbuckles during a return, ' + psUnknownBelts + ' unknown passenger belts, ' +
-    quickStoppingBelts + ' belt changes while stopping, ' + doorWaits + ' door-open triggers (' + doorReturns +
-    ' returned at the door), ' + lateBuckles + ' buckles through unknown, ' + buckleAgainDR +
-    ' driver and ' + buckleAgainPS + ' passenger buckle-again hint steps, ' + faults + ' faults, ' +
-    ((Date.now() - started) / 1000).toFixed(1) + ' s (random, node ' + process.version + ')');
+    if (r.failure) {
+      console.log(r.failure.text);
+      console.log('FAILED ' + tag + ': seed ' + r.failure.seed + ': ' + r.failure.message);
+      process.exitCode = 1;
+      return;
+    }
+    const short = coverage(r.totals, runs);
+    const secs = ((Date.now() - started) / 1000).toFixed(1) + ' s ' + tag;
+    if (quick) {
+      short.forEach((s) => console.log('coverage below the full run\'s bar: ' + s));
+      console.log('PASSED (quick, coverage not asserted): ' + summary(r.totals, runs, first) + ', ' + secs);
+      return;
+    }
+    if (short.length) {
+      short.forEach((s) => console.log('coverage: ' + s));
+      console.log('FAILED ' + tag + ': coverage: ' + short[0]);
+      process.exitCode = 1;
+      return;
+    }
+    console.log('PASSED: ' + summary(r.totals, runs, first) + ', ' + secs);
+  });
 }
 
 if (require.main === module) main();

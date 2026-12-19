@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Runs test/easy-exit/core-test.js, test/easy-exit/random-test.js and test/test.js on the head unit's Node (8.16.2) in
 # Docker: node:8.16.2-slim, this folder mounted read-only at /tool (the tests write only to the container's /tmp).
-# One container per suite, each with its own cap (about 2x the suite's time on Node 8: core 10 s, random 246 s,
-# process 185 s). Stops at the first failing suite with its exit status. Its own last line is then enough alone (for a
+# One container per suite, each with its own cap (about 2x the suite's time on Node 8: core 10 s, random 45 s
+# over 6 workers, process 185 s). Stops at the first failing suite with its exit status. Its own last line is then enough alone (for a
 # run cut with tail -1): "node8.sh: <suite> failed (exit <N>): <the suite's PASSED/FAILED line>", or, when a cap runs
 # out, "node8.sh: TIMED OUT after <N> s in <suite>; its last line: <...>" and exit 124. Leaves no container behind.
 # Arguments go to test/test.js. NODE8_CAP_CORE, NODE8_CAP_RANDOM and NODE8_CAP_PROCESS override the caps (seconds).
@@ -35,6 +35,6 @@ suite() {
 }
 
 suite core "${NODE8_CAP_CORE:-30}" test/easy-exit/core-test.js
-suite random "${NODE8_CAP_RANDOM:-500}" test/easy-exit/random-test.js
+suite random "${NODE8_CAP_RANDOM:-100}" test/easy-exit/random-test.js
 suite process "${NODE8_CAP_PROCESS:-400}" test/test.js "$@"
 echo "node8.sh: all three suites passed"
