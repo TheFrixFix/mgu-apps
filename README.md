@@ -12,6 +12,7 @@ My own apps and tools for the car (BMW M440i, MGU head unit, iDrive 7, firmware 
 | `native/automations/prebuilt/` | the committed hook (the Store's preload tool `automations-roller-hook`), `SHA256SUMS` for all three binaries (the hook and both helpers), and how they are built |
 | `mgu-repo.json` | the mgu-store's index of this repo: what the Store offers when the repo is added as a source |
 | `docs/automations-protocol.md` | the contract between the app and the backend |
+| `docs/releasing.md`, `scripts/bump.js` | releasing the service, the app or the roller hook: the steps, and the script that sets a part's version everywhere it lives and checks it is ahead of `main` |
 
 Research, car facts and the issue trackers stay in the workspace: `../car-docs/`, `../research/`, `../.scratch/steering-roller-remap/`.
 

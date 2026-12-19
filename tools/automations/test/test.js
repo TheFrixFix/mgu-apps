@@ -14,6 +14,9 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const FAKE = path.join(__dirname, 'fake-helper.js');
 const FAKE_CAR = path.join(__dirname, 'fake-car-helper.js');
+// The service's version, as the decision log's "service start" line names it; read so a release edits no test.
+const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'component.json'), 'utf8')).version;
+const VERSION_RE = VERSION.replace(/\./g, '\\.');
 const TIMING = JSON.stringify({ backoffMinMs: 100, backoffMaxMs: 400, stableMs: 5000, errorAfter: 3, stopTimeoutMs: 500 });
 
 let passed = 0;
@@ -1285,7 +1288,7 @@ test('easy exit shadow: a full exit and return run the core (exiting, out, retur
   ['exiting', 'out', 'returning', 'ready'].forEach((s) => assert.ok(seen.indexOf(s) >= 0, 'saw ' + s + ': ' + seen.join(' ')));
   await waitFor(() => /move return end/.test(t.b.decisionLog()), 'the return log flushed');
   const log = t.b.decisionLog();
-  assert.ok(/service start mode shadow version 0\.3\.4/.test(log), 'service start: ' + log.slice(0, 800));
+  assert.ok(new RegExp('service start mode shadow version ' + VERSION_RE + '(\\s|$)').test(log), 'service start: ' + log.slice(0, 800));
   assert.ok(/core: switched off while standing: exit/.test(log), 'core log line');
   ['exiting', 'out', 'returning', 'ready'].forEach((s) => assert.ok(new RegExp('status ' + s + '(\\s|$)').test(log), 'status ' + s));
   assert.ok(/signal condition 12 \(ending\)/.test(log), 'condition change');
@@ -1523,7 +1526,7 @@ test('easy exit shadow: a restart while virtually out restores Out from the shad
   assertShadowHelperLines(t.b.requests());
   const log = t.b.decisionLog();
   assert.strictEqual((log.match(/service start/g) || []).length, 2, 'one service start per backend start');
-  assert.strictEqual((log.match(/service start mode shadow version 0\.3\.4/g) || []).length, 2);
+  assert.strictEqual((log.match(new RegExp('service start mode shadow version ' + VERSION_RE + '(\\s|$)', 'gm')) || []).length, 2);
   assert.ok(/signal condition|signal gear/.test(log));
 });
 
@@ -1547,7 +1550,7 @@ test('easy exit live: the decision log records the same entries (mode live, posi
   await waitFor(() => c.last().easyExit.status === 'out', 'out', 10000);
   await waitFor(() => /move exit end/.test(t.b.decisionLog()), 'the live move log flushed');
   const log = t.b.decisionLog();
-  assert.ok(/service start mode live version 0\.3\.4/.test(log), 'service start says live and version: ' + log.slice(0, 500));
+  assert.ok(new RegExp('service start mode live version ' + VERSION_RE + '(\\s|$)').test(log), 'service start says live and version: ' + log.slice(0, 500));
   assert.ok(/status exiting/.test(log) && /status out/.test(log), 'status changes');
   assert.ok(/signal condition 12 \(ending\)/.test(log) && /signal gear 3 \(P\)/.test(log), 'signal changes');
   assert.ok(/core: switched off while standing: exit/.test(log), 'core log line');
