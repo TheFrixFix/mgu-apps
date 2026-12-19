@@ -12,7 +12,8 @@ position saved from the seat), unless someone is belted in behind the driver ("D
 by default; a rear-left belt heard buckled is remembered until the next switch-on after the car was off and blocks
 the exit even after unbuckling, a rear-left buckle during the exit stops the seat, and the return's rearward hold
 follows the belt heard buckled now; a rear-left belt not heard is no rear passenger); the
-driver's new buckle or switch-on, with the door shut, returns it (never a remote start), and the out state survives
+driver's new buckle or switch-on, with the door shut, returns it (never a remote start; with the door open, it
+returns when the door shuts), and the out state survives
 a restart. Both seats' own seat switch signals (`0xB512 0x8017` driver and `0xB512 0x8015` passenger: every switch,
 direction and the driver's memory buttons decoded; 0.3.1, **not yet tested on a car**) and
 the position-based fallback stop that seat's running move as the seat switch (one seat's switch never touches the
@@ -100,6 +101,17 @@ switch never stops, blocks or cancels the other seat, and a switch heard held st
 the passenger's waiting exit, the return and a retry). The driver's memory button 2 now drops the remembered
 sitting position like memory 1 (`memory N pressed: ...`); the passenger's byte 9 is only a press that stops the
 passenger seat, never a memory drop.
+**Unreleased, ticket 20** (not released; not tested on a car): the driver's seat no longer stays Out when its return
+event was missed. A switch-on after a head-unit sleep is no longer taken for a remote start: the remote-start
+value is kept across the wake (the car sends it only on subscribe and on change), and only a heard "active" counts
+as remote (D39). A buckle or switch-on with the driver's door open is remembered (status `out`, detail `returns
+when the door shuts`), and the seat returns when the door shuts, if the driver is still buckled or the car on and
+no remote start is active; a switch-off, a sleep, a helper restart, a seat switch or memory button press, easy exit
+Disabled or leaving Out forget it, and a door stop during a return does not set it (D40). The driver's belt heard
+0, then only unknown values (3, a bad CRC, or nothing), then 1 within 30 s of the last 0 is a buckle (D41; visit
+8's R, where the belts went silent and came back all 3 after a wake). A wall clock jump of at most 60 s within 5 s
+of a wake is the clock being corrected, not another sleep, so the readings heard since the wake are kept (D42). A
+restart or wake after the driver already buckled and switched on still moves nothing (D43).
 
 Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
 
@@ -197,7 +209,11 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
     restored at `init` (`{ automatic, rearBelt, sitting, out }`, and the same plus `rearBelt` nested under
     `passenger`; an invalid passenger part restores nothing), "an automatic" learned the first time gear P is heard and
     saved at once, the wake check (the wall clock jumping against the monotonic one, which pauses while the head
-    unit sleeps, makes every reading stale), the rear passenger block per seat (`blocked` at the switch-off for the
+    unit sleeps, makes every reading stale except the remote-start value, D39; a jump of at most 60 s within 5 s of
+    a wake is the clock being corrected and keeps them, D42), the driver's return event with the door open
+    remembered until the door shuts (`doorWait`, detail `returns when the door shuts`; then the driver still
+    buckled or the car on and no remote start; forgotten at a switch-off, a wake, a helper restart, a seat switch or
+    memory press, Disabled or leaving Out, D40), the rear passenger block per seat (`blocked` at the switch-off for the
     driver / at the standing check for the passenger by its rear belt heard buckled now or remembered from during
     the drive, D32/D36; it persists per seat, clears only at a switch-on after the car was off, and blocks only the
     exit; a stop during the exit), the passenger's exit waiting for standing while unbuckled and occupied,
@@ -236,7 +252,8 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
     (`01`/`02` each), byte 9 memory button (`01`/`02`, driver only); any non-zero byte 0-3 or 9 is held, bytes 4-8
     all `00` with those zero is released, a non-zero byte 4-8 alone is unknown, bytes 10-14 are ignored;
     `seatMemDR` is the driver's byte 9: 0, 1, 2 or null for any other value) and the edges: switched off,
-    switched on (remote while the remote start is active or not heard yet), driver buckled, passenger
+    switched on (remote only while the remote start is heard active, D39), driver buckled (also 0, then only
+    unknown values, 3, a bad CRC or nothing, then 1 within 30 s of the last 0: `late: true`, D41), passenger
     buckled/unbuckled, rear belts, both doors opened, a seat switch press per seat (released to held; a first-heard
     held value is no edge but its held level counts), a driver memory button press (released to 1 or 2, with its
     button); `standing()`: the last speed heard under 0.5 km/h and,
@@ -361,7 +378,8 @@ times against a simulated car (`test/easy-exit/`):
   signals it should leave to a replayed recording,
   `quiet(keys, on)` silences them mid-run; `sleep(t)` / `wake(t)`: a head-unit sleep (silent, undelivered signal
   events lost) and the wake (every subscribed signal again, the condition first, the gear 30 ms later, the seat
-  switch signal at 220 ms, the brake and speed 280 ms later, as visit 4);
+  switch signal at 220 ms, the brake and speed 280 ms later, as visit 4; `noWakeResend: ['remote']` leaves the
+  remote-start value out unless it changed during the sleep, as the car does, visit 8);
 - `harness.js`: runs the core against a `SimCar`, every line at its time, ticks when the core asks; scripts car
   changes with `at(t, fn)`; replays a car capture beside the sim car (`loadRecording`, `replay`), `sleep(t, ms)` for
   a head-unit sleep (the car sleeps, the wall clock jumps, the car wakes 1 s later; `wallShift` by hand);
@@ -370,13 +388,17 @@ times against a simulated car (`test/easy-exit/`):
   subscribes to (its header has the timeline);
 - `fixtures/visit2-drive.tsv`: the visit-2 drive: condition, gear, speed (thinned above 2 km/h),
   parking brake and doors (its header has the timeline);
-- `core-test.js`: the tests (139), among them the spec's state machine table as a state x event matrix, the seat
-  switch signal decoding unit tests (every byte and direction on both seats, unknown bytes, short payloads, edges,
-  `seatHeld` per seat, `memoryPressed`, `switchText`) and core tests (every switch value per seat, visit 8 M9's
-  forward tap included, held in/against the drive direction, memory 1 and 2, held at move starts both seats, a
-  press cancelling the rest of a return both seats, the last phase of a return, failing moves, values never
-  captured like byte 5, optional subscription, sleep/helper restart), memory 1 and 2 dropping the remembered
-  sitting position (return landing short, visit 7 M9-M11,
+- `core-test.js`: the tests (149), among them ticket 20's (D39-D43: a switch-on after a sleep with the remote
+  start not sent again returns the seat, also with R or D engaged 0.5 s after the return started; a remote start
+  heard before the sleep is kept; the door-open trigger for buckle and switch-on, its conditions at the shut and
+  every event that forgets it; the belt through unknown values, as unit tests and as visit 8's R; the clock
+  correction after a wake; a wake after buckling and switching on moving nothing), the spec's state machine table
+  as a state x event matrix, the seat switch signal decoding unit tests (every byte and direction on both seats,
+  unknown bytes, short payloads, edges, `seatHeld` per seat, `memoryPressed`, `switchText`) and core tests (every
+  switch value per seat, visit 8 M9's forward tap included, held in/against the drive direction, memory 1 and 2,
+  held at move starts both seats, a press cancelling the rest of a return both seats, the last phase of a return,
+  failing moves, values never captured like byte 5, optional subscription, sleep/helper restart), memory 1 and 2
+  dropping the remembered sitting position (return landing short, visit 7 M9-M11,
   first heard held, a press during an exit or return, a fore-aft press keeping it, a passenger byte-9 press keeping
   it), the passenger seat (belt/occupancy exit, waiting for standing, return only on buckle with the door shut,
   switch-on stopping the exit and never returning, buckles during exit/return, rear-right block and memory,
@@ -391,7 +413,12 @@ times against a simulated car (`test/easy-exit/`):
   measuring the worst one-seat STOP at 298 ms, first STOP with both seats 298 ms and the second 498 ms (one 200 ms
   STOP after the first; bounds 350 ms, +220 ms, +230 ms), and the STOP resend test using the 500 ms wait and the
   700 ms repeat;
-- `random-test.js`: the 18 safety invariants over seeded random event sequences (2000 runs by default, ~58 s; a failure
+- `random-test.js`: the 20 safety invariants (ticket 20 added: the driver's return waits for the door only after
+  a return event with the door not shut, starts at the door only with the driver buckled or the car on and no
+  remote start, and the trigger never survives a switch-off, a wake, a seat switch press, Disabled or leaving Out;
+  a buckle through unknown belt values only within 30 s of a 0 heard since the last wake, checked against the raw
+  lines; scripts get in with the door open, belts that go silent and come back unknown, and cars that don't
+  re-send the remote start at a wake) over seeded random event sequences (2000 runs by default, ~58 s; a failure
   prints its seed, the script and the core's log; `node test/easy-exit/random-test.js 1 <seed>` replays it): no
   rearward fore-aft motor job goes out unless the car really stands (checked at every job), the sitting position
   is never overwritten while Out or Returning (either seat), no motor job while Fault (cleared only by a switch-on)

@@ -321,7 +321,12 @@ const INVARIANTS = [
       SEATS.forEach((seat) => {
         const held = run.seatHeld[seat] === true;
         const bs = seatState(before, seat), as = seatState(r.state, seat);
-        if (!held && bs.motion === null && as.motion) run.seatPressed[seat] = false;
+        // a new move: from none, or one that replaced the move that ended in the same step (the passenger's exit
+        // started again by an unbuckling that came after the press, seed 1360 of the ticket 20 runs); a try again
+        // of a failed move is not a new move
+        const retry = r.out.log.some((l) => /failed \(\d+ in a row\): again/.test(l) && (seat === 'passenger') === /^passenger: /.test(l));
+        const replaced = bs.motion && as.motion && bs.motion.startedAt !== as.motion.startedAt && !retry;
+        if (!held && ((bs.motion === null && as.motion) || replaced)) run.seatPressed[seat] = false;
       });
       r.out.helper.forEach((line) => {
         const job = motorJobOf(line);
@@ -547,6 +552,63 @@ const INVARIANTS = [
       });
     },
   },
+  {
+    // D40 (ticket 20): the driver's return waits for the door only after a return event with the door not shut; a
+    // return that starts on a door line (no other return event in it) comes from that remembered trigger, with the
+    // driver buckled or the car on and no remote start active (as the car really is); a switch-off, a wake, the
+    // driver's seat switch or memory button held, Disabled or leaving Out forget it.
+    name: 'the driver\'s return waits for the door only as D40 allows',
+    step(run, input, before, r) {
+      const b = before, a = r.state;
+      const msg = input.kind === 'line' ? P.parseLine(input.line) : null;
+      const key = msg && msg.type === 'ev' ? msg.key : null;
+      const bytes = key ? P.bytes(msg.hex) : [];
+      const on = (c) => c === READY || c === DRIVING;
+      if (!b.doorWait && a.doorWait) {
+        run.doorWaits++;
+        assert.notStrictEqual(a.car.doorDR, 'shut', 'remembered a return event with the door heard shut');
+      }
+      if (b.phase === 'out' && a.phase === 'returning' && key === P.EV.door && !b.resume) {
+        assert.ok(b.doorWait, 'a return started at the door with no trigger remembered');
+        const c = run.h.car.c;
+        assert.ok(c.beltDR === 1 || on(c.cond), 'a return at the door with the driver unbuckled and the car off');
+        assert.ok(!c.remoteStart, 'a return at the door during a remote start');
+        run.doorReturns++;
+      }
+      let forget = null;
+      if (key === P.EV.cond && bytes.length >= 6 && on(b.car.cond) && (bytes[5] === ENDING || bytes[5] === RESIDING)) forget = 'a switch-off';
+      if (key === P.EV.seat && bytes.length >= 15 && (bytes[0] || bytes[1] || bytes[2] || bytes[3] || bytes[9])) forget = 'the seat switch';
+      if (r.out.log.some((l) => /^woke from a sleep/.test(l))) forget = 'a wake';
+      if (a.phase !== 'out') forget = 'phase ' + a.phase;
+      if (forget) assert.ok(!a.doorWait, 'the door trigger survived ' + forget);
+    },
+  },
+  {
+    // D41 (ticket 20): a driver's buckle through unknown belt values counts only with the belt heard 0 (with only
+    // unknown values since: 3, a bad CRC) within 30 s before the 1, since the last wake; checked against the raw lines
+    name: 'a buckle through unknown belt values only within 30 s of a 0',
+    step(run, input, before, r) {
+      const now = run.h.t;
+      if (r.out.log.some((l) => /^woke from a sleep/.test(l))) run.zeroAt = null;
+      const msg = input.kind === 'line' ? P.parseLine(input.line) : null;
+      const late = r.out.log.some((l) => /driver buckled \(through unknown belt values\)/.test(l));
+      if (!msg || msg.type !== 'ev' || msg.key !== P.EV.belt) {
+        assert.ok(!late, 'a buckle through unknown on a line that is no belts message');
+        return;
+      }
+      const b = P.bytes(msg.hex);
+      const ok = b.length >= 7 && crc3530(b) === b[0] && (b[1] & 15) !== 15;
+      const v = ok ? b[2] & 3 : null;
+      const zeroAt = run.zeroAt;
+      if (late) {
+        assert.ok(v === 1 && zeroAt !== null && now - zeroAt <= 30000, 'a buckle through unknown with the last 0 at ' +
+          zeroAt + ' (now ' + now + ')');
+        run.lateBuckles++;
+      }
+      if (v === 0) run.zeroAt = now;
+      else if (v !== null && v !== 3) run.zeroAt = null;
+    },
+  },
 ];
 const REAR_GRACE_MS = 500;
 const STOP_MS = 1000;
@@ -634,8 +696,10 @@ function makeRun(seed) {
   if (rand() < 0.3) driverExit.returnIfMoved = false;
   const exit = Object.assign({}, driverExit, { passenger: passengerExit });
   car.beltRL = rand() < 0.15 ? 1 : 0;
+  // D39: in half the runs the car does not send the remote-start value again at a wake unless it changed (visit 8)
+  const noWakeResend = rand() < 0.5 ? ['remote'] : [];
   const h = new Harness({ core: saved ? { saved: { automatic: true } } : undefined, settings: exit,
-    car: { car: car, quiet: auto ? [] : ['gear'] } });
+    car: { car: car, quiet: auto ? [] : ['gear'], noWakeResend: noWakeResend } });
 
   const script = [];
   const silent = [];   // when the seat module doesn't answer: [from, to]
@@ -650,7 +714,7 @@ function makeRun(seed) {
       'door', 'door', 'doorPS', 'psSetting', 'psSetting',
       'remote', 'standby', 'quiet', 'sleep', 'wakeOff', 'settings', 'rear', 'rearRR', 'offRear',
       'rearMemory', 'rearRRMemory', 'seatSwitch', 'seatSignal', 'seatSignal', 'psSeatSwitch', 'fold', 'failing', 'rearReturn', 'master', 'comfort',
-      'failStop', 'failStop']);
+      'failStop', 'failStop', 'doorIn', 'doorIn', 'beltGap', 'beltGap']);
     let ev = null;
     if (kind === 'switchOff') ev = [[0, { cond: ENDING }], [240, { cond: RESIDING }]];
     else if (kind === 'switchOn') ev = [[0, { cond: READY }], [Math.round(between(100, 800)), { cond: DRIVING }]];
@@ -694,6 +758,34 @@ function makeRun(seed) {
       ev = [[0, a], [Math.round(between(300, offAt - 500)), b2],
         [offAt, { cond: ENDING }], [offAt + 240, { cond: RESIDING }], [offAt + 280, c2]];
       t += offAt + 280;
+    }
+    else if (kind === 'doorIn') {
+      // D40 (ticket 20): the driver buckles or switches on with the door still open, and shuts it later (sometimes
+      // after unbuckling again)
+      const what = pick([{ beltDR: 1 }, { cond: READY }, { beltDR: 1 }]);
+      const shut = 600 + Math.round(between(300, 8000));
+      ev = [[0, { doorDR: 1 }], [300, { beltDR: 0 }], [600, what]];
+      if (rand() < 0.2) ev.push([Math.round(between(700, shut)), { beltDR: 0 }]);
+      ev.push([shut, { doorDR: 0 }]);
+      t += shut;
+    } else if (kind === 'beltGap') {
+      // D41 (ticket 20): the driver's belt 0, the belts silent for a while (up to 40 s), back with every belt
+      // unknown (3), and the driver 1 a moment later; or back with the driver 1 at once
+      const gap = Math.round(pick([between(300, 25000), between(25000, 40000)]));
+      const allUnknown = rand() < 0.7;
+      script.push({ t: at, what: 'driver belt 0, belts silent ' + gap + ' ms, then ' + (allUnknown ? 'all 3, then ' : '') + 'driver 1' });
+      h.at(at, (hh) => hh.car.set({ beltDR: 0 }, hh.t));
+      h.at(at + 100, (hh) => hh.car.quiet(['belt'], true));
+      h.at(at + 100 + gap, (hh) => {
+        hh.car.quiet(['belt'], false);
+        hh.car.set(allUnknown ? { beltDR: 3, beltPS: 3, beltRL: 3, beltRR: 3 } : { beltDR: 1 }, hh.t);
+      });
+      if (allUnknown) {
+        const back = { beltDR: 1, beltPS: pick([0, 1]), beltRL: 0, beltRR: 0 };
+        h.at(at + 300 + gap, (hh) => hh.car.set(back, hh.t));
+      }
+      t += 300 + gap;
+      continue;
     }
     else if (kind === 'door') ev = [[0, { doorDR: pick([0, 1]) }]];
     else if (kind === 'doorPS') ev = [[0, { doorPS: pick([0, 1]) }]];
@@ -835,7 +927,8 @@ function makeRun(seed) {
     seatPressed: { driver: false, passenger: false }, seatPressAt: { driver: null, passenger: null }, seatPresses: 0,
     memDropPending: false, gwOutstanding: null, gwOutstandingAt: 0,
     psPrevBelt: null, psWallShift: 0, psUnbuckle: false, psBuckle: false, psExits: 0, psReturns: 0,
-    waitingExits: 0, buckleDuringExit: 0, unbuckleDuringReturn: 0, bothMoving: 0, psUnknownBelts: 0, quickStoppingBelts: 0 };
+    waitingExits: 0, buckleDuringExit: 0, unbuckleDuringReturn: 0, bothMoving: 0, psUnknownBelts: 0, quickStoppingBelts: 0,
+    doorWaits: 0, doorReturns: 0, zeroAt: null, lateBuckles: 0 };
   run.truth = () => {
     const c = h.car.c;
     // D29: a car the backend has never seen in P stands on the speed alone
@@ -898,6 +991,9 @@ function main() {
   let psReturns = 0;
   let psUnknownBelts = 0;
   let quickStoppingBelts = 0;
+  let doorWaits = 0;
+  let doorReturns = 0;
+  let lateBuckles = 0;
   for (let seed = first; seed < first + runs; seed++) {
     let run = null;
     try {
@@ -932,6 +1028,9 @@ function main() {
     psReturns += run.psReturns;
     psUnknownBelts += run.psUnknownBelts;
     quickStoppingBelts += run.quickStoppingBelts;
+    doorWaits += run.doorWaits;
+    doorReturns += run.doorReturns;
+    lateBuckles += run.lateBuckles;
   }
   // the runs must reach the cases that matter, or they prove little
   assert.ok(exits > runs / 5 && returns > runs / 20, 'too few moves: ' + exits + ' exits, ' + returns + ' returns');
@@ -950,6 +1049,9 @@ function main() {
   assert.ok(psExits > runs / 25 && psReturns > runs / 50, 'too few passenger moves: ' + psExits + ' exits, ' + psReturns + ' returns');
   assert.ok(psUnknownBelts > runs / 20, 'too few unknown passenger belt values: ' + psUnknownBelts);
   assert.ok(quickStoppingBelts > runs / 20, 'too few passenger belt changes while a stopped move was ending: ' + quickStoppingBelts);
+  assert.ok(doorWaits > runs / 20 && doorReturns > runs / 50, 'too few door-open triggers: ' + doorWaits + ' remembered, ' +
+    doorReturns + ' returned at the door');
+  assert.ok(lateBuckles > runs / 50, 'too few buckles through unknown belt values: ' + lateBuckles);
   console.log('PASSED: ' + runs + ' random runs (seeds ' + first + '-' + (first + runs - 1) + '), ' + INVARIANTS.length +
     ' invariants, ' + exits + ' exits, ' + returns + ' returns, ' + psExits + ' passenger exits, ' + psReturns + ' passenger returns, ' +
     blocked + ' blocked (' + rearMemoryBlocks + ' by the remembered belt), ' + rearStops + ' stopped by a rear buckle, ' +
@@ -957,7 +1059,8 @@ function main() {
     ' stops during a failing move, ' + seatPresses + ' seat switch presses, ' + bothMoving + ' both moving, ' +
     waitingExits + ' waiting passenger exits, ' + buckleDuringExit + ' buckles during an exit, ' +
     unbuckleDuringReturn + ' unbuckles during a return, ' + psUnknownBelts + ' unknown passenger belts, ' +
-    quickStoppingBelts + ' belt changes while stopping, ' + faults + ' faults, ' + ((Date.now() - started) / 1000).toFixed(1) +
+    quickStoppingBelts + ' belt changes while stopping, ' + doorWaits + ' door-open triggers (' + doorReturns +
+    ' returned at the door), ' + lateBuckles + ' buckles through unknown, ' + faults + ' faults, ' + ((Date.now() - started) / 1000).toFixed(1) +
     ' s (random, node ' + process.version + ')');
 }
 
