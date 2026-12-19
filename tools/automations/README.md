@@ -366,6 +366,10 @@ after <N> s in <suite>; its last line: <...>` and exits 124; a clean run ends wi
 passed`. No container is left behind, interrupted or not. Arguments go to `test/test.js`. The same files run on the
 Mac's Node (`node test/test.js` and the two below) as a quick loop while writing, not as a result.
 
+CI (`.github/workflows/test.yml` at the repo root) runs the same three suites and the app's on every push, each in
+its own job on `node:8.16.2-slim` with its own cap (core 5, random 15, process 12, app 5 minutes), on GitHub's
+x86_64 runners, the car's architecture; a Mac's colima runs the image as arm64. A red job names its suite.
+
 The core and process suites end on one line that is enough alone, so a run cut with `tail -1` or `grep` keeps it:
 `PASSED: 62 passed, 0 failed (node v8.16.2)`, or `FAILED: 61 passed, 1 failed: <test name> [<first line of its
 error>] (node v8.16.2)`, which names at most five failed tests, then `and N more` (the core suite says `core, node`). The error's line says which wait

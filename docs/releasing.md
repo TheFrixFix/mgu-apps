@@ -30,9 +30,10 @@ A release that ships one feature bumps its version in the feature PR itself.
 3. For the app it prints the current `requires`: decide whether it changes (below).
 4. Update the status texts that name versions by hand (`git grep -n '<old version>'` finds them): the top-level `README.md`'s line on what is tested off the car only, and any "works with app/service X" notes.
 5. `scripts/bump.js --check` must pass (the completion criterion is below).
+   CI runs it on every pull request (the `versions ahead of main` job in `.github/workflows/test.yml`), so a PR whose version isn't ahead of `main` shows red.
 
 **Two PRs bump to the same version:** the first to merge wins.
-The other then fails `--check` (its version is no longer above `main`'s); fix it with `git rebase origin/main` and `scripts/bump.js <part>` again, which also relabels the README entry this branch added.
+The other then fails `--check` (its version is no longer above `main`'s; CI shows it once the PR is updated or rerun, since a merge to `main` doesn't rerun other PRs' checks); fix it with `git rebase origin/main` and `scripts/bump.js <part>` again, which also relabels the README entry this branch added.
 
 ## Route 2: a `release/...` PR bundling several merged features
 

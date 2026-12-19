@@ -13,6 +13,7 @@ My own apps and tools for the car (BMW M440i, MGU head unit, iDrive 7, firmware 
 | `mgu-repo.json` | the mgu-store's index of this repo: what the Store offers when the repo is added as a source |
 | `docs/automations-protocol.md` | the contract between the app and the backend |
 | `docs/releasing.md`, `scripts/bump.js` | releasing the service, the app or the roller hook: the steps, and the script that sets a part's version everywhere it lives and checks it is ahead of `main` |
+| `.github/workflows/test.yml` | CI: on every push, the core, random, process and app suites on Node 8.16.2 (one job each, on x86_64 as the car); on a pull request, `scripts/bump.js --check` and its tests |
 
 Research, car facts and the issue trackers stay in the workspace: `../car-docs/`, `../research/`, `../.scratch/steering-roller-remap/`.
 
