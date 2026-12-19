@@ -2,22 +2,21 @@
 // Easy exit's pure core: signal decoding (signals.js), two seat state machines (here; driver and passenger share
 // the code) and the seat motion controllers (motion.js), behind one interface. No clock, no timers, no I/O: every
 // input carries its times, every effect is an output. The backend shell (lib/easy-exit.js) owns the helper process,
-// the files and the timers, and feeds it. Node 8 compatible. Spec: the workspace's .scratch/easy-exit/spec.md.
+// the files and the timers, and feeds it. Node 8 compatible. Wire facts: docs/automations-protocol.md.
 //
 //   init(opts) -> state                       opts: { motion: overrides of motion.js DEFAULTS,
 //                                                    saved: what out.persist last gave (the shell's file) }
-//   A saved state restores Out (spec: "start | saved state on disk | Out | none"): nothing moves until a new
-//   return event. One that makes no sense is ignored.
+//   A saved state restores Out without moving anything; one that makes no sense is ignored.
 //   step(state, input) -> { state, out }      the state passed in is not changed
 //
 // The driver's seat state stays at the top level of `state`; the passenger's is `state.passenger`. The saved state
-// keeps the driver's keys at the top level and the passenger's in a nested `passenger` object (D27, D34-D37).
+// keeps the driver's keys at the top level and the passenger's in a nested `passenger` object.
 //
 // input: { kind, wall, mono, ... }  (wall: ms since the epoch; mono: monotonic ms, pauses while the unit sleeps)
 //   { kind: 'helper', up: true | false }      the helper process started / is gone
 //   { kind: 'line', line }                    a line the helper wrote (lib/easy-exit/protocol.js)
 //   { kind: 'settings', settings, master }    the feature's settings section and the master switch
-//   { kind: 'comfort', on }                   Comfort's easy exit setting (D9): on, ours is Disabled
+//   { kind: 'comfort', on }                   Comfort's easy exit setting: on, ours is Disabled
 //   { kind: 'tick' }                          time passed (the shell ticks at out.wakeAt)
 //   { kind: 'save-position', id, seat }       read where a seat is now, for "save current position as exit
 //                                             position"; the answer comes as out.saved
@@ -34,71 +33,28 @@
 // settings (the feature's section, lib/easy-exit.js): { enabled, exitMode, moveBack, saveAllAxes, exitPosition,
 //   passenger: { enabled, exitMode, moveBack, saveAllAxes, exitPosition }, rearBlock, returnIfMoved, ... }
 //
-// States (spec): disabled (seat off, the master switch off, or Comfort's easy exit on), idle, exiting, out,
-// returning, fault, per seat. Interruptions (D13, D17, D21): a switch-on, losing
-// standing, a rear buckle or the seat switch stop the exit (Out, the sitting position kept); the door opening or the
-// seat switch stop the return; a rearward drive needs the car standing and no rear passenger, at every motor job,
-// and a return holds it otherwise and finishes it at the next standstill. Each seat's own switch is the car's own
-// signal (0xb512 0x8017 driver, 0xb512 0x8015 passenger: any switch byte 0-3 or byte 9 held): a press stops that
-// seat's running move at once as the seat switch (one abort, STOP, switched, nothing learned), also after a failed
-// move's STOPs (no retry, no Fault count); the position-based checks in motion.js remain the fallback. One seat's
-// switch never stops, blocks or cancels anything of the other seat. A switch heard held when a move of that seat
-// would start (the exit, the return, a retry, the passenger's waiting exit too) starts nothing: the state stays as
-// it was (Out keeps the sitting position) until the switch is released and the next proper trigger comes. A press
-// while the rest of a return waits (D17) cancels that rest like that seat's door opening, even while driving and
-// as a held level: Out keeps the sitting position (Idle drops it with "Return even if the seat was moved" off)
-// until the next return event. A press after a return's motors were confirmed stopped, while only the session is
-// being closed, ends as a finished return (Idle, sitting position dropped) in both settings, without remembering it
-// in `returned`. The driver's memory button 1 or 2 heard held (0xb512 0x8017 byte 9; also first heard held) drops
-// the remembered sitting position from the last return so the next exit takes the seat's real position; during an
-// exit whose sitting position has not been read yet the drop waits until that exit ends, so the exit's own sitting
-// position still uses it, and a press during a return never leaves it set. The passenger's byte 9 is only a press
-// (it stops the passenger seat) and never drops a remembered sitting position. Ticket 18 (D38): a change of the
-// active driver profile number (0x100b 0x8004) between the start of the exit and the end of the return cancels the
-// return and forgets the driver's sitting position, whatever "Return even if the seat was moved" says; the number
-// heard when the exit starts is saved with the sitting position, the cancellation stays if the number changes back,
-// and the passenger seat is untouched. A change while a move of the driver's seat runs stops it (no retry, no Fault
-// count) and drops the sitting position once it has ended; a change with no move running drops it at once (Disabled
-// and Fault keep their phase: enable() and the switch-on fault clearing pick Idle when nothing is remembered). A
-// change also drops the last return remembered for drift. Numbers other than 0-6 and 10 (14 default, 15 none) are
-// not known and change nothing. A sleep, wake or helper restart forgets the number heard (null) until it is heard
-// again: an unheard number is not a change.
-// A failed move is tried again
-// at once, where it could start now (a stop heard while it was failing ends it instead); three in a row put it into
-// Fault until the next switch-on (D25). A rear-left belt (driver) or rear-right belt (passenger) heard buckled also
-// blocks the exit in front of it until the next switch-on after the car was switched off (D32, D36); the return's
-// rearward check keeps to the belt's value now (D31). The passenger seat exits when its belt is heard buckled ->
-// unbuckled while occupied (exactly 3) and standing, waits for standing if it was not, returns only on a new buckle
-// with its door shut, and never exits on a switch-off or returns on a switch-on (D34-D36). The belt is also checked
-// by its level at the moment a move would start or stop (review fix-17): a waiting exit is dropped by exactly 1,
-// unknown keeps waiting, and an exit starts only with exactly 0; a running exit stops on exactly 1 and a running
-// return on exactly 0, also through unknown (no edge); retries need exactly 0 (exit) or 1 (return). A new unbuckling
-// after a buckle stopped an exit is a new exit trigger once standing (first sitting kept); a new buckle after an
-// unbuckling stopped a return continues the return only with the door shut (else stays Out); unknown keeps a
-// stopped return's exit waiting unless a new buckle came after the unbuckling; unbuckling cancels the D17 waiting
-// rearward rest and exits once standing. An Automatic exit relative to an existing sitting position never drives
-// forward (`noForward`). A return from restored Out, a switch-on or a helper restart with the belt already buckled
-// still needs a new buckle edge (D43: also a wake after the driver buckled and switched on).
-// Ticket 20 (D39-D42): the driver's buckle or a non-remote switch-on with the driver's door not shut is remembered
-// (`doorWait`, status detail "returns when the door shuts"), and the return starts when the door is heard shut, if
-// the driver is still heard buckled or the car on and no remote start is heard active; a switch-off, a sleep, a
-// helper restart, the driver's seat switch or memory button held, a driver profile change (D38), easy exit Disabled
-// or leaving Out forget it
-// (D40; not set by a door stop during a return, D21). The remote-start value survives a wake (the car does not send
-// it again) and only a heard "active" is a remote start (D39). A wall clock jump within WAKE_SETTLE_MS of a wake
-// is the clock being corrected, not a second sleep (D42). The driver's belt 0 -> unknown -> 1 within 30 s is a
-// buckle (D41, signals.js).
-// Ticket 22 (D44): Out with no other detail while that seat's belt is heard 1, its door shut and the car standing
-// (the driver's also with the car on) publishes detail "buckle again": nothing new will return the seat (D43), and
-// unbuckling and buckling will. Only what is published: no write, no move; a tick drops it when gear P goes stale.
-// Persisted (D27, D15, D32, D38): { automatic, rearBelt, sitting, out, profile, passenger: { rearBelt, sitting, out } }
-// when a seat's exit finishes (or stops, or ends in Fault), and when a stopped return leaves the seat elsewhere (the
-// new out position); profile (driver only, with sitting) is the known driver profile number heard when the exit
-// started, absent when none was heard or it is unknown, and an older file without it restores null;
-// { automatic, rearBelt } / { automatic, passenger: { rearBelt } } when a seat's rear belt memory changes;
-// { automatic } (or null on a manual) when a return finishes or the sitting position is dropped; { automatic: true }
-// once, when gear P is first seen. Never during a move of either seat: a write asked for while one runs waits until
-// it has ended.
+// States, per seat: disabled, idle, exiting, out, returning, fault.
+//
+// Where each part is:
+//   step, the order of checks in one step         step; guard (each step), wakeCheck (sleep and clock correction)
+//   inputs                                        onHelper, onLine, onSettings, onComfort, onTick, onSavePosition
+//   car events (signals.js edges)                 onEdge: switch-off exit, switch-on stops, faults cleared,
+//                                                 rear belt memories cleared
+//   the exit                                      startExit, exitTargets (Fixed / Automatic, MOVE_BACK),
+//                                                 rearBlock, rearBlocked, rearBlockedNow, rearCheck
+//   the return                                    onReturnEvent, startReturn (moved while out: MOVED_COUNTS),
+//                                                 doorWaitCheck, forgetDoorWait, resume, cancelResume, mayRearward
+//   the passenger's triggers                      onPassengerUnbuckled, onPassengerBuckled, passengerBeltLevel,
+//                                                 passengerCheck, clearPassengerWait
+//   the seat switch and memory buttons            seatSwitchCheck, memoryHeld
+//   a driver profile change                       profileCheck
+//   a move's end                                  moveDone (sitting kept across trips: SITTING_TOLERANCE),
+//                                                 movedOut, dropSitting, mayExitAgain, mayReturnAgain, fault
+//   status for the app                            status, outHint
+//   the saved state                               save, toSave (written only once no move runs), restored, init
+//   motion and the gateway                        motion.js, link.js; frames in protocol.js
+//
+// The saved state's keys and when the file is written: docs/automations-protocol.md, "Saved state".
 'use strict';
 
 const P = require('./protocol');
@@ -107,7 +63,7 @@ const linkLib = require('./link');
 const motion = require('./motion');
 
 const SEATS = ['driver', 'passenger'];
-// The exit position (spec D3, D12, D16, D20, D37). Automatic: fore-aft only, back by the level's counts (rearward
+// The exit position. Automatic: fore-aft only, back by the level's counts (rearward
 // is minus). Fixed: the saved position (settings.exitPosition), fore-aft never forward.
 const MOVE_BACK = { little: 100, medium: 200, max: 250 };
 const DEFAULT_MOVE_BACK = 'medium';
@@ -115,22 +71,22 @@ const DEFAULT_MOVE_BACK = 'medium';
 // unit sleeps (workspace car-docs/head-unit.md, "Clocks across a sleep"). A wall clock set by hand or by the car
 // looks the same; it only makes the readings stale, the safe side.
 const WAKE_JUMP_MS = 1000;
-// D42: a jump this soon (monotonic ms) after a wake is the clock being corrected (seen 0.34 s and 2.3 s after it,
+// A jump this soon (monotonic ms) after a wake is the clock being corrected (seen 0.34 s and 2.3 s after it,
 // visit 8), not another sleep: the readings heard since the wake are kept. Only a jump of at most
 // CORRECTION_MAX_MS either way (the car's were about 1 s): a longer one is a sleep however soon it comes.
 const WAKE_SETTLE_MS = 5000;
 const CORRECTION_MAX_MS = 60000;
 const DOOR_WAIT = 'returns when the door shuts';
-const BUCKLE_AGAIN = 'buckle again';   // D44: Out, and unbuckling and buckling is the way back
-// An axis further than this from both where the exit left it and where the driver sat has been moved while out
-// (D14, D22): the seat switch, a memory recall or someone else. The fold returns exactly (car-docs/vehicle-signals.md)
+const BUCKLE_AGAIN = 'buckle again';   // Out, and unbuckling and buckling is the way back
+// An axis further than this from both where the exit left it and where the driver sat has been moved while out:
+// the seat switch, a memory recall or someone else. The fold returns exactly (car-docs/vehicle-signals.md)
 const MOVED_COUNTS = 10;
 // The seat stays exactly where a move left it (car-tested at visit 6: 9 of 10 moves began at exactly the count the
 // one before ended at; the other was a memory recall, 5 counts away), but a return may stop a few counts off its
 // target (the coast). This much difference between the return's final read and the next exit's first read is read
 // noise only, so the seat is untouched; a larger change is the driver moving the seat.
 const SITTING_TOLERANCE = 2;
-const MAX_FAILURES = 3;   // failed moves in a row before Fault (D25)
+const MAX_FAILURES = 3;   // failed moves in a row before Fault
 const REAR_PASSENGER = 'rear passenger';
 
 function validPosition(p) {
@@ -144,30 +100,30 @@ function freshSeat(sitting, out, rearBelt, profile) {
     phase: 'disabled',
     motion: null,
     moving: null,         // what the running move is: 'exit' | 'return'
-    resume: false,        // Out with the rearward rest of a return left for the next standstill (D17)
+    resume: false,        // Out with the rearward rest of a return left for the next standstill
     exitTargets: null,    // where the running exit goes (a try again goes to the same place)
-    failures: 0,          // failed moves in a row (D25)
+    failures: 0,          // failed moves in a row
     faultWhy: '',
     learned: {},          // speed and coast per axis and direction (lib/easy-exit/motion.js); kept while running
     sitting: sitting || null,  // where the person sat, kept from the exit until the return
-    profile: profile === undefined ? null : profile, // driver: the profile number saved with sitting (ticket 18)
+    profile: profile === undefined ? null : profile, // driver: the profile number saved with sitting
     profileDrop: false,   // driver: a profile change was heard during a move of this seat; drop sitting at its end
     returned: null,       // the last return that finished: { sitting, pos }; not persisted
     returnedDrop: false,  // memory 1 or 2 was heard during an exit: its `returned` is dropped once that exit ends
     out: out || null,     // where the exit left the seat
     blocked: '',          // why the last switch-off / unbuckling moved nothing or its exit stopped
-    rearBelt: rearBelt === true, // the rear belt behind this seat was heard buckled (D32, D36); persisted
+    rearBelt: rearBelt === true, // the rear belt behind this seat was heard buckled; persisted
     pendingExit: false,   // passenger: an exit is wanted (unbuckled while not standing, or a return stopped by
                           // unbuckling); started only when the belt is heard as exactly 0 and the car stands
     buckleEdge: false,    // passenger: a buckled edge was heard (a new buckle); unbuckled or consumed clears it,
                           // unknown keeps it so a stopped move knows a new buckle came after the unbuckling
-    doorWait: false       // driver: a return event came with the door not shut; returns when it shuts (D40).
+    doorWait: false       // driver: a return event came with the door not shut; returns when it shuts.
                           // Not persisted
   };
 }
 
-// The saved state: { automatic: true } once gear P has been seen (D15), { rearBelt: true } while the driver's rear-left
-// belt is remembered (D32), plus { sitting, out, profile } while Out (profile, D38, only with a valid driver sitting
+// The saved state: { automatic: true } once gear P has been seen, { rearBelt: true } while the driver's rear-left
+// belt is remembered, plus { sitting, out, profile } while Out (profile only with a valid driver sitting
 // position and a known number); passenger: { rearBelt, sitting, out } nested. An older file without rearBelt reads as
 // not remembered; an older file without profile reads as null; a missing or invalid passenger part restores nothing.
 function restored(saved) {
@@ -204,7 +160,7 @@ function anyMotion(s) { return SEATS.some((seat) => !!seatOf(s, seat).motion); }
 function passengerEnabled(s) { return !!(s.settings && s.settings.passenger && s.settings.passenger.enabled === true); }
 function logSeat(seat, ctx, text) { ctx.log(seat === 'passenger' ? 'passenger: ' + text : text); }
 
-// Asks for the state to be written: at the end of the step, or once the move that runs then has ended (D27).
+// Asks for the state to be written: at the end of the step, or once the move that runs then has ended.
 function save(s) { s.savePending = true; }
 
 function toSave(s) {
@@ -227,17 +183,17 @@ function init(opts) {
     opts: { motion: o.motion || null },
     settings: { enabled: false, passenger: { enabled: false } },
     master: true,
-    comfort: false,       // Comfort's easy exit is on (D9)
+    comfort: false,       // Comfort's easy exit is on
     link: linkLib.init(),
     subsLeft: null,       // subscriptions not yet answered; null before the helper is up
     subError: '',
     car: signals.init(),
     clockGap: null,       // wall - mono at the last input: a jump in it is a sleep
-    wokeAt: null,         // mono of the last wake (D42)
-    automatic: saved.automatic,       // gear P has ever been seen: an automatic (D15)
+    wokeAt: null,         // mono of the last wake
+    automatic: saved.automatic,       // gear P has ever been seen: an automatic
     automaticSaved: saved.automatic,  // ... and that is on disk
-    lastProfile: null,                // the last known driver profile number heard (ticket 18); not persisted
-    savePending: false                // a write asked for, held until no move runs (D27)
+    lastProfile: null,                // the last known driver profile number heard; not persisted
+    savePending: false                // a write asked for, held until no move runs
   }, freshSeat(saved.sitting, saved.out, saved.rearBelt, saved.profile));
   s.passenger = freshSeat(saved.passenger.sitting, saved.passenger.out, saved.passenger.rearBelt);
   return s;
@@ -263,10 +219,10 @@ function status(s, seat, now) {
   return { status: map[d.phase], detail: '' };
 }
 
-// D44 (ticket 22): Out with no other detail and nothing new to return it (D43: our service restarted, or the unit
+// Out with no other detail and nothing new to return it (our service restarted, or the unit
 // woke, after the buckle or switch-on): the seat's own belt heard as exactly 1, its own door heard shut, standing
-// (D7, D29), and for the driver the car on (a remote start doesn't hide it, D28); the passenger's has no car-on
-// condition (D34, D35). Called after the other details are ruled out. A level: it changes only what is published.
+// and for the driver the car on (a remote start doesn't hide it); the passenger's has no car-on
+// condition. Called after the other details are ruled out. A level: it changes only what is published.
 function outHint(s, seat, now) {
   const d = seatOf(s, seat);
   if (d.phase !== 'out' || d.doorWait || d.blocked || d.resume) return false;
@@ -333,7 +289,7 @@ function step(prev, input) {
   passengerCheck(s, ctx);
   linkLib.pump(s.link, ctx);
 
-  // D27: written only once no move runs (a failed move's try again starts in the step that asked for the write)
+  // Written only once no move runs (a failed move's try again starts in the step that asked for the write)
   if (s.automatic && !s.automaticSaved) s.savePending = true;
   if (s.savePending && !anyMotion(s)) {
     out.persist = toSave(s);
@@ -347,7 +303,7 @@ function step(prev, input) {
     const d = seatOf(s, seat);
     if (d.motion) w = Math.min(w, motion.wakeAt(d.motion));
   });
-  // while a move runs, or the Out hint (D44) is shown, a tick when the gear heard last goes stale: standing is lost
+  // while a move runs, or the Out hint is shown, a tick when the gear heard last goes stale: standing is lost
   // then without an event
   const stale = signals.staleAt(s.car, s.automatic);
   const hint = out.status.detail === BUCKLE_AGAIN || out.passengerStatus.detail === BUCKLE_AGAIN;
@@ -356,14 +312,14 @@ function step(prev, input) {
   return { state: s, out: out };
 }
 
-// Out with the rearward rest of a return left (D17): it runs at the next standstill (and the rear belt free), the
+// Out with the rearward rest of a return left: it runs at the next standstill (and the rear belt free), the
 // seat's door shut. The door opening or that seat's seat switch press cancels the rest (onEdge/guard), until the
 // next return event; it never starts while that seat's switch is held.
 function resume(s, seat, ctx) {
   const d = seatOf(s, seat);
   if (d.phase !== 'out') d.resume = false;
   if (seat === 'passenger' && d.resume && signals.passengerUnbuckled(s.car)) {
-    // D: unbuckling cancels the waiting rest and is an unbuckling during the return: the exit waits for standing
+    // Unbuckling cancels the waiting rest and is an unbuckling during the return: the exit waits for standing
     d.resume = false;
     d.pendingExit = true;
     logSeat('passenger', ctx, 'unbuckled during the return: the waiting rest is cancelled, exit once standing');
@@ -376,8 +332,8 @@ function resume(s, seat, ctx) {
   startReturn(s, seat, ctx);
 }
 
-// D40: the driver's return event that came with the door not shut, returned when the door is heard shut: the driver
-// still heard buckled or the car on, and no remote start heard active (D28); otherwise it is forgotten. Leaving
+// The driver's return event that came with the door not shut, returned when the door is heard shut: the driver
+// still heard buckled or the car on, and no remote start heard active; otherwise it is forgotten. Leaving
 // Out (a return started by another event, Disabled) forgets it too; a held seat switch or memory button forgets it
 // in seatSwitchCheck, before this runs.
 function doorWaitCheck(s, ctx) {
@@ -401,7 +357,7 @@ function forgetDoorWait(s, ctx, why) {
   ctx.log(why + ': the return no longer waits for the driver\'s door');
 }
 
-// A seat switch press while Out waits for the rest of a return (D17) cancels the rest like the seat's door opening:
+// A seat switch press while Out waits for the rest of a return cancels the rest like the seat's door opening:
 // Out keeps the sitting position, or drops it (Idle) with "Return even if the seat was moved" off, until the next
 // return event.
 function cancelResume(s, seat, ctx) {
@@ -417,8 +373,8 @@ function cancelResume(s, seat, ctx) {
 }
 
 // A rearward fore-aft drive is allowed only while the car stands and, with "Disabled with rear passengers" on, the
-// rear belt behind this seat isn't heard buckled now (spec D30, D31, D36: "no rearward move unless standing and not
-// rear-blocked"). The remembered belt blocks only the exit (D32), not a rearward return. The return holds a rearward
+// rear belt behind this seat isn't heard buckled now. The remembered belt blocks only the exit, not a rearward
+// return. The return holds a rearward
 // drive otherwise, and finishes it when both hold again.
 function mayRearward(s, ctx, seat) {
   return isStanding(s, ctx) && !rearBlockedNow(s, seat);
@@ -427,10 +383,10 @@ function mayRearward(s, ctx, seat) {
 function isStanding(s, ctx) { return signals.standing(s.car, ctx.now, s.automatic); }
 
 // Each seat's own switch signal (0xb512 0x8017 driver, 0xb512 0x8015 passenger: any switch byte 0-3 or byte 9
-// held; D13, D21): during a move of that seat it stops at once as the seat switch, in every phase, also after a
+// held): during a move of that seat it stops at once as the seat switch, in every phase, also after a
 // failed move's STOPs (motion.seatSwitch sets aborted and switched: no retry, no Fault count, nothing learned; the
 // core's outcome is the same as the position-detected seat switch). While that seat is Out and waits for the rest
-// of a return (D17) a press cancels the rest (cancelResume), also while driving: the sitting position is kept, or
+// of a return a press cancels the rest (cancelResume), also while driving: the sitting position is kept, or
 // dropped (Idle) with "Return even if the seat was moved" off, until the next return event. The held level counts
 // too, also first heard held. One seat's switch never stops, blocks or cancels anything of the other seat.
 function seatSwitchCheck(s, ctx) {
@@ -448,7 +404,7 @@ function seatSwitchCheck(s, ctx) {
   });
 }
 
-// Ticket 16: memory 1 or 2 moves the driver's seat without easy exit, so the last return's remembered sitting
+// Memory 1 or 2 moves the driver's seat without easy exit, so the last return's remembered sitting
 // position is stale. Drop it; during an exit that has not read its sitting position yet the drop waits for the
 // exit's end (moveDone), where the old memory still applies to that exit (the press came after its first read).
 // The passenger's byte 9 is only a press (it stops the passenger seat) and never reaches this.
@@ -463,7 +419,7 @@ function memoryHeld(s, ctx) {
   s.returnedDrop = false;
 }
 
-// Ticket 18 (D38): a change of the active driver profile number cancels the return and drops the driver's sitting
+// A change of the active driver profile number cancels the return and drops the driver's sitting
 // position, whatever "Return even if the seat was moved" says; the passenger seat is untouched. The number saved at
 // the exit's start is compared with the known number heard now: no saved number (or the same) behaves as before.
 // A change during a move of the driver's seat aborts it (unless already aborted, as by the door opening: the drop
@@ -495,7 +451,7 @@ function profileCheck(s, ctx) {
   }
 }
 
-// The standing check while a move runs (D13, D17): the exit stops when the car no longer stands; the return goes
+// The standing check while a move runs: the exit stops when the car no longer stands; the return goes
 // on, but never rearward (motion.js holds the rearward fore-aft drive and STOPs it if it runs).
 function guard(s, ctx) {
   seatSwitchCheck(s, ctx);
@@ -512,11 +468,11 @@ function guard(s, ctx) {
   });
 }
 
-// D7: after a sleep every reading is stale until it is heard again; the monotonic clock paused across it, so a gear
+// After a sleep every reading is stale until it is heard again; the monotonic clock paused across it, so a gear
 // P from before a long sleep would otherwise look fresh.
-// D39: the remote-start value is kept (the car sends it only on subscribe and on change; a remote start that wakes
-// the unit is a change). D42: a jump within WAKE_SETTLE_MS of a wake is the clock being corrected: the readings heard
-// since the wake are kept. A wake forgets the driver's remembered return trigger (D40).
+// The remote-start value is kept (the car sends it only on subscribe and on change; a remote start that wakes
+// the unit is a change). A jump within WAKE_SETTLE_MS of a wake is the clock being corrected: the readings heard
+// since the wake are kept. A wake forgets the driver's remembered return trigger.
 function wakeCheck(s, ctx) {
   const gap = ctx.wall - ctx.now;
   if (s.clockGap !== null && Math.abs(gap - s.clockGap) > WAKE_JUMP_MS) {
@@ -550,7 +506,7 @@ function onSettings(s, ctx, input) {
   SEATS.forEach((seat) => enable(s, seat, ctx));
 }
 
-// D9: while Comfort's easy exit is on, ours is Disabled (a move stops; the sitting position is kept).
+// While Comfort's easy exit is on, ours is Disabled (a move stops; the sitting position is kept).
 function onComfort(s, ctx, on) {
   if (on === s.comfort) return;
   s.comfort = on;
@@ -602,7 +558,7 @@ function onLine(s, ctx, line) {
   if (msg.type === 'ev') {
     const edges = signals.onEvent(s.car, msg, ctx.now);
     if (s.car.gear === signals.GEAR_P && !s.automatic) { s.automatic = true; ctx.log('gear P seen: an automatic'); }
-    // D32, D36: only a belts message heard as exactly 1 sets the memory, whatever the car's condition (it can only
+    // Only a belts message heard as exactly 1 sets the memory, whatever the car's condition (it can only
     // keep the seat still; a belt after the switch-off or during a remote start is remembered but cleared at the
     // next switch-on after the off state).
     if (msg.key === P.EV.belt) {
@@ -630,7 +586,7 @@ function onLine(s, ctx, line) {
   answers(s, ctx, linkLib.onLine(s.link, ctx, msg));
 }
 
-// D26, D36: a rear-left belt buckled during the driver's exit, or rear-right during the passenger's, stops that
+// A rear-left belt buckled during the driver's exit, or rear-right during the passenger's, stops that
 // seat at once (any try of it, also one already failing); the sitting position is kept (moveDone).
 function rearCheck(s, seat, ctx) {
   const d = seatOf(s, seat);
@@ -702,7 +658,7 @@ function onEdge(s, ctx, e) {
     if (e.type === 'switched-on') s.passenger.blocked = '';
   }
   if (e.type === 'switched-off') forgetDoorWait(s, ctx, 'switched off');
-  // D32, D36: the rear belt memories clear at a switch-on after the car was off, and at nothing else. A service
+  // The rear belt memories clear at a switch-on after the car was off, and at nothing else. A service
   // restart while the car is on hears its first condition as on (no edge), so it is no switch-on. Auto start/stop
   // keeps the condition driving and a remote start keeps it standby (no edge); the driver's switch-on clears them
   // even while the remote-start signal still reads active for a moment (visit 4).
@@ -718,7 +674,7 @@ function onEdge(s, ctx, e) {
   }
   let skipReturn = false;
   if (e.type === 'switched-on' && s.phase === 'fault') {
-    // Fault -> Idle, or Out (D25): this switch-on only clears it; the return waits for the next event
+    // Fault -> Idle, or Out: this switch-on only clears it; the return waits for the next event
     ctx.log('switched on: the fault is cleared');
     s.phase = s.sitting ? 'out' : 'idle';
     s.failures = 0;
@@ -732,7 +688,7 @@ function onEdge(s, ctx, e) {
     s.passenger.faultWhy = '';
   }
   if (e.type === 'switched-on' && s.phase === 'exiting' && s.motion) {
-    // Exiting -> Out (D13): stop; the sitting position is kept
+    // Exiting -> Out: stop; the sitting position is kept
     ctx.log('switched on during the exit: stop');
     motion.abort(s.motion, s.link, seatCtx(s, 'driver', ctx), 'switched on');
     skipReturn = true;
@@ -750,7 +706,7 @@ function onEdge(s, ctx, e) {
       d.resume = false;
     }
     if (d.phase === 'returning' && d.motion) {
-      // Returning -> Out (D21): stop until the next return event
+      // Returning -> Out: stop until the next return event
       logSeat(seat, ctx, (seat === 'driver' ? 'the driver\'s door opened during the return: stop'
         : 'the passenger\'s door opened during the return: stop'));
       motion.abort(d.motion, s.link, seatCtx(s, seat, ctx), 'door open');
@@ -844,7 +800,7 @@ function onPassengerUnbuckled(s, ctx) {
 }
 
 // Passenger only: a new buckle. It cancels a waiting exit and stops a running exit (passengerBeltLevel); while Out
-// it returns on the new buckle with the door shut (D34). A return still needs this new buckle.
+// it returns on the new buckle with the door shut. A return still needs this new buckle.
 function onPassengerBuckled(s, ctx) {
   const d = s.passenger;
   if (!enabled(s, 'passenger')) return;
@@ -855,7 +811,7 @@ function onPassengerBuckled(s, ctx) {
   }
 }
 
-// Starts or drops the passenger's waiting exit once the car stands (D35 and the assumed rules in the ticket):
+// Starts or drops the passenger's waiting exit once the car stands:
 // belt heard exactly 0, occupied exactly 3 and not rear-right-blocked; an empty or blocked seat drops the wait.
 // Belt heard exactly 1 drops it (also by level); unknown keeps waiting.
 function passengerCheck(s, ctx) {
@@ -902,13 +858,13 @@ function startExit(s, seat, ctx) {
   d.moving = 'exit';
 }
 
-// "Disabled with rear passengers" (D18, D26, D36): on unless the setting says off.
+// "Disabled with rear passengers": on unless the setting says off.
 function rearBlock(settings) { return settings.rearBlock !== false; }
-// ... and a rear passenger heard now (D30, D36): the rearward return and the running exit's stop use this.
+// ... and a rear passenger heard now: the rearward return and the running exit's stop use this.
 function rearBlockedNow(s, seat) {
   return rearBlock(s.settings) && (seat === 'passenger' ? signals.rearRightBuckled(s.car) : signals.rearLeftBuckled(s.car));
 }
-// The exit's block (D32, D36): heard now, or remembered from during the drive.
+// The exit's block: heard now, or remembered from during the drive.
 function rearBlocked(s, seat) {
   return rearBlockedNow(s, seat) || (rearBlock(s.settings) && seatOf(s, seat).rearBelt);
 }
@@ -931,10 +887,10 @@ function exitTargets(s, seat, baseSitting) {
   return { SLV: { by: -MOVE_BACK[level] } };
 }
 
-// Out -> Returning (D5, D11, D34): the driver's belt newly buckled (D41: also through unknown) or a non-remote
-// switch-on (D39: only a heard "active" is remote), the passenger's belt newly buckled only; with that seat's door
+// Out -> Returning: the driver's belt newly buckled (also through unknown) or a non-remote
+// switch-on (only a heard "active" is remote), the passenger's belt newly buckled only; with that seat's door
 // shut at that moment. Only edges heard while Out count. The driver's event with the door not shut is remembered
-// until the door shuts (D40, doorWaitCheck).
+// until the door shuts (doorWaitCheck).
 function onReturnEvent(s, ctx, seat, e) {
   const d = seatOf(s, seat);
   if (d.phase !== 'out' || !linkReady(s) || d.motion) return;
@@ -954,7 +910,7 @@ function onReturnEvent(s, ctx, seat, e) {
   startReturn(s, seat, ctx);
 }
 
-// The return to the sitting position. With "Return even if the seat was moved" off (D14, D22), checked as it is
+// The return to the sitting position. With "Return even if the seat was moved" off, checked as it is
 // about to start: an axis that is neither where the exit left it nor where the driver sat has been moved while
 // out, and nothing moves. A fold returns to one of the two (car-docs/vehicle-signals.md: exactly back, or after
 // an exit to the fore-aft position from before it; Comfort's bug 019), so it never cancels the return.
@@ -990,7 +946,7 @@ function dropSitting(s, seat, ctx) {
 }
 
 // Where a stopped return left the seat becomes the out position (persisted when it changed), so that "moved while
-// out" (D14) later compares with where we left it.
+// out" later compares with where we left it.
 function movedOut(s, seat, ctx, pos) {
   const d = seatOf(s, seat);
   const out = Object.assign({}, d.out);
@@ -1005,7 +961,7 @@ function movedOut(s, seat, ctx, pos) {
 }
 
 // A move that failed (not one stopped on purpose, nor a return that found the seat moved) counts towards Fault
-// (D25): it is tried again at once, and three in a row put easy exit into Fault. A move that finishes starts the
+// and it is tried again at once; three in a row put easy exit into Fault. A move that finishes starts the
 // count over.
 function moveDone(s, d, seat, ctx, r) {
   const moving = d.moving;
@@ -1016,7 +972,7 @@ function moveDone(s, d, seat, ctx, r) {
   const failed = !r.ok && !r.aborted;
   if (r.ok && !r.held.length && !r.notAt) d.failures = 0;
   if (failed) d.failures++;
-  // ticket 18 (D38): a driver profile change heard while this move ran ends it here: no retry, no movedOut, no
+  // A driver profile change heard while this move ran ends it here: no retry, no movedOut, no
   // Fault count for the aborted move, the sitting position dropped (Disabled and Fault keep their phase)
   if (seat === 'driver' && d.profileDrop) {
     d.profileDrop = false;
@@ -1061,7 +1017,7 @@ function moveDone(s, d, seat, ctx, r) {
       return;
     }
     if (r.notAt) {
-      // Out -> Idle (D14, D22): moved while out, "return even if the seat was moved" off
+      // Out -> Idle: moved while out, "return even if the seat was moved" off
       logSeat(seat, ctx, 'the seat was moved while out, "return even if the seat was moved" off: stays');
       dropSitting(s, seat, ctx);
     } else if (r.switched && r.ok && !r.held.length) {
@@ -1072,7 +1028,7 @@ function moveDone(s, d, seat, ctx, r) {
       logSeat(seat, ctx, 'returned: the seat switch came after the motors stopped');
       dropSitting(s, seat, ctx);
     } else if (r.switched) {
-      // Returning -> Idle when "return even if the seat was moved" is off (D21, D22): the driver took over and the
+      // Returning -> Idle when "return even if the seat was moved" is off: the driver took over and the
       // seat stays where they put it; otherwise Out with the sitting position kept
       if (!returnIfMoved(s)) {
         logSeat(seat, ctx, 'the seat switch during the return, "return even if the seat was moved" off: stays');
@@ -1099,7 +1055,7 @@ function moveDone(s, d, seat, ctx, r) {
       movedOut(s, seat, ctx, r.pos);
       if (failed) logSeat(seat, ctx, 'the return failed, and may not start again now: out until the next return event');
       else if (r.held.length && !r.aborted) {
-        // D17: the rest at the next standstill (with the door shut), without a new return event
+        // The rest at the next standstill (with the door shut), without a new return event
         logSeat(seat, ctx, 'not standing (or a rear passenger): the rearward rest of the return waits for the next standstill');
         d.resume = true;
       }
@@ -1124,7 +1080,7 @@ function moveDone(s, d, seat, ctx, r) {
       if (t && t.by !== undefined && r.from[a] !== undefined) d.exitTargets[a] = { to: r.from[a] + t.by };
     });
   }
-  // ticket 16: memory 1 or 2 heard during this exit, deferred so its own sitting position above still used `returned`
+  // Memory 1 or 2 heard during this exit, deferred so its own sitting position above still used `returned`
   if (d.returnedDrop) {
     d.returned = null;
     d.returnedDrop = false;
@@ -1159,7 +1115,7 @@ function moveDone(s, d, seat, ctx, r) {
   if (seat === 'passenger' && d.buckleEdge) onReturnEvent(s, ctx, 'passenger', { type: 'buckled' });
 }
 
-// A failed move is tried again only where it could start now (spec D13, D18, D21, D35): the driver's exit while the
+// A failed move is tried again only where it could start now: the driver's exit while the
 // car stands, isn't switched on, no rear passenger is heard and no driver seat switch is held; the passenger's
 // while the car stands, no rear-right passenger is heard and no passenger seat switch is held (the car being on is
 // fine for it); the return with its door shut and no seat switch of that seat held (a rearward drive in it is held
@@ -1173,7 +1129,7 @@ function mayReturnAgain(s, seat, ctx) {
   return linkReady(s) && signals.doorShut(s.car, 'driver') && !signals.seatHeld(s.car, 'driver');
 }
 
-// Three failed moves in a row: Fault (D25), no automatic move until the next switch-on. -> whether it is.
+// Three failed moves in a row: Fault, no automatic move until the next switch-on. -> whether it is.
 function fault(s, seat, ctx, why) {
   const d = seatOf(s, seat);
   if (d.failures < MAX_FAILURES) return false;

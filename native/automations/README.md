@@ -66,27 +66,26 @@ interrupted. `CAR_LIBS` (default `../../../temp/car-libs`, i.e. the workspace's 
 
 Tests (`make test`):
 - `accel_test`: the acceleration curve (slow clicks 1, fast spin multiplied, caps, upward budget, reversal and pause
-  reset, Off exact) and a replay of the visit-4 fast spin's timing (29 checks).
-- `check-symbol`: the hook exports the car's mangled symbol and nothing else (2 checks).
+  reset, Off exact) and a replay of the visit-4 fast spin's timing.
+- `check-symbol`: the hook exports the car's mangled symbol and nothing else.
 - `hook_test` against a fake CommonAPI, three times: alone, preloaded before and after the car's
-  `mgu-inputgate.so` (20 checks each).
+  `mgu-inputgate.so`.
 - `helper_test.sh`: the helper against `fake_audiomanager` on the car's own libvsomeip3, including its
   core-file limit, `--accel` and the live `accel` command over stdin, and stdin left alone without
-  `--control-stdin` (30 checks).
+  `--control-stdin`.
 - `easy_exit_test.sh`: `easy-exit-helper` against `fake_car` (VehicleCondition `0x1531`, speed and brake `0xb519`
   with two methods, and the diagnostic gateway `0xf8a6` instance 128: method 1, then the module's answer as event
   `0x8001`; a reply delay, a silent mode, services stopped and offered again), on the car's own libvsomeip3:
   subscriptions answered and their values delivered, calls answered (and refused), diagnostic requests carried and
   answered, a STOP sent while a request is out and another held goes out before the held one, `no reply`, `not
   there`, a lost service reported (`down`, its calls failed) and back (`up`, values again without a new `sub`), bad
-  lines, a second client beside it on the gateway (as Comfort's helper is on the car), EOF and SIGTERM (39 checks).
+  lines, a second client beside it on the gateway (as Comfort's helper is on the car), EOF and SIGTERM.
 
 ## Status
 
-`easy-exit-helper`: bench-tested only (2026-12-15, `easy_exit_test.sh` 39/39); not yet run on the car (easy exit's
-ticket 11, shadow mode, is its first car run).
+`easy-exit-helper`: bench-tested only (2026-12-15, `easy_exit_test.sh`); not yet run on the car (shadow mode is its first car run).
 
-Bench-tested (2026-12-12: 117/117 checks pass, plus `check-prebuilt`; 2026-12-14, levels off/low/medium: 121/121; 2026-12-15, with easy exit's helper: 160/160). Car-tested once by hand at visit 4
+Bench-tested (2026-12-12, plus `check-prebuilt`; 2026-12-14, levels off/low/medium; 2026-12-15, with easy exit's helper). Car-tested once by hand at visit 4
 (2026-12-13): the hook loaded beside inputgate and the roller stepped the volume 1:1; acceleration was added after.
 Installing through the mgu-store (`../../mgu-repo.json`, issue 11 in the workspace) was used at visit 5
 (2026-12-14), with the acceleration; the hand install (`tools/automations/preload/`, `tools/automations/visit/`) is kept as files only.

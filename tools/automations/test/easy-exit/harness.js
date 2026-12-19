@@ -20,7 +20,7 @@
 //                      it, or schedule what depends on the job at a fixed later time
 //   h.settings(s)      a settings change now
 //   h.master(on)       the master switch now (the settings as they were)
-//   h.comfort(on)      Comfort's easy exit setting now (D9)
+//   h.comfort(on)      Comfort's easy exit setting now
 //   h.statuses         the distinct statuses the core reported, in order: 'ready', 'exiting', ...
 //   h.persists         every state the core asked to persist: { t, value }
 //   h.sent             every line the core sent: { t, line }

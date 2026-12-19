@@ -9,7 +9,7 @@
 // ran (or with no motor started), waits for position reads to confirm each stopped axis stands still (STOP again if
 // it still moves), has a deadline for its motors and one for the whole move (every phase: a request answered
 // "response pending" again and again), and closes the session. A fore-aft axis that stops making progress at its
-// end stop is done (spec D23); too little progress without standing still, or movement against the drive, is the
+// end stop is done; too little progress without standing still, or movement against the drive, is the
 // seat switch (aborted, no further motor job). The car's own seat switch signal (0xb512 0x8017, decoded in
 // signals.js) stops a move through seatSwitch(); the position checks here remain the fallback for the switches,
 // directions and memory buttons never captured and for when the signal is absent.
@@ -172,7 +172,7 @@ function sendJob(m, link, ctx, axis) {
   // never a motor job after a stop was asked for (abort, failure, seat switch), nor for an axis that is stopping
   if (m.aborted || m.failed || m.switched || (x.st !== 'wait' && x.st !== 'run')) return;
   if (rearward(axis, x.dir) && ctx.mayRearward && !ctx.mayRearward()) {
-    // asked before every rearward job (spec: "the standing check repeated during every rearward move")
+    // asked before every rearward job (the standing check repeats during every rearward move)
     hold(m, link, ctx, axis);
     return;
   }
@@ -454,7 +454,7 @@ function learn(m, ctx) {
   });
 }
 
-// The seat switch from positions (spec D13, D21), the fallback for switches, directions and memory buttons the car's
+// The seat switch from positions, the fallback for switches, directions and memory buttons the car's
 // own 0xb512 0x8017 signal was never captured for (core.js handles the signal itself): motion we didn't command, in
 // the position reads: an axis we don't drive (yet) leaving where it was, or a driven axis going back against its
 // drive. A short tap can also leave too little progress for the time the motor has run; stalled() catches that, and

@@ -1,5 +1,5 @@
-# speed-capture v6, node v8.16.2, read-only (workspace .scratch/visits/visit08.md, part K; car-docs/vehicle-signals.md, "Visit 8: every seat switch, both seats")
-# trimmed for easy exit's core tests (ticket 19, every seat switch value stops a move): only the seat switch signals, driver 0xb512 0x8017 and passenger 0xb512 0x8015; columns 1-4 (ms since the first line, kind, signal, raw hex), the decoded column dropped
+# speed-capture v6, node v8.16.2, read-only (visit 8, part K; car-docs/vehicle-signals.md, "Visit 8: every seat switch, both seats")
+# trimmed for easy exit's core tests (every seat switch value stops a move): only the seat switch signals, driver 0xb512 0x8017 and passenger 0xb512 0x8015; columns 1-4 (ms since the first line, kind, signal, raw hex), the decoded column dropped
 # car on, standing in P, doors shut, both seats unticked in easy exit; every press is one event and 00 again at its release; bytes 10-14 stay 01
 # layout, both seats: byte 0 fore-aft (01 forward, 02 rearward), byte 1 height, byte 2 backrest, byte 3 tilt (each 01 / 02), byte 9 memory (01 memory 1, 02 memory 2; driver only)
 # timeline, driver: K1 fore-aft forward ms 0 and 1283, rearward 3245 and 5088; K2 height up 8401, down 11281; K3 backrest forward 15084, back 21603; K4 tilt up 30483, down 33044; K8 memory 2 41981 (held while the seat moved, released 49582), memory 1 51582 (released 57780)

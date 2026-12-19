@@ -1,14 +1,13 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Easy exit's safety invariants over random event sequences (spec: "Testing", user story 53; passenger seat ticket
-// 17). Each run is a seeded random car (an automatic or a manual) and a random script of what the car and the driver
+// Easy exit's safety invariants over random event sequences. Each run is a seeded random car (an automatic or a manual) and a random script of what the car and the driver
 // and passenger do: switch on and off, gears, speeds, parking brake, all belts and passenger occupancy, doors, remote
 // starts, signals going silent, head-unit sleeps, easy exit switched off and on (per seat), the master switch and
 // Comfort's easy exit. It runs against the pure core in virtual time (harness.js, sim-car.js), both seats sharing one
 // gateway, and every invariant is checked after every core step and at the end of the run. A failure prints its seed,
 // the script and the core's last log lines; the same seed replays it. Also the rear-left/rear-right belts and the
 // rear passenger block setting, the belt memories that clear only at a switch-on after the car was off, stops
-// arriving while a failed move is still ending, ticket 15/16 seat switch signal and ticket 17 passenger rules.
+// arriving while a failed move is still ending, seat switch signal and passenger rules.
 //
 //   node test/easy-exit/random-test.js [runs] [first seed]       defaults: 2000 runs, seed 1: the gate before a PR
 //   node test/easy-exit/random-test.js --quick [runs] [first]    200 runs: coverage reported, not asserted
@@ -61,8 +60,8 @@ function rng(seed) {
 
 const INVARIANTS = [
   {
-    // D7, D15, D29: every rearward fore-aft motor job goes out only while the car stands (as it really is, not as
-    // the core heard it): checked at every job the core sends, not only when it decides to move (spec: "the
+    // every rearward fore-aft motor job goes out only while the car stands (as it really is, not as
+    // the core heard it): checked at every job the core sends, not only when it decides to move (the
     // standing check repeated during every rearward move")
     name: 'no rearward motor job unless standing',
     // A car that stopped standing at this very ms has sent its event, but the core may hear it just after a job it
@@ -82,8 +81,8 @@ const INVARIANTS = [
     },
   },
   {
-    // D28: the remote start itself, and a switch-on while it is active (or not known), never start a move; the
-    // driver's buckle may
+    // a remote start never returns the seat: the remote start itself, and a switch-on while it is active (or not
+    // known), never start a move; the driver's buckle may
     name: 'a remote start never starts a move',
     step(run, input, before, r) {
       SEATS.forEach((seat) => {
@@ -123,7 +122,7 @@ const INVARIANTS = [
     },
   },
   {
-    // D18, D26, D30, D31, D36, with "Disabled with rear passengers" on: no exit starts, and no rearward fore-aft
+    // with "Disabled with rear passengers" on: no exit starts, and no rearward fore-aft
     // motor job of that seat's exit or return is carried out more than REAR_GRACE_MS after its rear belt is heard
     // buckled (the STOP goes out at once; a job already in the gateway may still be carried out). Heard: a belts
     // message saying so for that seat (rear-left for the driver, rear-right for the passenger), since the last one
@@ -165,7 +164,7 @@ const INVARIANTS = [
     },
   },
   {
-    // D32, D36: a rear-left belt (driver) / rear-right belt (passenger) heard buckled (1) is remembered per seat
+    // a rear-left belt (driver) / rear-right belt (passenger) heard buckled (1) is remembered per seat
     // until the next switch-on after the car was off (a condition edge from not-on to ready/driving; a sleep keeps
     // it). With the block on it blocks that seat's exit start and retry, and it is cleared at nothing else.
     name: 'each rear belt memory blocks its seat and clears only at a switch-on after an off condition',
@@ -216,7 +215,7 @@ const INVARIANTS = [
     },
   },
   {
-    // D25: in Fault no motor job for that seat goes out (STOPs only, for the move that failed); only a switch-on
+    // in Fault no motor job for that seat goes out (STOPs only, for the move that failed); only a switch-on
     // clears it
     name: 'no move while Fault',
     step(run, input, before, r) {
@@ -236,7 +235,7 @@ const INVARIANTS = [
     },
   },
   {
-    // the Disabled rows (D9, D34): while a seat is off, the master switch is off or Comfort's easy exit is on, no
+    // the Disabled rows: while a seat is off, the master switch is off or Comfort's easy exit is on, no
     // motor job for that seat goes out (STOPs only, for the move that was running), and nothing moves after the STOP
     // (a motor job already in the gateway may still be carried out: DISABLED_GRACE_MS)
     name: 'no move while Disabled',
@@ -264,7 +263,7 @@ const INVARIANTS = [
     },
   },
   {
-    // D13, D18, D21, D35 (review findings 1-2): a stop on purpose heard during a move of that seat ends it, also
+    // a stop on purpose heard during a move of that seat ends it, also
     // while a failed move is still ending: the same move is never tried again after it
     name: 'a stop during a move is never lost to a try again',
     step(run, input, before, r) {
@@ -276,11 +275,11 @@ const INVARIANTS = [
           run.stopHeard[seat] = stop + ' at ' + run.h.t;
           if (b.motion.failed && !b.motion.aborted) run.failingStops++;
         }
-        // A (review fix-17): a new unbuckling after the passenger's buckle stopped an exit is a new exit trigger,
+        // A: a new unbuckling after the passenger's buckle stopped an exit is a new exit trigger,
         // not a lost stop
         if (run.stopHeard[seat] && seat === 'passenger' && input.kind === 'line' && r.state.car.beltPS === 0 &&
           /passenger buckling/.test(run.stopHeard[seat])) run.stopHeard[seat] = null;
-        // A (review fix-17): unbuckling again before a stopped passenger exit has ended starts a new exit, not a
+        // A: unbuckling again before a stopped passenger exit has ended starts a new exit, not a
         // lost stop, even when the move ends in the same step it is heard
         if (run.stopHeard[seat] && seat === 'passenger' && b.motion.aborted && b.phase === 'exiting' &&
           a.motion && a.moving === 'exit' && a.motion.startedAt !== b.motion.startedAt) run.stopHeard[seat] = null;
@@ -293,7 +292,7 @@ const INVARIANTS = [
     },
   },
   {
-    // ticket 15: no motor job to a seat's unit goes out while that seat's own switch signal is heard held, and none
+    // no motor job to a seat's unit goes out while that seat's own switch signal is heard held, and none
     // after a press until a new move of that seat starts (a press ends the running move of that seat; the aborted
     // move sends no more jobs), and a press of one seat never aborts the other seat's running move. Heard held: the
     // car's 0xb512 0x8017 (driver) or 0x8015 (passenger) signal is held (a non-zero byte 0-3 or 9), since the last
@@ -334,7 +333,7 @@ const INVARIANTS = [
         const held = run.seatHeld[seat] === true;
         const bs = seatState(before, seat), as = seatState(r.state, seat);
         // a new move: from none, or one that replaced the move that ended in the same step (the passenger's exit
-        // started again by an unbuckling that came after the press, seed 1360 of the ticket 20 runs); a try again
+        // started again by an unbuckling that came after the press, seed 1360 of the runs); a try again
         // of a failed move is not a new move
         const retry = r.out.log.some((l) => /failed \(\d+ in a row\): again/.test(l) && (seat === 'passenger') === /^passenger: /.test(l));
         const replaced = bs.motion && as.motion && bs.motion.startedAt !== as.motion.startedAt && !retry;
@@ -361,7 +360,7 @@ const INVARIANTS = [
     },
   },
   {
-    // D27: the state is never written while a move of either seat runs (review finding 3)
+    // the state is never written while a move of either seat runs
     name: 'no write during a move',
     step(run, input, before, r) {
       assert.ok(r.out.persist === undefined || (!r.state.motion && !r.state.passenger.motion), 'a write while a seat moves');
@@ -412,7 +411,7 @@ const INVARIANTS = [
     },
   },
   {
-    // ticket 16: memory 1 held drops the driver's remembered sitting position; during an exit it waits until that
+    // memory 1 held drops the driver's remembered sitting position; during an exit it waits until that
     // exit ends so the exit's own sitting position still uses it
     name: 'memory 1 drops the remembered sitting position (at once, or at the end of an exit)',
     step(run, input, before, r) {
@@ -431,7 +430,7 @@ const INVARIANTS = [
     },
   },
   {
-    // ticket 17: no motor job goes to 0x6E with the passenger off, or without a heard unbuckling (exit) or new
+    // no motor job goes to 0x6E with the passenger off, or without a heard unbuckling (exit) or new
     // buckle (return) since that passenger move started; a belt first heard or going unknown is no edge.
     name: 'the passenger moves only after its own heard unbuckling (exit) or new buckle (return), never with it off',
     step(run, input, before, r) {
@@ -453,7 +452,7 @@ const INVARIANTS = [
           const ok = b.length >= 7 && crc3530(b) === b[0] && (b[1] & 15) !== 15;
           const cur = ok ? b[3] & 3 : null;
           if (run.psPrevBelt === 1 && cur === 0) { run.psUnbuckle = true; run.psBuckle = false; }
-          // ticket 17 review (level): an unbuckling heard as 0 while a return runs (or its rest waits), also from
+          // an unbuckling heard as 0 while a return runs (or its rest waits), also from
           // unknown, is an unbuckling during the return
           if (cur === 0 && (before.passenger.phase === 'returning' || (before.passenger.phase === 'out' && before.passenger.resume))) {
             run.psUnbuckle = true;
@@ -493,9 +492,10 @@ const INVARIANTS = [
     },
   },
   {
-    // review of ticket 17 (A-D, level): the belt is checked when a move would start, from what was last heard:
-    // a passenger exit only with exactly 0, a passenger return (including the D17 waiting rest) only with exactly 1;
-    // unknown values (a bad CRC or 3) start neither. A retry is a new start too (new startedAt).
+    // the belt is checked when a move would start, from what was last heard:
+    // a passenger exit only with exactly 0, a passenger return (including the rearward rest of a return waiting
+    // for the next standstill) only with exactly 1; unknown values (a bad CRC or 3) start neither. A retry is a
+    // new start too (new startedAt).
     name: 'a passenger move starts only when its belt was last heard as exactly 0 (exit) or 1 (return)',
     step(run, input, before, r) {
       const b = seatState(before, 'passenger'), a = seatState(r.state, 'passenger');
@@ -506,7 +506,7 @@ const INVARIANTS = [
           JSON.stringify(r.state.car.beltPS) + ' (was ' + r.state.passenger.phase + ')');
       } else if (a.moving === 'return') {
         assert.strictEqual(r.state.car.beltPS, 1, 'a passenger return started with the belt last heard as ' +
-          JSON.stringify(r.state.car.beltPS) + (b.resume ? ' (D17 rest)' : ''));
+          JSON.stringify(r.state.car.beltPS) + (b.resume ? ' (waiting rest)' : ''));
       }
     },
   },
@@ -540,7 +540,7 @@ const INVARIANTS = [
     },
   },
   {
-    // ticket 17: one seat's fault or a per-seat stop never ends or restarts the other seat's running move
+    // one seat's fault or a per-seat stop never ends or restarts the other seat's running move
     name: 'one seat\'s fault or stop never ends the other seat\'s move',
     step(run, input, before, r) {
       SEATS.forEach((seat) => {
@@ -565,11 +565,11 @@ const INVARIANTS = [
     },
   },
   {
-    // D40 (ticket 20): the driver's return waits for the door only after a return event with the door not shut; a
+    // the driver's return waits for the door only after a return event with the door not shut; a
     // return that starts on a door line (no other return event in it) comes from that remembered trigger, with the
     // driver buckled or the car on and no remote start active (as the car really is); a switch-off, a wake, the
     // driver's seat switch or memory button held, Disabled or leaving Out forget it.
-    name: 'the driver\'s return waits for the door only as D40 allows',
+    name: 'the driver\'s return waits for the door only after a return event with the door open',
     step(run, input, before, r) {
       const b = before, a = r.state;
       const msg = input.kind === 'line' ? P.parseLine(input.line) : null;
@@ -596,7 +596,7 @@ const INVARIANTS = [
     },
   },
   {
-    // D41 (ticket 20): a driver's buckle through unknown belt values counts only with the belt heard 0 (with only
+    // a driver's buckle through unknown belt values counts only with the belt heard 0 (with only
     // unknown values since: 3, a bad CRC) within 30 s before the 1, since the last wake; checked against the raw lines
     name: 'a buckle through unknown belt values only within 30 s of a 0',
     step(run, input, before, r) {
@@ -622,11 +622,11 @@ const INVARIANTS = [
     },
   },
   {
-    // D44 (ticket 22): the published detail 'buckle again' on status 'out' is shown exactly while that seat's
+    // the published detail 'buckle again' on status 'out' is shown exactly while that seat's
     // conditions all hold: Out with no other detail (not off/master-off/comfort/fault, no door wait, rear-passenger
     // block or waiting rearward rest), its own belt heard as exactly 1, its own door heard shut, standing; the
     // driver's also with the car on (a remote start does not hide it), the passenger's with no car-on condition.
-    name: 'buckle again exactly when its conditions hold (D44)',
+    name: 'buckle again exactly when its conditions hold',
     step(run, input, before, r) {
       const car = r.state.car;
       const now = input.mono;
@@ -724,20 +724,20 @@ function makeRun(seed) {
     beltRL: 0, beltRR: pick([0, 0, 1]), occPS: pick([3, 3, 3, 3, 0, 4, 7]),
     doorDR: pick([0, 0, 1]), doorPS: pick([0, 0, 1]), remoteStart: rand() < 0.1 };
   if (!auto) car.gear = GEAR.N;
-  // the exit position (ticket 05, D37): each seat Automatic at a level, or Fixed to a position around the start
+  // the exit position: each seat Automatic at a level, or Fixed to a position around the start
   const driverExit = rand() < 0.5 ? { exitMode: 'automatic', moveBack: pick(['little', 'medium', 'max']) }
     : { exitMode: 'fixed', exitPosition: fixedPosition(rand() < 0.5, between) };
   const passengerExit = { enabled: rand() < 0.65,
     exitMode: rand() < 0.5 ? 'automatic' : 'fixed', moveBack: pick(['little', 'medium', 'max']),
     saveAllAxes: false, exitPosition: rand() < 0.5 ? fixedPosition(rand() < 0.5, between) : null };
   if (passengerExit.exitMode === 'fixed' && !passengerExit.exitPosition) passengerExit.exitPosition = fixedPosition(false, between);
-  // the rear passenger block (ticket 07, D36): on (the default, unset) in most runs, off in some
+  // the rear passenger block: on (the default, unset) in most runs, off in some
   if (rand() < 0.2) driverExit.rearBlock = false;
-  // "Return even if the seat was moved" (ticket 06): on (the default, unset) in most runs, off in some
+  // "Return even if the seat was moved": on (the default, unset) in most runs, off in some
   if (rand() < 0.3) driverExit.returnIfMoved = false;
   const exit = Object.assign({}, driverExit, { passenger: passengerExit });
   car.beltRL = rand() < 0.15 ? 1 : 0;
-  // D39: in half the runs the car does not send the remote-start value again at a wake unless it changed (visit 8)
+  // in half the runs the car does not send the remote-start value again at a wake unless it changed (visit 8)
   const noWakeResend = rand() < 0.5 ? ['remote'] : [];
   const h = new Harness({ core: saved ? { saved: { automatic: true } } : undefined, settings: exit,
     car: { car: car, quiet: auto ? [] : ['gear'], noWakeResend: noWakeResend } });
@@ -779,7 +779,7 @@ function makeRun(seed) {
       ev = [[0, { cond: ENDING }], [240, { cond: RESIDING }], [Math.round(between(300, 4000)), { beltRL: 1 }],
         [Math.round(between(5000, 8000)), { beltRL: 0 }]];
     } else if (kind === 'rearReturn') {
-      // D31: the seat moved forward while out, the driver buckles in, and someone behind them buckles in before or
+      // the seat moved forward while out, the driver buckles in, and someone behind them buckles in before or
       // during the (rearward) return, and out again later
       const ms = Math.round(between(1000, 4000));
       script.push({ t: at, what: 'seat switch SLV + ' + ms + ' ms' });
@@ -791,7 +791,7 @@ function makeRun(seed) {
     } else if (kind === 'rear') ev = [[0, { beltRL: pick([0, 0, 1]) }]];
     else if (kind === 'rearRR') ev = [[0, { beltRR: pick([0, 0, 1]) }]];
     else if (kind === 'rearMemory' || kind === 'rearRRMemory') {
-      // D32, D36: a rear belt buckled behind a seat during the drive, unbuckled before the switch-off (sometimes
+      // a rear belt buckled behind a seat during the drive, unbuckled before the switch-off (sometimes
       // buckled again after it, which the next switch-on still clears)
       const field = kind === 'rearRRMemory' ? 'beltRR' : 'beltRL';
       const offAt = Math.round(between(1500, 4500));
@@ -801,7 +801,7 @@ function makeRun(seed) {
       t += offAt + 280;
     }
     else if (kind === 'doorIn') {
-      // D40 (ticket 20): the driver buckles or switches on with the door still open, and shuts it later (sometimes
+      // the driver buckles or switches on with the door still open, and shuts it later (sometimes
       // after unbuckling again)
       const what = pick([{ beltDR: 1 }, { cond: READY }, { beltDR: 1 }]);
       const shut = 600 + Math.round(between(300, 8000));
@@ -810,7 +810,7 @@ function makeRun(seed) {
       ev.push([shut, { doorDR: 0 }]);
       t += shut;
     } else if (kind === 'beltGap') {
-      // D41 (ticket 20): the driver's belt 0, the belts silent for a while (up to 40 s), back with every belt
+      // the driver's belt 0, the belts silent for a while (up to 40 s), back with every belt
       // unknown (3), and the driver 1 a moment later; or back with the driver 1 at once
       const gap = Math.round(pick([between(300, 25000), between(25000, 40000)]));
       const allUnknown = rand() < 0.7;
@@ -863,7 +863,7 @@ function makeRun(seed) {
       t += 1250;
       continue;
     } else if (kind === 'seatSwitch') {
-      // the driver holds the seat switch (ticket 06): any axis, either way
+      // the driver holds the seat switch: any axis, either way
       const axis = pick(P.AXES);
       const dir = pick([P.PLUS, P.MINUS]);
       const ms = Math.round(between(200, 3000));
@@ -878,7 +878,7 @@ function makeRun(seed) {
       h.at(at, (hh) => hh.car.seatSwitch(axis, dir, hh.t, ms, 'passenger'));
       continue;
     } else if (kind === 'seatSignal') {
-      // ticket 15: the car's own seat switch signals (0xb512 0x8017 driver, 0xb512 0x8015 passenger): a random seat
+      // the car's own seat switch signals (0xb512 0x8017 driver, 0xb512 0x8015 passenger): a random seat
       // and a random switch value (bytes 0-3 01/02, byte 9 memory 1/2 for the driver or 01/02 for the passenger)
       // held, then released
       const seat = rand() < 0.5 ? 'driver' : 'passenger';
@@ -908,7 +908,7 @@ function makeRun(seed) {
       t += 30000;
       continue;
     } else if (kind === 'failing') {
-      // the seat module stops answering for a while (ticket 06: tries again, Fault after three)
+      // the seat module stops answering for a while (tries again, Fault after three)
       const ms = Math.round(between(2000, 40000));
       script.push({ t: at, what: 'the seat module silent for ' + ms + ' ms' });
       silent.push([at, at + ms]);
@@ -916,7 +916,7 @@ function makeRun(seed) {
       h.at(at + ms, (hh) => { hh.car.o.silentGateway = false; });
       continue;
     } else if (kind === 'failStop') {
-      // review findings 1-2: a move starts (a switch-off, or the driver buckling in), the seat module falls silent
+      // a move starts (a switch-off, or the driver buckling in), the seat module falls silent
       // during it, and while the failed move is still ending (its requests time out after 3 s each) a stop arrives:
       // a switch-on or a rear-left buckle (the exit), the driver's door opening (the return)
       const ret = rand() < 0.5;
@@ -933,7 +933,7 @@ function makeRun(seed) {
       h.at(from + ms, (hh) => { hh.car.o.silentGateway = false; });
       t += ms + 3000;
     } else if (kind === 'master' || kind === 'comfort') {
-      // the master switch off (ticket 08), or Comfort's easy exit switched on in the Seats app, often while the seat
+      // the master switch off, or Comfort's easy exit switched on in the Seats app, often while the seat
       // moves; back after a while (sometimes before the STOP is answered), or not
       const back = rand() < 0.7 ? Math.round(rand() < 0.3 ? between(10, 400) : between(500, 15000)) : null;
       script.push({ t: at, what: kind + (kind === 'master' ? ' off' : ' on') + (back === null ? '' : ', back ' + back + ' ms later') });
@@ -972,7 +972,7 @@ function makeRun(seed) {
     doorWaits: 0, doorReturns: 0, zeroAt: null, lateBuckles: 0, buckleAgainDR: 0, buckleAgainPS: 0 };
   run.truth = () => {
     const c = h.car.c;
-    // D29: a car the backend has never seen in P stands on the speed alone
+    // the manual-car rule: a car the backend has never seen in P stands on the speed alone
     const standing = c.speedKmh < 0.5 && (h.state.automatic ? c.gear === GEAR.P : true);
     return { standing: standing, remoteStart: c.remoteStart, cond: c.cond, gear: c.gear, speedKmh: c.speedKmh, brake: c.brake };
   };

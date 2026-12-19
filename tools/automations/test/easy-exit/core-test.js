@@ -231,7 +231,7 @@ test('after a STOP\'s answer, position reads confirm the axis stands still; if i
   assertMotorsStopped(h);
 });
 
-// --- interruptions and faults (ticket 06) ------------------------------------------------------------------------
+// --- interruptions and faults ------------------------------------------------------------------------------------
 
 // Each try of a move, as the time it opened the extended session: [t]. The same request sent again while it is
 // unanswered (nothing else sent in between, inside its 3 s) is not another try.
@@ -333,7 +333,7 @@ function outReady(opts) {
 }
 
 test('interrupted return (the driver\'s door opens): the seat stops at once, Out; shutting the door returns nothing ' +
-  '(D40 does not apply after a door stop, D21); the next buckle returns it to the original sitting position', () => {
+  '(the door wait does not apply after a door stop); the next buckle returns it to the original sitting position', () => {
   const h = outReady();
   h.at(25000, () => h.car.set({ beltDR: 1 }, h.t));
   h.at(26500, () => h.car.set({ doorDR: 1 }, h.t));
@@ -540,7 +540,7 @@ test('Fault: two failed tries and then a good one is no Fault; the count starts 
 });
 
 // A stop request that arrives while a failed move is still ending (its STOPs and the session's close unanswered, the
-// seat module silent) wins over the try again (spec D13, D18, D21; review findings 1-2).
+// seat module silent) wins over the try again.
 test('a failing return (the seat module silent mid-move): the driver\'s door opening while it ends stops it; it is ' +
   'not tried again with the door open (Out until the next return event)', () => {
   const h = outReady();
@@ -581,8 +581,8 @@ function moveSpans(h) {
   return spans;
 }
 
-test('D27: a failed return tried again writes the new out position only once no move runs, never as the try again ' +
-  'starts (review finding 3)', () => {
+test('a failed return tried again writes the new out position only once no move runs, never as the try again ' +
+  'starts', () => {
   const h = outReady();
   h.at(25000, () => h.car.set({ beltDR: 1 }, h.t));
   h.at(25600, () => { h.car.o.silentGateway = true; });
@@ -598,7 +598,7 @@ test('D27: a failed return tried again writes the new out position only once no 
 });
 
 test('every move has an overall deadline across all its phases: a seat module that answers only "response pending" ' +
-  '(NRC 0x78, again and again) ends each try; three, then Fault (review finding 4)', () => {
+  '(NRC 0x78, again and again) ends each try; three, then Fault', () => {
   const h = standingInP({ car: { car: { cond: DRIVING, gear: P, speedKmh: 0 }, pendingEveryMs: 4000 } });
   switchOffAt(h, 1000);
   h.run(80000);
@@ -622,7 +622,7 @@ test('a return that must go rearward waits while the rear-left belt is buckled (
   assert.strictEqual(h.status, 'ready');
 });
 
-test('D31: the rear-left belt buckling during a rearward return stops the seat at once (an urgent STOP, after the ' +
+test('the rear-left belt buckling during a rearward return stops the seat at once (an urgent STOP, after the ' +
   'answer in flight); the sitting position is kept and the rest runs once it is unbuckled', () => {
   const h = outReady();
   h.at(13000, () => h.car.seatSwitch('SLV', 1, h.t, 8000));                 // while out: forward of where they sat
@@ -658,12 +658,12 @@ test('no fixed wait after the start (seat-comfort issue 03): the return\'s first
   });
 });
 
-// --- the state machine table (spec), every state x event --------------------------------------------------------
+// --- the state machine table, every state x event ---------------------------------------------------------------
 // Each state is set up in the simulated car and reached by the core through its own inputs; each event happens at
 // t0; 60 s later (a failing move takes its time: every request waits 3 s for its answer) the app's status and the
 // seat's fore-aft are checked. Seat: 'sat' (where the driver sat, 33000), 'out' (200 back), 'between' (stopped part
 // way), 'any' (a failing module: the motor may run on until its own 3 s stop). A cell 'n/a' can't happen in that
-// state (the reason given), Comfort's easy exit (ticket 08, D9) among them.
+// state (the reason given), Comfort's easy exit among them.
 const SAT = 33000;
 const STATES = {
   Disabled: { on: true, make: () => standingInPBuckled({ settings: { enabled: false } }), t0: 3000 },
@@ -812,7 +812,7 @@ test('the state machine table: every state x event has its outcome', () => {
   assert.ok(!wrong.length, wrong.join("\n     "));
 });
 
-// --- the return (ticket 03) -------------------------------------------------------------------------------------
+// --- the return -------------------------------------------------------------------------------------------------
 
 // The driver switches off in P (the seat goes out), gets out (door open, belt off), back in (door shut).
 function outAndBackIn(h, opts) {
@@ -884,7 +884,7 @@ test('return: switched on (not a remote start) with the door shut, the seat retu
   assert.ok(h.car.jobs.filter((j) => j.t >= 25000)[0].t - 25000 < 800, 'at once');
 });
 
-// --- ticket 20: a missed return event (D39-D43) -------------------------------------------------------------------
+// --- a missed return event ----------------------------------------------------------------------------------------
 
 const GEAR_R = 2;
 const WAITS = 'out: returns when the door shuts';
@@ -892,7 +892,7 @@ const WAITS = 'out: returns when the door shuts';
 // The first motor job at or after t, or null.
 function firstJobAfter(h, t) { return h.car.jobs.filter((j) => j.t >= t)[0] || null; }
 
-test('D40 (ticket 20 case 1): the driver\'s door open at the buckle or the switch-on, nothing moves then; the app ' +
+test('the driver\'s door open at the buckle or the switch-on, nothing moves then; the app ' +
   'says the seat returns when the door shuts, and shutting it returns the seat at once', () => {
   [['buckle', (h) => h.car.set({ beltDR: 1 }, h.t)],
     ['switch-on, not buckled', (h) => { h.car.set({ cond: READY }, h.t); h.at(h.t + 500, () => h.car.set({ cond: DRIVING }, h.t)); }],
@@ -916,7 +916,7 @@ test('D40 (ticket 20 case 1): the driver\'s door open at the buckle or the switc
   });
 });
 
-test('D40: at the door shutting the driver must still be buckled or the car still on, with no remote start ' +
+test('at the door shutting the driver must still be buckled or the car still on, with no remote start ' +
   'active; otherwise nothing moves and the trigger is gone', () => {
   const cases = [
     ['unbuckled again, car off', (h) => h.at(27000, () => h.car.set({ beltDR: 0 }, h.t))],
@@ -939,7 +939,7 @@ test('D40: at the door shutting the driver must still be buckled or the car stil
   });
 });
 
-test('D40: the remembered trigger is forgotten at a switch-off, a sleep, a helper restart, a press of the seat ' +
+test('the remembered trigger is forgotten at a switch-off, a sleep, a helper restart, a press of the seat ' +
   'switch or of memory 1 or 2, and easy exit switched off and on; the door shutting then moves nothing', () => {
   const cases = [
     ['a switch-off', (h) => { h.car.set({ cond: READY }, h.t); h.at(h.t + 2000, () => switchOffAt(h, h.t)); }],
@@ -966,7 +966,7 @@ test('D40: the remembered trigger is forgotten at a switch-off, a sleep, a helpe
   });
 });
 
-test('D39 (ticket 20 case 4): after a sleep the car does not send the remote-start value again; a switch-on with ' +
+test('after a sleep the car does not send the remote-start value again; a switch-on with ' +
   'the door shut and no buckle returns the seat, and shifting into R or D 0.5 s after the return started does not ' +
   'stop it (the return is forward)', () => {
   [null, GEAR_R, D].forEach((gear) => {
@@ -994,7 +994,7 @@ test('D39 (ticket 20 case 4): after a sleep the car does not send the remote-sta
   });
 });
 
-test('D39: a remote start heard active before a sleep is kept across it (the car does not send it again): a ' +
+test('a remote start heard active before a sleep is kept across it (the car does not send it again): a ' +
   'switch-on after the wake is still no return (bug 020)', () => {
   const h = standingInPBuckled({ car: { noWakeResend: ['remote'], car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 1, doorDR: 0 } } });
   outAndBackIn(h);
@@ -1006,7 +1006,7 @@ test('D39: a remote start heard active before a sleep is kept across it (the car
   assert.ok(h.logs.some((l) => /switched on during a remote start: no return/.test(l)), h.logs.slice(-5).join('\n'));
 });
 
-test('D39: only a heard "active" is a remote start: a switch-on with the value unheard (or off) is not remote', () => {
+test('only a heard "active" is a remote start: a switch-on with the value unheard (or off) is not remote', () => {
   const on = (car) => signals.onEvent(car, { key: Proto.EV.cond, hex: '0a00111202' + '0a02' }, 0)
     .filter((e) => e.type === 'switched-on')[0];
   [[null, false], [false, false], [true, true]].forEach((c) => {
@@ -1027,7 +1027,7 @@ function beltHex(dr, o) {
 }
 const BAD_CRC = '61faf1e0f0f0aa';
 
-test('D41 (ticket 20 case 5): the driver\'s belt 0, then only unknown values (3, a bad CRC, nothing heard), then 1 ' +
+test('a buckle through unknown belt values: the driver\'s belt 0, then only unknown values (3, a bad CRC, nothing heard), then 1 ' +
   'within 30 s of the last 0 is a buckle; later, or with a 1 heard before the unknown, it is not', () => {
   const buckles = (seq) => {
     const car = signals.init();
@@ -1048,7 +1048,7 @@ test('D41 (ticket 20 case 5): the driver\'s belt 0, then only unknown values (3,
   assert.strictEqual(buckles([[0, 0], [100, 2], [200, 1]]), 0, '2 (no seat) is not unknown');
 });
 
-test('D41: visit 8\'s R: after a wake the belts say 0, go silent 18 s, come back with every belt unknown (3) and ' +
+test('visit 8\'s R: after a wake the belts say 0, go silent 18 s, come back with every belt unknown (3) and ' +
   'the driver 1 0.2 s later; that buckle returns the seat', () => {
   const h = standingInPBuckled();
   h.run(500);
@@ -1066,7 +1066,7 @@ test('D41: visit 8\'s R: after a wake the belts say 0, go silent 18 s, come back
   assert.ok(Math.abs(h.seat().SLV - sat.SLV) <= TOLERANCE, 'fore-aft ' + sat.SLV + ' -> ' + h.seat().SLV);
 });
 
-test('D41: a 0 heard before a sleep gives no buckle through unknown after the wake', () => {
+test('a 0 heard before a sleep gives no buckle through unknown after the wake', () => {
   const h = standingInPBuckled();
   outAndBackIn(h);
   h.at(24000, () => h.car.quiet(['belt'], true));    // the last 0 heard before the sleep
@@ -1077,7 +1077,7 @@ test('D41: a 0 heard before a sleep gives no buckle through unknown after the wa
   assert.ok(h.car.jobs.every((j) => j.t < 9000), 'nothing moves');
 });
 
-test('D42: a wall clock correction right after a wake (-1.5 s, 0.34 s later) is not a second sleep: the values ' +
+test('a wall clock correction right after a wake (-1.5 s, 0.34 s later) is not a second sleep: the values ' +
   'heard since the wake are kept, so a belt heard 0 then silent still makes the buckle; a jump a minute later, or ' +
   'one of over 60 s right after the wake (another sleep), is a sleep', () => {
   const run = (jumpAfter, jump) => {
@@ -1102,7 +1102,7 @@ test('D42: a wall clock correction right after a wake (-1.5 s, 0.34 s later) is 
   assert.ok(!firstJobAfter(long, 29340), 'the belt heard before it is stale: no buckle');
 });
 
-test('D43 (ticket 20 case 3): the head unit wakes after the driver has buckled and switched on with the door ' +
+test('the head unit wakes after the driver has buckled and switched on with the door ' +
   'shut: no new event, the seat stays Out', () => {
   const h = standingInPBuckled();
   outAndBackIn(h);
@@ -1189,8 +1189,8 @@ test('flash wear: over the replayed exit and return, the state is written exactl
 // sleep of the head unit; the car's own condition, gear, speed, parking brake, belts, doors, profile and seat
 // switches replayed; the simulated car adds the seat and the remote-start value, sent once on subscribe (off) and not
 // again after the wake, as the car did. The wall clock as the service saw it (the header): +53 s at its first event
-// after the wake, -1 s (-1.1 s in the capture) 0.34 s later. Service 0.3.0 returned nothing here (ticket 20 cases 4
-// and 5).
+// after the wake, -1 s (-1.1 s in the capture) 0.34 s later. Service 0.3.0 returned nothing here (neither a buckle
+// through unknown belts nor a switch-on alone returned it).
 const VISIT8R = { switchOff: 36019, asleep: 156000, wake: 157404, doorOpen: 190128, doorShut: 208362,
   beltsUnknown: 241602, buckled: 241805, switchOn: 242507, end: 249799 };
 function replayVisit8R(keep) {
@@ -1203,9 +1203,9 @@ function replayVisit8R(keep) {
   return h;
 }
 
-test('visit 8 R replayed (ticket 20, D39, D41, D42): out at the switch-off; after the lock, the sleep and the ' +
+test('visit 8 R replayed: out at the switch-off; after the lock, the sleep and the ' +
   'unlock, the buckle heard through the belts\' unknown (3) returns the seat; one wake, the -1 s is a correction, ' +
-  'the switch-on is no remote start, and the same profile across the sleep cancels nothing (ticket 18)', () => {
+  'the switch-on is no remote start, and the same profile across the sleep cancels nothing', () => {
   const h = replayVisit8R();
   h.run(VISIT8R.switchOff - 1);
   const sat = h.seat();
@@ -1227,7 +1227,7 @@ test('visit 8 R replayed (ticket 20, D39, D41, D42): out at the switch-off; afte
   assertMotorsStopped(h);
 });
 
-test('visit 8 R replayed without the belts after the wake (the driver does not buckle, D39): the switch-on alone ' +
+test('visit 8 R replayed without the belts after the wake (the driver does not buckle): the switch-on alone ' +
   'returns the seat, not taken for a remote start', () => {
   const belt = Proto.EV.belt;
   const h = replayVisit8R((e) => !(e.t > VISIT8R.wake && e.line.indexOf(belt) === 3));
@@ -1259,7 +1259,7 @@ function replayVisit7(until, opts) {
   return h;
 }
 
-test('visit 7 P replayed (ticket 18, D38): Out on profile 0, the car changes to the guest and back; the buckle ' +
+test('visit 7 P replayed: Out on profile 0, the car changes to the guest and back; the buckle ' +
   'after it moves nothing, the sitting position is dropped', () => {
   const until = VISIT7.back + 5000;
   const h = replayVisit7(until);
@@ -1302,7 +1302,7 @@ function switchPresses() {
   }).filter((p) => p);
 }
 
-test('visit 8 K replayed (ticket 19): every switch value the car sent, each held as long as it was, stops a ' +
+test('visit 8 K replayed: every switch value the car sent, each held as long as it was, stops a ' +
   'running move of its own seat at once: the driver\'s exit and return, the passenger\'s exit', () => {
   const presses = switchPresses();
   assert.strictEqual(presses.length, 22, 'the fixture\'s presses: 12 driver, 10 passenger');
@@ -1343,7 +1343,7 @@ test('visit 8 K replayed (ticket 19): every switch value the car sent, each held
   });
 });
 
-test('restart while out (D27; D43, ticket 20 case 2): the saved state restores Out without moving the seat, even ' +
+test('restart while out: the saved state restores Out without moving the seat, even ' +
   'with the driver buckled, the door shut and the car on; the next buckle returns it', () => {
   const saved = { automatic: true, sitting: { SLV: 33000 }, out: { SLV: 32900 } };
   const h = new Harness({ core: { saved: saved },
@@ -1361,7 +1361,7 @@ test('restart while out (D27; D43, ticket 20 case 2): the saved state restores O
     '(the gearbox memory stays)');
 });
 
-// --- D44 (ticket 22): the Out hint "buckle again" -----------------------------------------------------------------
+// --- the Out hint "buckle again" ----------------------------------------------------------------------------------
 
 const BUCKLE_AGAIN = 'out: buckle again';
 const OUT_SAVED = { automatic: true, sitting: { SLV: 33000 }, out: { SLV: 32900 } };
@@ -1381,7 +1381,7 @@ function outPassengerHintHarness(sim) {
   return new Harness({ core: { saved: saved }, settings: { enabled: true, passenger: { enabled: true } }, car: car });
 }
 
-test('D44 (ticket 22): D43 case 2: service start with saved Out while buckled, car on, door shut, in P shows the ' +
+test('service start with saved Out while buckled, car on, door shut, in P shows the ' +
   'buckle-again hint, moves nothing and writes nothing; unbuckling and buckling returns the seat and drops the hint', () => {
   const h = outHintHarness();
   h.run(20000);
@@ -1397,7 +1397,7 @@ test('D44 (ticket 22): D43 case 2: service start with saved Out while buckled, c
   assert.strictEqual(h.status, 'ready', 'after the return the hint is gone');
 });
 
-test('D44 (ticket 22): D43 case 3: after a wake in which the driver buckled and switched on, the hint appears only ' +
+test('after a wake in which the driver buckled and switched on, the hint appears only ' +
   'once belt, door, condition, gear and speed are heard again', () => {
   const h = standingInPBuckled();
   outAndBackIn(h);
@@ -1418,7 +1418,7 @@ test('D44 (ticket 22): D43 case 3: after a wake in which the driver buckled and 
   assert.ok(h.car.jobs.every((j) => j.t < 9000), 'nothing moves');
 });
 
-test('D44 (ticket 22): the driver hint drops when a condition stops holding and comes back when it returns without ' +
+test('the driver hint drops when a condition stops holding and comes back when it returns without ' +
   'a return event (belt 0, belt unknown, belt unheard, door open, car off, not standing)', () => {
   const fresh = () => {
     const h = outHintHarness();
@@ -1426,7 +1426,7 @@ test('D44 (ticket 22): the driver hint drops when a condition stops holding and 
     assert.strictEqual(h.status, BUCKLE_AGAIN);
     return h;
   };
-  // belt 0: no hint; a later buckle is a return event (D43), so it is not tested to bring the hint back
+  // belt 0: no hint; a later buckle is a return event, so it is not tested to bring the hint back
   let h = fresh();
   h.at(3000, () => h.car.set({ beltDR: 0 }, h.t));
   h.run(4000);
@@ -1488,7 +1488,7 @@ test('D44 (ticket 22): the driver hint drops when a condition stops holding and 
   assert.strictEqual(h.status, BUCKLE_AGAIN, 'standing again');
 });
 
-test('D44 (ticket 22): Fault, the door wait, the rear-passenger block and the waiting rest are no buckle-again hint', () => {
+test('Fault, the door wait, the rear-passenger block and the waiting rest are no buckle-again hint', () => {
   // Fault: even with belt, door, car on and standing all holding; clearing it at a switch-on brings the hint
   let h = outHintHarness();
   h.at(2500, () => { h.car.o.silentGateway = true; });
@@ -1547,7 +1547,7 @@ test('D44 (ticket 22): Fault, the door wait, the rear-passenger block and the wa
   assert.strictEqual(h.status, 'out: returns at the next standstill');
 });
 
-test('D44 (ticket 22): a remote start active with the driver buckled, door shut, standing and car on does not hide ' +
+test('a remote start active with the driver buckled, door shut, standing and car on does not hide ' +
   'the hint', () => {
   const h = outHintHarness({ car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 1, doorDR: 0, remoteStart: true } });
   h.run(2000);
@@ -1556,7 +1556,7 @@ test('D44 (ticket 22): a remote start active with the driver buckled, door shut,
   assert.deepStrictEqual(h.car.jobs, [], 'nothing moves');
 });
 
-test('D44 (ticket 22): passenger hint: passenger belt 1, door shut and standing, car off; the driver belt and door ' +
+test('passenger hint: passenger belt 1, door shut and standing, car off; the driver belt and door ' +
   'do not matter; belt 0 or door open drops it', () => {
   const h = outPassengerHintHarness();
   h.run(2000);
@@ -1589,7 +1589,7 @@ test('D44 (ticket 22): passenger hint: passenger belt 1, door shut and standing,
   assert.deepStrictEqual(d.car.jobs, [], 'nothing moves');
 });
 
-test('D44 (ticket 22): no state write while the hint comes and goes', () => {
+test('no state write while the hint comes and goes', () => {
   const h = outHintHarness();
   h.run(2000);
   assert.strictEqual(h.status, BUCKLE_AGAIN);
@@ -1613,7 +1613,7 @@ test('D44 (ticket 22): no state write while the hint comes and goes', () => {
   assert.deepStrictEqual(h.car.jobs, [], 'nothing moves');
 });
 
-test('D44 (ticket 22): the gear P going silent for over 2 s drops the hint by itself, through the tick the core ' +
+test('the gear P going silent for over 2 s drops the hint by itself, through the tick the core ' +
   'asked for, with no other signal', () => {
   const h = outHintHarness();
   h.run(1000);
@@ -1641,7 +1641,7 @@ test('restart: a saved state that makes no sense is ignored (Idle, nothing moves
   });
 });
 
-// --- the rear passenger block (ticket 07) ------------------------------------------------------------------------
+// --- the rear passenger block ------------------------------------------------------------------------------------
 
 test('rear passenger block (on by default): the rear-left belt buckled at the switch-off, nothing moves, height ' +
   'neither; the app sees blocked: rear passenger; the belt memory is persisted, no sitting position', () => {
@@ -1708,7 +1708,7 @@ test('rear passenger block: blocked until the next switch-on; unbuckled before t
   assert.ok(h.car.jobs.length > 0);
 });
 
-test('rear passenger block (D30): a rear-left belt not heard (no belts message yet, or one with a bad CRC) is no ' +
+test('rear passenger block: a rear-left belt not heard (no belts message yet, or one with a bad CRC) is no ' +
   'rear passenger: the exit runs', () => {
   [null, 'ev 0x3530 0x8001 00faf1e0f1f0aa'].forEach((line) => {   // the second: driver and rear-left buckled, CRC wrong
     const h = standingInP({ car: { quiet: ['belt'], car: { cond: DRIVING, gear: P, speedKmh: 0 } } });
@@ -1720,8 +1720,8 @@ test('rear passenger block (D30): a rear-left belt not heard (no belts message y
   });
 });
 
-test('rear passenger block (D30): only a rear-left belt heard buckled (1) is a rear passenger; 2 (no seat fitted) ' +
-  'or 3 is not: the exit runs (review finding 5)', () => {
+test('rear passenger block: only a rear-left belt heard buckled (1) is a rear passenger; 2 (no seat fitted) ' +
+  'or 3 is not: the exit runs', () => {
   [2, 3].forEach((v) => {
     const h = standingInP({ car: { car: { cond: DRIVING, gear: P, speedKmh: 0, beltRL: v } } });
     switchOffAt(h, 2000);
@@ -1731,9 +1731,9 @@ test('rear passenger block (D30): only a rear-left belt heard buckled (1) is a r
   });
 });
 
-// --- the rear passenger belt memory (ticket 14, D32) --------------------------------------------------------------
+// --- the rear passenger belt memory -------------------------------------------------------------------------------
 
-test('rear passenger memory (D32): buckled during the drive, unbuckled before the switch-off: nothing moves (height ' +
+test('rear passenger memory: buckled during the drive, unbuckled before the switch-off: nothing moves (height ' +
   'neither), the app sees blocked: rear passenger, the memory is persisted, no sitting position', () => {
   const h = standingInP({ settings: { exitMode: 'fixed', exitPosition: { SLV: 32800, SHV: 32400 } },
     car: { car: { cond: DRIVING, gear: P, speedKmh: 0 } } });
@@ -1771,7 +1771,7 @@ test('rear passenger memory: never buckled during the drive: the exit runs as to
   assert.strictEqual(r.status, 'out');
 });
 
-test('rear passenger memory (D32, D30): only a belt heard as exactly 1 sets it: 2, 3 and a belts message with a bad ' +
+test('rear passenger memory: only a belt heard as exactly 1 sets it: 2, 3 and a belts message with a bad ' +
   'CRC do not; the exit runs', () => {
   [2, 3].forEach((v) => {
     const h = standingInP({ car: { car: { cond: DRIVING, gear: P, speedKmh: 0 } } });
@@ -1793,7 +1793,7 @@ test('rear passenger memory (D32, D30): only a belt heard as exactly 1 sets it: 
   assert.strictEqual(h.status, 'out');
 });
 
-test('D32: the memory clears at the next switch-on after the car was switched off, and at nothing else: not the ' +
+test('the rear belt memory clears at the next switch-on after the car was switched off, and at nothing else: not the ' +
   'switch-off, easy exit off/on, the master switch off/on or Comfort\'s easy exit on/off', () => {
   const h = standingInP();
   h.run(500);
@@ -1820,7 +1820,7 @@ test('D32: the memory clears at the next switch-on after the car was switched of
   assert.deepStrictEqual(h.persists.map((p) => p.value).slice(-1), [{ automatic: true }], 'cleared on disk');
 });
 
-test('D32: the memory survives a sleep and a service restart; a restart while the car is on is no switch-on; a ' +
+test('the rear belt memory survives a sleep and a service restart; a restart while the car is on is no switch-on; a ' +
   'restart while the car is off still clears at the next switch-on; an older saved state without the field reads as ' +
   'not remembered', () => {
   const h = standingInP();
@@ -1860,7 +1860,7 @@ test('D32: the memory survives a sleep and a service restart; a restart while th
   assert.strictEqual(old.status, 'ready');
 });
 
-test('D32: auto start/stop (condition driving throughout) does not clear the memory; a remote start (condition ' +
+test('auto start/stop (condition driving throughout) does not clear the memory; a remote start (condition ' +
   'standby with the engine run active) does not either; a belt buckled after the switch-off before any exit, across ' +
   'a remote start, is remembered until the driver\'s switch-on', () => {
   const h = standingInP();
@@ -1894,8 +1894,8 @@ test('D32: auto start/stop (condition driving throughout) does not clear the mem
   assert.ok(Math.abs(r.seat().SLV - (33000 - 200)) <= TOLERANCE, 'seat out: ' + r.seat().SLV);
 });
 
-test('D32: a front seat fold does not clear the memory, and the memory blocks only the exit: a rearward return ' +
-  'still runs while the remembered belt is unbuckled now (D31 uses the belt value now)', () => {
+test('a front seat fold does not clear the memory, and the memory blocks only the exit: a rearward return ' +
+  'still runs while the remembered belt is unbuckled now (it uses the belt value now)', () => {
   const h = standingInP();
   h.run(500);
   h.at(800, () => h.car.set({ beltRL: 1 }, h.t));
@@ -1922,7 +1922,7 @@ test('D32: a front seat fold does not clear the memory, and the memory blocks on
   assert.ok(jobsSent(r).some((j) => j.t >= 25000 && j.axis === 'SLV' && j.dir === 2), 'a rearward fore-aft job');
 });
 
-test('D27/D32: a rear-left belt heard buckled during the exit sets the memory and stops the exit; the write waits ' +
+test('a rear-left belt heard buckled during the exit sets the memory and stops the exit; the write waits ' +
   'until no move runs', () => {
   const h = standingInPBuckled();
   h.run(500);
@@ -1937,7 +1937,7 @@ test('D27/D32: a rear-left belt heard buckled during the exit sets the memory an
   assert.strictEqual(h.persists[0].value.sitting.SLV, 33000);
 });
 
-// --- exit positions (ticket 05) ----------------------------------------------------------------------------------
+// --- exit positions ----------------------------------------------------------------------------------------------
 
 const LEVELS = { little: 100, medium: 200, max: 250 };
 
@@ -2110,7 +2110,7 @@ test('speeds learned per axis and direction: a slower height motor (engine off) 
   assertMotorsStopped(h);
 });
 
-test('a very slow gateway (round trips of 1 and 1.5 s, the bench\'s ticket-10 case): three axes land within ' +
+test('a very slow gateway (round trips of 1 and 1.5 s, the bench\'s case): three axes land within ' +
   'tolerance or short of it, never past it; at 1 s no running motor is left to the module\'s own 3 s stop', () => {
   // the workspace bench found both: the height ran 36-115 counts past its target (its STOP planned only at the read
   // after its first job, a round trip too late) and fore-aft stopped 102 short, its job not resent for 5 s
@@ -2135,7 +2135,7 @@ test('a very slow gateway (round trips of 1 and 1.5 s, the bench\'s ticket-10 ca
   });
 });
 
-// --- what counts as standing (ticket 04) -------------------------------------------------------------------------
+// --- what counts as standing -------------------------------------------------------------------------------------
 
 const NEUTRAL = 1;
 const BRAKE_ON = 1;
@@ -2209,7 +2209,7 @@ test('after a sleep, no exit until both gear and speed are heard again; then it 
   assert.ok(h.car.jobs.length > 0 && h.car.jobs[0].t >= 15000, 'the exit once both are heard');
 });
 
-test('after a wake, a switch-on heard before the remote-start status is heard again is no return (D28: unknown ' +
+test('after a wake, a switch-on heard before the remote-start status is heard again is no return (a remote start never returns the seat: unknown ' +
   'counts as active)', () => {
   const h = standingInPBuckled();
   outAndBackIn(h);
@@ -2223,13 +2223,13 @@ test('after a wake, a switch-on heard before the remote-start status is heard ag
   assert.deepStrictEqual(h.statuses.slice(-1), ['out']);
 });
 
-// A car that never sends a gear (a manual): the speed alone decides (D29: the parking brake is not used).
+// A car that never sends a gear (a manual): the speed alone decides, the parking brake is not used.
 function manualCar(car, opts) {
   return new Harness(Object.assign({ car: { quiet: ['gear'], car: Object.assign({ cond: DRIVING, gear: NEUTRAL, speedKmh: 0,
     brake: BRAKE_ON }, car) } }, opts));
 }
 
-test('manual rule (D29): no gear signal ever, last speed under 0.5 km/h: the seat moves back, whatever the parking ' +
+test('manual rule: no gear signal ever, last speed under 0.5 km/h: the seat moves back, whatever the parking ' +
   'brake says (on, off, applying, releasing, never heard); nothing persisted about the gearbox', () => {
   [{ brake: BRAKE_ON }, { brake: BRAKE_OFF }, { brake: 4 }, { brake: 2 }, { speedKmh: 0.4 }].forEach((c) => {
     const h = manualCar(c);
@@ -2244,7 +2244,7 @@ test('manual rule (D29): no gear signal ever, last speed under 0.5 km/h: the sea
   assert.ok(h.car.jobs.length > 0, 'brake never heard');
 });
 
-test('manual rule (D29): rolling at 0.5 km/h or more, or no speed ever heard: no exit', () => {
+test('manual rule: rolling at 0.5 km/h or more, or no speed ever heard: no exit', () => {
   [{ speedKmh: 0.5 }, { speedKmh: 0.8 }, { speedKmh: 12 }].forEach((c) => {
     const h = manualCar(c);
     switchOffAt(h, 2000);
@@ -2257,7 +2257,7 @@ test('manual rule (D29): rolling at 0.5 km/h or more, or no speed ever heard: no
   assert.deepStrictEqual(h.car.jobs, [], 'speed never heard');
 });
 
-test('D29: a car that reports gears but has never reported P counts as standing on speed alone (D, 0 km/h: exit; ' +
+test('manual rule: a car that reports gears but has never reported P counts as standing on speed alone (D, 0 km/h: exit; ' +
   'D, 0.8 km/h: none)', () => {
   const h = new Harness({ car: { car: { cond: DRIVING, gear: D, speedKmh: 0, brake: BRAKE_OFF } } });
   switchOffAt(h, 2000);
@@ -2413,7 +2413,7 @@ test('sitting position: 20 exits and returns in a row with a coast that makes ea
   }
 });
 
-// --- the seat switch signal (ticket 15, 0xb512 0x8017) ---------------------------------------------------------
+// --- the seat switch signal (0xb512 0x8017) --------------------------------------------------------------------
 
 // A 15-byte seat switch payload (bytes 10-14 = 01) with the given [byteIndex, value] pairs set.
 function seatArray(pairs) {
@@ -2744,7 +2744,7 @@ test('a switch held when a move would start starts nothing: no exit and no retur
   });
 });
 
-// Out with the rest of a return waiting (D17): the seat moved forward while out, the return started while the car
+// Out with the rest of a return waiting: the seat moved forward while out, the return started while the car
 // was driving (not standing), so its rearward rest waits while the car moves at 8 km/h in D.
 function outResumeWaiting() {
   const h = outReady();
@@ -2758,7 +2758,7 @@ function outResumeWaiting() {
   return h;
 }
 
-test('a press while the rest of a return waits (D17) cancels it like the door opening: nothing moves while held or ' +
+test('a press while the rest of a return waits cancels it like the door opening: nothing moves while held or ' +
   'after release, the next buckle returns it; while driving and held as the car stands', () => {
   ['seatFA', 'seatMem1'].forEach((field) => {
     const on = {}; on[field] = true;
@@ -3002,7 +3002,7 @@ test('after a sleep or a helper restart the held switch is unknown again: an old
   assert.strictEqual(r.status, 'ready');
 });
 
-// --- memory 1 resets the remembered sitting position (ticket 16) ------------------------------------------------
+// --- memory 1 resets the remembered sitting position ------------------------------------------------------------
 
 // A return that lands 3 counts short of the sitting position (the core assumes a coast of 9, the car coasts 6).
 function shortReturn(seatSLV, opts) {
@@ -3209,7 +3209,7 @@ test('a memory 1 press after a return\'s motors were confirmed stopped, while th
   });
 });
 
-// --- driver profile change (ticket 18, D38) -----------------------------------------------------------------------
+// --- driver profile change ----------------------------------------------------------------------------------------
 
 // A driver seat in P, driving, with an optional active profile number heard on subscribe (null/undefined: none).
 function profileInP(profile, opts) {
@@ -3532,7 +3532,7 @@ test('profile change arriving while the return is already stopping because the d
   assertMotorsStopped(h);
 });
 
-test('profile change while the return waits for the driver\'s door to shut (D40): the wait is forgotten, shutting ' +
+test('profile change while the return waits for the driver\'s door to shut: the wait is forgotten, shutting ' +
   'the door moves nothing', () => {
   const h = standingInPBuckled({ car: { car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 1, doorDR: 0, profile: 0 } } });
   h.run(500);
@@ -3551,7 +3551,7 @@ test('profile change while the return waits for the driver\'s door to shut (D40)
   assert.strictEqual(h.status, 'ready');
 });
 
-// --- the passenger seat (ticket 17) ------------------------------------------------------------------------------
+// --- the passenger seat ------------------------------------------------------------------------------------------
 
 function passengerHarness(o) {
   const opts = o || {};
