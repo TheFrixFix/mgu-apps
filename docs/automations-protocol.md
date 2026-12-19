@@ -7,7 +7,7 @@ The contract between the **Automations app** (`apps/automations/`, the iDrive UI
 - Unix stream socket **`/run/automations/ctl.sock`**, created by the backend, mode `0666` (the app runs under its own OAP uid).
 - **Newline-delimited JSON**, UTF-8, one object per line, both ways.
 - The app connects at start and **reconnects every 2 s** while the socket is missing or closed. Until it has a state, it shows the feature as unavailable (greyed out), never as off.
-- Overrides for tests: `AUTOMATIONS_SOCKET` (both sides).
+- Overrides for tests: `AUTOMATIONS_SOCKET` (both sides); `AUTOMATIONS_RECONNECT_MS` (the app's retry; its bench test uses 50 ms).
 
 ## Backend → app
 

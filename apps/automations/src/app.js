@@ -77,6 +77,10 @@ const EE_PASS_ALL_NAME = 'autoEePassengerAllAxes';
 const EE_PASS_BACK_NAME = 'autoEePassengerBack';
 const FEATURE = 'rollerRemap';
 const PRESS_DEDUPE_MS = 400;
+/* AUTOMATIONS_PRESS_DEDUPE_MS: a shorter window, for the bench test only (tools/test.js); unset on the car. */
+function dedupeMs() {
+    return Number(process.env.AUTOMATIONS_PRESS_DEDUPE_MS) || PRESS_DEDUPE_MS;
+}
 /* Start reasons that mean the user is looking: the tap (or command) that
  * started the app came before it existed, so no entryPointExecute follows. */
 const FOREGROUND_REASONS = ['ENTRY_POINT', 'LUM', 'BOOKMARK', 'START_WIDGET', 'TRIGGER_HMI', 'SPEECH_COMMAND'];
@@ -94,6 +98,7 @@ class AutomationsApp extends OnlineApp {
         this._components = {};
         this._written = {};
         this._lastPress = {};
+        this._dedupeMs = dedupeMs();
         this._rhmiReady = false;
         this._saveId = null;
         this._saveSeat = 'driver';
@@ -252,11 +257,9 @@ class AutomationsApp extends OnlineApp {
     }
 
     _openEasyExit() {
-        const now = Date.now();
-        if (now - (this._lastPress[EE_BUTTON_NAME] || 0) < PRESS_DEDUPE_MS) {
+        if (!this._fresh(EE_BUTTON_NAME)) {
             return;
         }
-        this._lastPress[EE_BUTTON_NAME] = now;
         Promise.resolve(this.rhmiApplication.openState(EE_STATE_NAME))
             .then(() => filelog.milestone('easy exit page opened'))
             .catch((err) => logger.warn(`openState ${EE_STATE_NAME} failed: ${err && err.message}`));
@@ -287,11 +290,9 @@ class AutomationsApp extends OnlineApp {
     }
 
     _onPress(name, feature, viewOf, sender) {
-        const now = Date.now();
-        if (now - (this._lastPress[name] || 0) < PRESS_DEDUPE_MS) {
+        if (!this._fresh(name)) {
             return;
         }
-        this._lastPress[name] = now;
         /* the HMI flipped the tick itself: write the backend's value again */
         delete this._written[`${name}:checked`];
         const view = viewOf(this._client.state);
@@ -305,11 +306,9 @@ class AutomationsApp extends OnlineApp {
     }
 
     _onAccel(row) {
-        const now = Date.now();
-        if (now - (this._lastPress[ACCEL_NAME] || 0) < PRESS_DEDUPE_MS) {
+        if (!this._fresh(ACCEL_NAME)) {
             return;
         }
-        this._lastPress[ACCEL_NAME] = now;
         delete this._written[`${ACCEL_NAME}:selected`];
         const level = ACCEL_LEVELS[Number(row)];
         const view = accelView(this._client.state);
@@ -322,10 +321,10 @@ class AutomationsApp extends OnlineApp {
         logger.info(`set rollerRemap acceleration ${level} (id ${id})`);
     }
 
-    /* A press is taken once per PRESS_DEDUPE_MS (action and userEvent may both come). */
+    /* A press is taken once per dedupe window, PRESS_DEDUPE_MS on the car (action and userEvent may both come). */
     _fresh(name) {
         const now = Date.now();
-        if (now - (this._lastPress[name] || 0) < PRESS_DEDUPE_MS) {
+        if (now - (this._lastPress[name] || 0) < this._dedupeMs) {
             return false;
         }
         this._lastPress[name] = now;
