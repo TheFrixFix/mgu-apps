@@ -56,7 +56,7 @@ the layout of the combined Automations UI prototype). Its
 | `ready` | ticked | "Ready" |
 | `exiting` | ticked | "Moving out" |
 | `blocked` (`detail` `rear passenger`) | ticked | "Blocked: rear passenger" |
-| `out` | ticked | "Out"; "Out, stopped: rear passenger" with `detail` `rear passenger`; "Out, returns at the next standstill" with that `detail`; "Out, returns when the door shuts" with that `detail` (the driver buckled or switched on with the door open; the seat returns when the door shuts) |
+| `out` | ticked | "Out"; "Out, stopped: rear passenger" with `detail` `rear passenger`; "Out, returns at the next standstill" with that `detail`; "Out, returns when the door shuts" with that `detail` (the driver buckled or switched on with the door open; the seat returns when the door shuts); "Out: unbuckle and buckle to return" with `detail` `buckle again` (nothing new will return the seat, D44; an older app shows "Out") |
 | `returning` | ticked | "Returning" |
 | `fault` | ticked | "Fault: " and the backend's reason (`detail`), "Fault" without one |
 | `error` | ticked | "Not working" |

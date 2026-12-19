@@ -91,7 +91,8 @@ const EASY_EXIT_DETAIL = {
     out: {
         'rear passenger': 'Out, stopped: rear passenger',
         'returns at the next standstill': 'Out, returns at the next standstill',
-        'returns when the door shuts': 'Out, returns when the door shuts'
+        'returns when the door shuts': 'Out, returns when the door shuts',
+        'buckle again': 'Out: unbuckle and buckle to return'
     }
 };
 const NEEDS_NEWER_SERVICE = 'Needs a newer Automations service';

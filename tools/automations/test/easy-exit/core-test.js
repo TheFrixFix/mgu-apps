@@ -259,7 +259,7 @@ test('exit: a switch-on during the exit stops the seat at once and keeps the sit
   assert.ok(stop && stop.t - 2500 <= 300, 'STOP within a round trip (' + (stop && stop.t - 2500) + ' ms)');
   assertMotorsStopped(h);
   assert.ok(33000 - h.seat().SLV > 20 && 33000 - h.seat().SLV < 150, 'stopped part way: ' + h.seat().SLV);
-  assert.strictEqual(h.status, 'out');
+  assert.strictEqual(h.status, 'out: buckle again');
   assert.strictEqual(h.persists.length, 1);
   assert.strictEqual(h.persists[0].value.sitting.SLV, 33000, 'the sitting position kept');
   assert.ok(h.car.jobs.every((j) => j.t < 4000), 'the switch-on during the exit is no return event');
@@ -521,7 +521,7 @@ test('Fault: a failed return keeps the sitting position; three in a row, Fault; 
   h.at(41000, () => { h.car.o.silentGateway = false; });
   h.at(42000, () => h.car.set({ cond: READY }, h.t));
   h.run(46000);
-  assert.strictEqual(h.status, 'out');
+  assert.strictEqual(h.status, 'out: buckle again');
   assert.ok(h.car.jobs.every((j) => j.t < 9000), 'nothing moved since the exit');
   h.at(47000, () => h.car.set({ beltDR: 0 }, h.t));
   h.at(48000, () => h.car.set({ beltDR: 1 }, h.t));
@@ -1111,7 +1111,7 @@ test('D43 (ticket 20 case 3): the head unit wakes after the driver has buckled a
   h.at(27000, () => h.car.set({ cond: DRIVING }, h.t));
   h.run(60000);
   assert.ok(h.car.jobs.every((j) => j.t < 9000), 'nothing moves');
-  assert.strictEqual(h.status, 'out');
+  assert.strictEqual(h.status, 'out: buckle again');
 });
 
 test('return: a belts message with a bad CRC is no buckle', () => {
@@ -1192,7 +1192,8 @@ test('restart while out (D27; D43, ticket 20 case 2): the saved state restores O
     car: { seat: { SLV: 32900 }, car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 1, doorDR: 0 } } });
   h.run(20000);
   assert.deepStrictEqual(h.car.jobs, [], 'nothing moves by itself');
-  assert.deepStrictEqual(h.statuses, ['out']);
+  assert.strictEqual(h.status, 'out: buckle again');
+  assert.deepStrictEqual(h.statuses, ['out', 'out']);
   assert.deepStrictEqual(h.persists, []);
   h.at(21000, () => h.car.set({ beltDR: 0 }, h.t));
   h.at(22000, () => h.car.set({ beltDR: 1 }, h.t));
@@ -1200,6 +1201,275 @@ test('restart while out (D27; D43, ticket 20 case 2): the saved state restores O
   assert.ok(Math.abs(h.seat().SLV - 33000) <= TOLERANCE, 'returned: ' + h.seat().SLV);
   assert.deepStrictEqual(h.persists.map((p) => p.value), [{ automatic: true }], 'cleared when the return finished ' +
     '(the gearbox memory stays)');
+});
+
+// --- D44 (ticket 22): the Out hint "buckle again" -----------------------------------------------------------------
+
+const BUCKLE_AGAIN = 'out: buckle again';
+const OUT_SAVED = { automatic: true, sitting: { SLV: 33000 }, out: { SLV: 32900 } };
+
+// The service starts with a saved Out state, the car on, the driver buckled, the door shut, standing in P.
+function outHintHarness(sim) {
+  const car = Object.assign({ seat: { SLV: 32900 },
+    car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 1, doorDR: 0, beltPS: 0, doorPS: 0 } }, sim);
+  return new Harness({ core: { saved: OUT_SAVED }, car: car });
+}
+
+// The service starts with a saved passenger Out state, the car off, the passenger buckled with the door shut.
+function outPassengerHintHarness(sim) {
+  const saved = { automatic: true, passenger: { sitting: { SLV: 33000 }, out: { SLV: 32800 } } };
+  const car = Object.assign({ seat: { SLV: 33000 },
+    car: { cond: RESIDING, gear: P, speedKmh: 0, beltPS: 1, doorPS: 0, beltDR: 0, doorDR: 1, occPS: 3 } }, sim);
+  return new Harness({ core: { saved: saved }, settings: { enabled: true, passenger: { enabled: true } }, car: car });
+}
+
+test('D44 (ticket 22): D43 case 2: service start with saved Out while buckled, car on, door shut, in P shows the ' +
+  'buckle-again hint, moves nothing and writes nothing; unbuckling and buckling returns the seat and drops the hint', () => {
+  const h = outHintHarness();
+  h.run(20000);
+  assert.strictEqual(h.status, BUCKLE_AGAIN);
+  assert.deepStrictEqual(h.car.jobs, [], 'nothing moves by itself');
+  assert.deepStrictEqual(h.persists, [], 'the hint writes no state');
+  h.at(21000, () => h.car.set({ beltDR: 0 }, h.t));
+  h.run(21999);
+  assert.strictEqual(h.status, 'out', 'unbuckled: the hint goes');
+  h.at(22000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(35000);
+  assert.ok(Math.abs(h.seat().SLV - 33000) <= TOLERANCE, 'returned: ' + h.seat().SLV);
+  assert.strictEqual(h.status, 'ready', 'after the return the hint is gone');
+});
+
+test('D44 (ticket 22): D43 case 3: after a wake in which the driver buckled and switched on, the hint appears only ' +
+  'once belt, door, condition, gear and speed are heard again', () => {
+  const h = standingInPBuckled();
+  outAndBackIn(h);
+  h.sleep(25000, 600000, 5000);                       // wakes at 30 s
+  h.at(26000, () => h.car.set({ beltDR: 1, cond: READY }, h.t));   // while the unit sleeps
+  h.at(27000, () => h.car.set({ cond: DRIVING }, h.t));
+  h.run(30000);                                       // the wake: the condition is heard, the rest not yet
+  assert.strictEqual(h.status, 'out', 'nothing heard again yet');
+  h.run(30040);                                       // gear heard (30 ms); door, belt and speed not yet
+  assert.strictEqual(h.status, 'out', 'door, belt and speed not heard yet');
+  h.run(30070);                                       // door heard (60 ms); belt and speed not yet
+  assert.strictEqual(h.status, 'out', 'belt and speed not heard yet');
+  h.run(30230);                                       // belt heard (200 ms); speed not yet
+  assert.strictEqual(h.status, 'out', 'speed not heard yet');
+  h.run(30300);                                       // speed heard (280 ms): all conditions hold
+  assert.strictEqual(h.status, BUCKLE_AGAIN);
+  h.run(60000);
+  assert.ok(h.car.jobs.every((j) => j.t < 9000), 'nothing moves');
+});
+
+test('D44 (ticket 22): the driver hint drops when a condition stops holding and comes back when it returns without ' +
+  'a return event (belt 0, belt unknown, belt unheard, door open, car off, not standing)', () => {
+  const fresh = () => {
+    const h = outHintHarness();
+    h.run(2000);
+    assert.strictEqual(h.status, BUCKLE_AGAIN);
+    return h;
+  };
+  // belt 0: no hint; a later buckle is a return event (D43), so it is not tested to bring the hint back
+  let h = fresh();
+  h.at(3000, () => h.car.set({ beltDR: 0 }, h.t));
+  h.run(4000);
+  assert.strictEqual(h.status, 'out', 'belt 0');
+  // belt unknown (3): no hint; back to 1 is no buckle edge (no 0 heard), so the hint returns
+  h = fresh();
+  h.at(3000, () => h.car.set({ beltDR: 3 }, h.t));
+  h.run(4000);
+  assert.strictEqual(h.status, 'out', 'belt 3');
+  h.at(5000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(6000);
+  assert.strictEqual(h.status, BUCKLE_AGAIN, 'belt 1 again (unknown to 1 is no buckle)');
+  // belt not heard: no hint; when the first belts message arrives (1) it shows (no buckle edge)
+  h = outHintHarness({ quiet: ['belt'] });
+  h.run(2000);
+  assert.strictEqual(h.status, 'out', 'belt not heard');
+  h.car.quiet(['belt'], false);
+  h.run(2600);
+  assert.strictEqual(h.status, BUCKLE_AGAIN, 'belt 1 first heard');
+  // door open then shut again: no door wait without a return event, the hint comes back
+  h = fresh();
+  h.at(3000, () => h.car.set({ doorDR: 1 }, h.t));
+  h.run(4000);
+  assert.strictEqual(h.status, 'out', 'door open');
+  h.at(5000, () => h.car.set({ doorDR: 0 }, h.t));
+  h.run(6000);
+  assert.strictEqual(h.status, BUCKLE_AGAIN, 'door shut again');
+  // car off: no hint (switching on would be a return event, so it is not brought back here)
+  h = fresh();
+  switchOffAt(h, 3000);
+  h.run(4000);
+  assert.strictEqual(h.status, 'out', 'car off');
+  // the normal switch-off exit with the driver still buckled: plain Out, the hint is for the car on
+  h = standingInPBuckled();
+  switchOffAt(h, 1000);
+  h.run(10000);
+  assert.strictEqual(h.state.phase, 'out');
+  assert.strictEqual(h.status, 'out', 'the normal switch-off exit');
+  // standing: gear R or D drops it, P brings it back; speed 0.5 km/h drops it, 0 brings it back
+  h = fresh();
+  h.at(3000, () => h.car.set({ gear: GEAR_R }, h.t));
+  h.run(4000);
+  assert.strictEqual(h.status, 'out', 'gear R');
+  h.at(5000, () => h.car.set({ gear: P }, h.t));
+  h.run(6000);
+  assert.strictEqual(h.status, BUCKLE_AGAIN, 'gear P again');
+  h.at(7000, () => h.car.set({ gear: D }, h.t));
+  h.run(8000);
+  assert.strictEqual(h.status, 'out', 'gear D');
+  h.at(9000, () => h.car.set({ gear: P }, h.t));
+  h.run(10000);
+  assert.strictEqual(h.status, BUCKLE_AGAIN, 'gear P again after D');
+  h = fresh();
+  h.at(3000, () => h.car.set({ speedKmh: 0.5 }, h.t));
+  h.run(4000);
+  assert.strictEqual(h.status, 'out', '0.5 km/h');
+  h.at(5000, () => h.car.set({ speedKmh: 0 }, h.t));
+  h.run(6000);
+  assert.strictEqual(h.status, BUCKLE_AGAIN, 'standing again');
+});
+
+test('D44 (ticket 22): Fault, the door wait, the rear-passenger block and the waiting rest are no buckle-again hint', () => {
+  // Fault: even with belt, door, car on and standing all holding; clearing it at a switch-on brings the hint
+  let h = outHintHarness();
+  h.at(2500, () => { h.car.o.silentGateway = true; });
+  h.at(3000, () => h.car.set({ beltDR: 0 }, h.t));
+  h.at(3200, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(40000);
+  assert.strictEqual(h.state.phase, 'fault', h.logs.join('\n'));
+  assert.ok(/^fault/.test(h.status), h.status);
+  assert.ok(h.status.indexOf('buckle again') < 0, 'no hint in Fault: ' + h.status);
+  h.at(41000, () => { h.car.o.silentGateway = false; });
+  switchOffAt(h, 41200);
+  h.at(42500, () => h.car.set({ cond: DRIVING }, h.t));
+  h.run(45000);
+  assert.strictEqual(h.status, BUCKLE_AGAIN, 'the switch-on clears Fault to Out with the hint: ' + h.logs.slice(-5).join('\n'));
+  // the door wait: its own detail shows, not the hint
+  h = outReady();
+  h.at(22000, () => h.car.set({ doorDR: 1 }, h.t));
+  h.at(23000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(24000);
+  assert.strictEqual(h.status, 'out: returns when the door shuts');
+  // the rear passenger block during an exit, then the car on while the unit slept (a wake is no switch-on edge,
+  // so the block stays): its own detail, not the hint
+  h = standingInPBuckled();
+  h.run(500);
+  switchOffAt(h, 1000);
+  h.at(2500, () => h.car.set({ beltRL: 1 }, h.t));
+  h.sleep(6000, 600000, 1000);                              // wakes at 7 s
+  h.at(6500, () => h.car.set({ cond: DRIVING }, h.t));     // while the unit sleeps
+  h.run(12000);
+  assert.strictEqual(h.state.phase, 'out');
+  assert.strictEqual(h.state.blocked, 'rear passenger');
+  assert.strictEqual(h.car.c.beltDR, 1);
+  assert.strictEqual(h.car.c.doorDR, 0);
+  assert.strictEqual(h.car.c.cond, DRIVING);
+  assert.strictEqual(h.status, 'out: rear passenger');
+  // the waiting rest at the next standstill (held by a rear passenger): its own detail, not the hint
+  h = standingInPBuckled();
+  h.run(500);
+  outAndBackIn(h);
+  h.run(20000);
+  h.car.driveTo('SLV', 33100, h.t, 'driver');               // moved while out, ahead of where the driver sat
+  h.at(27500, () => h.car.set({ gear: D }, h.t));
+  h.at(28000, () => h.car.set({ cond: READY }, h.t));       // return, not standing: the rearward part waits
+  h.at(28500, () => h.car.set({ beltDR: 1 }, h.t));
+  h.at(34500, () => h.car.set({ beltRL: 1 }, h.t));         // holds the rest once standing
+  h.at(35000, () => h.car.set({ gear: P }, h.t));
+  h.run(34400);
+  assert.strictEqual(h.state.phase, 'out', h.logs.join('\n'));
+  assert.strictEqual(h.state.resume, true, h.logs.join('\n'));
+  h.run(36000);
+  assert.strictEqual(h.car.c.beltDR, 1);
+  assert.strictEqual(h.car.c.doorDR, 0);
+  assert.strictEqual(h.car.c.cond, READY);
+  assert.strictEqual(h.car.c.gear, P);
+  assert.strictEqual(h.state.resume, true, 'still waiting after the standstill: ' + h.logs.join('\n'));
+  assert.strictEqual(h.status, 'out: returns at the next standstill');
+});
+
+test('D44 (ticket 22): a remote start active with the driver buckled, door shut, standing and car on does not hide ' +
+  'the hint', () => {
+  const h = outHintHarness({ car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 1, doorDR: 0, remoteStart: true } });
+  h.run(2000);
+  assert.strictEqual(h.state.car.remoteStart, true);
+  assert.strictEqual(h.status, BUCKLE_AGAIN);
+  assert.deepStrictEqual(h.car.jobs, [], 'nothing moves');
+});
+
+test('D44 (ticket 22): passenger hint: passenger belt 1, door shut and standing, car off; the driver belt and door ' +
+  'do not matter; belt 0 or door open drops it', () => {
+  const h = outPassengerHintHarness();
+  h.run(2000);
+  assert.strictEqual(h.pstatus, BUCKLE_AGAIN);
+  assert.notStrictEqual(h.status, BUCKLE_AGAIN, 'the driver seat is not Out');
+  assert.strictEqual(h.state.car.cond, RESIDING, 'car off');
+  // driver belt and door changes do not affect the passenger hint
+  h.at(3000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.at(4000, () => h.car.set({ doorDR: 0 }, h.t));
+  h.at(5000, () => h.car.set({ beltDR: 0, doorDR: 1 }, h.t));
+  h.run(6000);
+  assert.strictEqual(h.pstatus, BUCKLE_AGAIN);
+  // passenger belt 0 drops it; belt unknown 3 gives no hint either
+  h.at(7000, () => h.car.set({ beltPS: 0 }, h.t));
+  h.run(8000);
+  assert.strictEqual(h.pstatus, 'out');
+  h.at(9000, () => h.car.set({ beltPS: 3 }, h.t));
+  h.run(10000);
+  assert.strictEqual(h.pstatus, 'out');
+  // passenger door open drops it; shutting it brings it back without a return event
+  const d = outPassengerHintHarness();
+  d.run(2000);
+  assert.strictEqual(d.pstatus, BUCKLE_AGAIN);
+  d.at(3000, () => d.car.set({ doorPS: 1 }, d.t));
+  d.run(4000);
+  assert.strictEqual(d.pstatus, 'out');
+  d.at(5000, () => d.car.set({ doorPS: 0 }, d.t));
+  d.run(6000);
+  assert.strictEqual(d.pstatus, BUCKLE_AGAIN);
+  assert.deepStrictEqual(d.car.jobs, [], 'nothing moves');
+});
+
+test('D44 (ticket 22): no state write while the hint comes and goes', () => {
+  const h = outHintHarness();
+  h.run(2000);
+  assert.strictEqual(h.status, BUCKLE_AGAIN);
+  assert.strictEqual(h.persists.length, 0);
+  h.at(3000, () => h.car.set({ doorDR: 1 }, h.t));
+  h.run(4000);
+  assert.strictEqual(h.status, 'out');
+  assert.strictEqual(h.persists.length, 0);
+  h.at(5000, () => h.car.set({ doorDR: 0 }, h.t));
+  h.run(6000);
+  assert.strictEqual(h.status, BUCKLE_AGAIN);
+  assert.strictEqual(h.persists.length, 0);
+  h.at(7000, () => h.car.set({ gear: GEAR_R }, h.t));
+  h.run(8000);
+  assert.strictEqual(h.status, 'out');
+  assert.strictEqual(h.persists.length, 0);
+  h.at(9000, () => h.car.set({ gear: P }, h.t));
+  h.run(10000);
+  assert.strictEqual(h.status, BUCKLE_AGAIN);
+  assert.deepStrictEqual(h.persists, [], 'no write while the hint toggles');
+  assert.deepStrictEqual(h.car.jobs, [], 'nothing moves');
+});
+
+test('D44 (ticket 22): the gear P going silent for over 2 s drops the hint by itself, through the tick the core ' +
+  'asked for, with no other signal', () => {
+  const h = outHintHarness();
+  h.run(1000);
+  assert.strictEqual(h.status, BUCKLE_AGAIN);
+  h.at(1500, () => h.car.quiet(['gear', 'belt', 'door'], true));
+  h.run(1500);
+  assert.strictEqual(h.status, BUCKLE_AGAIN);
+  const gearAt = h.state.car.gearAt;
+  assert.ok(gearAt !== null && 1500 - gearAt <= 500, 'the last P heard at ' + gearAt);
+  assert.strictEqual(h.wakeAt, gearAt + 2001, 'the core asks for a tick when P goes stale');
+  h.run(gearAt + 2000);
+  assert.strictEqual(h.status, BUCKLE_AGAIN, 'still fresh at exactly 2 s');
+  h.run(gearAt + 2020);
+  assert.strictEqual(h.status, 'out', 'the hint drops by itself once P is stale');
 });
 
 test('restart: a saved state that makes no sense is ignored (Idle, nothing moves)', () => {
@@ -3795,15 +4065,15 @@ test('passenger: saved positions restore per seat, old files still load, and a w
   const h = new Harness({ core: { saved: saved }, settings: { enabled: true, passenger: { enabled: true } },
     car: { car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 1, beltPS: 1, occPS: 3, doorDR: 0, doorPS: 0 } } });
   h.run(2000);
-  assert.strictEqual(h.status, 'out');
-  assert.strictEqual(h.pstatus, 'out');
+  assert.strictEqual(h.status, 'out: buckle again');
+  assert.strictEqual(h.pstatus, 'out: buckle again');
   assert.deepStrictEqual(h.car.jobs, [], 'nothing moved on restore');
   const old = new Harness({ core: { saved: { automatic: true, sitting: { SLV: 33000 }, out: { SLV: 32800 } } },
     settings: { enabled: true, passenger: { enabled: false } },
     car: { car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 1, beltPS: 1, occPS: 3 } } });
   old.run(1000);
   assert.strictEqual(old.state.passenger.sitting, null, 'no passenger part in an old file');
-  assert.strictEqual(old.status, 'out');
+  assert.strictEqual(old.status, 'out: buckle again');
   [{ sitting: { SLV: 1 } }, { sitting: { SLV: 33000 }, out: 'bad' }, 'broken', []].forEach((bad) => {
     const h2 = new Harness({ core: { saved: { automatic: true, passenger: bad } },
       settings: { enabled: true, passenger: { enabled: true } },
