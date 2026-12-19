@@ -7,17 +7,19 @@
 //   car.input(line, t)      a request line from the backend at time t (ms)
 //   car.quiet(keys, on)     stops / resumes sending these signals (['gear', ...]); their values still change
 //   car.set(patch, t)       the car changes: { cond, gear, speedKmh, brake, beltDR, beltPS, beltRL, beltRR, occPS,
-//                           doorDR, doorPS, remoteStart, seatDR, seatPS, seatFA, seatMem1 } (belts 0 unbuckled, 1
+//                           doorDR, doorPS, remoteStart, seatDR, seatPS, seatFA, seatMem1, profile } (belts 0 unbuckled, 1
 //                           buckled; occPS 3 occupied, 0 empty; doors 0 shut, 1 open; remoteStart true/false; seatDR /
 //                           seatPS: an array of [byteIndex, value] pairs held in the driver's 0xb512 0x8017 /
 //                           passenger's 0xb512 0x8015 payload, or [] / null released; seatFA / seatMem1 remain as
-//                           aliases: true = byte 0 = 02 fore-aft / byte 9 = 01 memory 1 for the driver)
+//                           aliases: true = byte 0 = 02 fore-aft / byte 9 = 01 memory 1 for the driver; profile: the
+//                           active driver profile number 0x100b 0x8004, one byte, sent on subscribe when set, on
+//                           change and again at wake (default null/undefined: no event))
 //   car.sleep(t)            the head unit sleeps: nothing more is sent, signal events not yet delivered are lost
 //                           (values still change with set())
 //   car.wake(t)             it wakes: every subscribed signal is sent again, as the car's services come back
 //                           (visit 4: the condition first, the gear 30 ms later, the doors, the park functions, the
-//                           parking brake ~280 ms after it), and the repeats resume (opts.noWakeResend: ['remote']
-//                           only if it changed during the sleep)
+//                           seat switch, the profile 240 ms after it, the parking brake ~280 ms after it), and the
+//                           repeats resume (opts.noWakeResend: ['remote'] only if it changed during the sleep)
 //   car.nextAt()            when it next has a line to send (Infinity: none)
 //   car.take(t)             the lines due by t, in order: [{ t, line }]
 //   car.seatAt(t[, seat])   a seat's hall counters at t: { SLV, SHV, LNV, SNV } (seat: 'driver' default | 'passenger')
@@ -79,11 +81,12 @@ const DEFAULTS = {
                         // ['remote']: the car re-sends 0xb538 0x8016 only on subscribe and on change (visit 8;
                         // a remote start that wakes the unit is a change, and is sent)
   car: { cond: 0x0a, gear: 3, speedKmh: 0, brake: 1, beltDR: 0, beltPS: 0, beltRL: 0, beltRR: 0, occPS: 0,
-    doorDR: 0, doorPS: 0, remoteStart: false, seatFA: false, seatMem1: false, seatDR: null, seatPS: null },
+    doorDR: 0, doorPS: 0, remoteStart: false, seatFA: false, seatMem1: false, seatDR: null, seatPS: null,
+    profile: null },
 };
 
 const SUB_KEYS = { '0x1531': ['cond'], '0x1536': ['gear'], '0xb519': ['speed', 'brake'], '0x3530': ['belt'],
-  '0x5530': ['door'], '0xb538': ['remote'], '0xb512': ['seat'], '0xf8a6': [] };
+  '0x5530': ['door'], '0xb538': ['remote'], '0xb512': ['seat'], '0xf8a6': [], '0x100b': ['profile'] };
 // signals the car repeats: key -> the option with its period
 const PERIODIC = { gear: 'gearEveryMs', belt: 'beltEveryMs', door: 'doorEveryMs' };
 
@@ -163,6 +166,10 @@ class SimCar {
       this.ev(t, 'seat', this.seatHex('driver'));
       this.ev(t, 'seatPS', this.seatHex('passenger'));
     }
+    if (key === 'profile' && this.c.profile !== null && this.c.profile !== undefined) {
+      // active driver profile number: 0x100b 0x8004, one byte
+      this.emit(t, 'ev 0x100b 0x8004 ' + P.hexN(this.c.profile, 2));
+    }
   }
 
   // Stops (on) or resumes (off) sending these signals: ['gear', ...]. Their values still change with set().
@@ -182,7 +189,7 @@ class SimCar {
 
   wake(t) {
     this.asleep = false;
-    const order = { cond: 0, gear: 30, door: 60, remote: 160, belt: 200, seat: 220, brake: 280, speed: 280 };
+    const order = { cond: 0, gear: 30, door: 60, remote: 160, belt: 200, seat: 220, profile: 240, brake: 280, speed: 280 };
     Object.keys(order).forEach((k) => {
       if (!this.subs[k]) return;
       if (k === 'remote' && this.o.noWakeResend.indexOf(k) >= 0 && this.atSleep &&
@@ -210,6 +217,7 @@ class SimCar {
     if (changed('doorDR') || changed('doorPS')) { this.sendSignal(t, 'door'); this.repeat(t, 'door'); }
     if (changed('remoteStart')) this.sendSignal(t, 'remote');
     if (changed('seatFA') || changed('seatMem1') || changed('seatDR') || changed('seatPS')) this.sendSignal(t, 'seat');
+    if (changed('profile')) this.sendSignal(t, 'profile');
     if (changed('speedKmh')) {
       this.sendSignal(t, 'speed');                 // the first value at once; the final 0 too
       this.next.speed = this.c.speedKmh > 0 && this.subs.speed ? t + this.o.speedEveryMs : Infinity;

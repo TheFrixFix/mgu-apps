@@ -244,14 +244,20 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
     `02`, `seatMemDR` = 1 or 2, also first heard held) drops that memory so the next exit takes the seat's real
     position; during an exit whose sitting position has not been read yet the drop waits until that exit ends, so
     the exit's own sitting position still uses it, and a press during a return never leaves it set (not yet tested
-    on a car). A return that failed, was stopped or found the seat moved does not set this memory;
+    on a car). A return that failed, was stopped or found the seat moved does not set this memory. A driver
+    profile change (D38, ticket 18; not yet tested on a car): the driver's exit saves the profile number heard at
+    its start (persisted as `profile`); a known number (0-6, 10) heard later that differs cancels the return in both
+    settings of "Return even if the seat was moved" (Out, Disabled, Fault: the sitting position is dropped at once;
+    a running exit or return is stopped and the sitting position dropped when it has ended, no try again), and
+    any change of the last known number drops the remembered sitting position from the last return;
   - `signals.js`: the car's events decoded (VehicleCondition byte 5, gear, speed, parking brake, the driver's and
     passenger's, rear-left and rear-right belts with their CRC, passenger occupancy from the same belts message
     (exactly 3 is occupied), both doors, remote start active, both seat switch signals `0xb512 0x8017` (driver)
     and `0xb512 0x8015` (passenger): 15 bytes with the same layout, bytes 0-3 fore-aft/height/backrest/tilt
     (`01`/`02` each), byte 9 memory button (`01`/`02`, driver only); any non-zero byte 0-3 or 9 is held, bytes 4-8
     all `00` with those zero is released, a non-zero byte 4-8 alone is unknown, bytes 10-14 are ignored;
-    `seatMemDR` is the driver's byte 9: 0, 1, 2 or null for any other value) and the edges: switched off,
+    `seatMemDR` is the driver's byte 9: 0, 1, 2 or null for any other value; the active driver profile number
+    `0x100b 0x8004` byte 0 as `profile`, with `knownProfile(v)` true for 0-6 and 10) and the edges: switched off,
     switched on (remote only while the remote start is heard active, D39), driver buckled (also 0, then only
     unknown values, 3, a bad CRC or nothing, then 1 within 30 s of the last 0: `late: true`, D41), passenger
     buckled/unbuckled, rear belts, both doors opened, a seat switch press per seat (released to held; a first-heard
@@ -388,7 +394,7 @@ times against a simulated car (`test/easy-exit/`):
   subscribes to (its header has the timeline);
 - `fixtures/visit2-drive.tsv`: the visit-2 drive: condition, gear, speed (thinned above 2 km/h),
   parking brake and doors (its header has the timeline);
-- `core-test.js`: the tests (149), among them ticket 20's (D39-D43: a switch-on after a sleep with the remote
+- `core-test.js`: the tests (166), among them ticket 20's (D39-D43: a switch-on after a sleep with the remote
   start not sent again returns the seat, also with R or D engaged 0.5 s after the return started; a remote start
   heard before the sleep is kept; the door-open trigger for buckle and switch-on, its conditions at the shut and
   every event that forgets it; the belt through unknown values, as unit tests and as visit 8's R; the clock
@@ -400,7 +406,11 @@ times against a simulated car (`test/easy-exit/`):
   failing moves, values never captured like byte 5, optional subscription, sleep/helper restart), memory 1 and 2
   dropping the remembered sitting position (return landing short, visit 7 M9-M11,
   first heard held, a press during an exit or return, a fore-aft press keeping it, a passenger byte-9 press keeping
-  it), the passenger seat (belt/occupancy exit, waiting for standing, return only on buckle with the door shut,
+  it), the driver profile change (ticket 18: while Out, during the exit and the return, away and back, both
+  "Return even if the seat was moved" settings, Disabled, a stopping return, a return waiting for the door
+  (D40), 14/15/none, saved state and older
+  files, sleep and wake, the optional subscription, the remembered return), the passenger seat (belt/occupancy
+  exit, waiting for standing, return only on buckle with the door shut,
   switch-on stopping the exit and never returning, buckles during exit/return, rear-right block and memory,
   passenger switch values stopping its exit and return, held at exit/return starts, cancelling the waiting rest,
   one seat's switch never touching the other, 0x6E-only traffic and no request to 0x6D,

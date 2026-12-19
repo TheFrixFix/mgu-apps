@@ -2781,6 +2781,348 @@ test('a memory 1 press after a return\'s motors were confirmed stopped, while th
   });
 });
 
+// --- driver profile change (ticket 18, D38) -----------------------------------------------------------------------
+
+// A driver seat in P, driving, with an optional active profile number heard on subscribe (null/undefined: none).
+function profileInP(profile, opts) {
+  const carState = { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 0, doorDR: 0 };
+  if (profile !== null && profile !== undefined) carState.profile = profile;
+  return standingInP(Object.assign({}, opts, { car: { car: carState } }));
+}
+
+test('profile change while Out: exit on profile 0, a change to 10, then switch-on and buckle move nothing, Idle and the sitting position dropped from the saved state', () => {
+  const h = profileInP(0);
+  h.run(1000);
+  switchOffAt(h, 2000);
+  h.run(10000);
+  assert.strictEqual(h.status, 'out');
+  const jobs = h.car.jobs.length;
+  h.at(11000, () => h.car.set({ profile: 10 }, h.t));
+  h.at(12000, () => h.car.set({ cond: READY }, h.t));
+  h.at(13000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(25000);
+  assert.strictEqual(h.car.jobs.length, jobs, 'no motor job after the exit');
+  assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+  assert.strictEqual(h.state.phase, 'idle');
+  assert.strictEqual(h.state.sitting, null);
+  assert.deepStrictEqual(h.persists[h.persists.length - 1].value, { automatic: true }, 'no sitting in the last persist');
+});
+
+test('profile change to 10 and back to 0 while Out: the return stays cancelled', () => {
+  const h = profileInP(0);
+  h.run(1000);
+  switchOffAt(h, 1500);
+  h.run(10000);
+  assert.strictEqual(h.status, 'out');
+  const jobs = h.car.jobs.length;
+  h.at(11000, () => h.car.set({ profile: 10 }, h.t));
+  h.at(11500, () => h.car.set({ profile: 0 }, h.t));
+  h.at(12000, () => h.car.set({ cond: READY }, h.t));
+  h.at(13000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(25000);
+  assert.strictEqual(h.car.jobs.length, jobs, 'no motor job after the exit');
+  assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+  assert.strictEqual(h.state.sitting, null);
+  assert.deepStrictEqual(h.persists[h.persists.length - 1].value, { automatic: true });
+});
+
+test('profile change while Out cancels the return with "Return even if the seat was moved" on and off', () => {
+  [true, false].forEach((on) => {
+    const h = profileInP(0, { settings: { returnIfMoved: on } });
+    h.run(1000);
+    switchOffAt(h, 1500);
+    h.run(10000);
+    assert.strictEqual(h.status, 'out', String(on));
+    const jobs = h.car.jobs.length;
+    h.at(11000, () => h.car.set({ profile: 10 }, h.t));
+    h.at(12000, () => h.car.set({ cond: READY }, h.t));
+    h.at(13000, () => h.car.set({ beltDR: 1 }, h.t));
+    h.run(25000);
+    assert.strictEqual(h.car.jobs.length, jobs, String(on) + ': no return job');
+    assert.strictEqual(h.status, 'ready', String(on) + ': ' + h.logs.join('\n'));
+    assert.strictEqual(h.state.sitting, null, String(on) + ': sitting dropped');
+  });
+});
+
+test('profile change during the return: a STOP goes out promptly, the seat stops short, no further motor job and the sitting position is dropped', () => {
+  const h = profileInP(0);
+  h.run(1000);
+  switchOffAt(h, 1000);
+  h.run(10000);
+  assert.strictEqual(h.status, 'out');
+  h.at(12000, () => h.car.set({ beltDR: 1 }, h.t));       // return starts
+  h.at(13000, () => h.car.set({ profile: 10 }, h.t));     // mid-return
+  h.run(25000);
+  const stop = stopAfter(h, 13000);
+  assert.ok(stop && stop.t - 13000 <= 500, 'STOP within 500 ms (' + (stop && stop.t - 13000) + ' ms)');
+  assert.ok(h.seat().SLV < 33000 - 10, 'stopped short of the sitting position: ' + h.seat().SLV);
+  assert.ok(jobsSent(h).every((j) => j.t <= 13000), 'no motor job after the change (not tried again)');
+  assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+  assert.strictEqual(h.state.sitting, null);
+  assert.deepStrictEqual(h.persists[h.persists.length - 1].value, { automatic: true });
+  assertMotorsStopped(h);
+});
+
+test('profile change during the exit: the move stops, the sitting position is dropped and a later switch-on or buckle moves nothing', () => {
+  const h = profileInP(0);
+  h.run(1000);
+  switchOffAt(h, 1000);
+  h.at(2500, () => h.car.set({ profile: 10 }, h.t));      // mid-exit
+  h.run(15000);
+  const stop = stopAfter(h, 2500);
+  assert.ok(stop && stop.t - 2500 <= 500, 'STOP within 500 ms (' + (stop && stop.t - 2500) + ' ms)');
+  assert.ok(jobsSent(h).some((j) => j.t < 2500), 'the exit was moving before the change');
+  assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+  assert.strictEqual(h.state.sitting, null);
+  assert.deepStrictEqual(h.persists[h.persists.length - 1].value, { automatic: true }, 'no sitting in the last persist');
+  h.at(16000, () => h.car.set({ cond: READY }, h.t));
+  h.at(17000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(30000);
+  assert.strictEqual(h.status, 'ready');
+  assert.ok(jobsSent(h).every((j) => j.t <= 2500), 'nothing moves later');
+  assert.deepStrictEqual(h.persists[h.persists.length - 1].value, { automatic: true });
+});
+
+test('profile 14, 15 or no number at all between exit and return: the return runs as today', () => {
+  [{ what: '14', start: 0, change: 14 }, { what: '15', start: 0, change: 15 }, { what: 'no number', start: null }].forEach((c) => {
+    const h = profileInP(c.start);
+    h.run(1000);
+    switchOffAt(h, 1500);
+    h.run(10000);
+    assert.strictEqual(h.status, 'out', c.what);
+    if (c.change !== undefined) h.at(11000, () => h.car.set({ profile: c.change }, h.t));
+    h.at(12000, () => h.car.set({ beltDR: 1 }, h.t));
+    h.run(25000);
+    near(h, 'SLV', 33000, c.what + ': the return runs as today');
+    assert.strictEqual(h.status, 'ready', c.what + ': ' + h.logs.join('\n'));
+  });
+});
+
+test('persistence: the exit saves profile 0, a restart with it cancels on a change to 10; an older saved state without profile still returns after 10; a matching 0 still returns', () => {
+  const a = profileInP(0);
+  a.run(1000);
+  switchOffAt(a, 1500);
+  a.run(10000);
+  assert.strictEqual(a.status, 'out');
+  const saved = JSON.parse(JSON.stringify(a.persists[a.persists.length - 1].value));
+  assert.strictEqual(saved.profile, 0, 'the exit persists profile 0');
+  assert.ok(saved.sitting && saved.out, 'with the sitting and out positions');
+
+  // a saved state with profile 0 restores it; a change to 10 while Out cancels the return
+  const b = new Harness({ core: { saved: saved },
+    car: { seat: { SLV: saved.out.SLV }, car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 0, doorDR: 0 } } });
+  b.run(1000);
+  assert.strictEqual(b.status, 'out');
+  b.at(1500, () => b.car.set({ profile: 10 }, b.t));
+  b.at(3000, () => b.car.set({ cond: READY }, b.t));
+  b.at(4000, () => b.car.set({ beltDR: 1 }, b.t));
+  b.run(15000);
+  assert.deepStrictEqual(b.car.jobs, [], 'no return after the restored profile changed');
+  assert.strictEqual(b.status, 'ready', b.logs.join('\n'));
+
+  // an older saved state without profile still returns when 10 is heard
+  const old = { automatic: true, sitting: { SLV: 33000 }, out: { SLV: 32800 } };
+  const c = new Harness({ core: { saved: old },
+    car: { seat: { SLV: 32800 }, car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 0, doorDR: 0 } } });
+  c.run(1000);
+  assert.strictEqual(c.status, 'out');
+  c.at(1500, () => c.car.set({ profile: 10 }, c.t));
+  c.at(3000, () => c.car.set({ beltDR: 1 }, c.t));
+  c.run(25000);
+  near(c, 'SLV', 33000, 'an older saved state without profile still returns');
+  assert.strictEqual(c.status, 'ready', c.logs.join('\n'));
+
+  // a saved state with profile 0 and the number 0 heard still returns
+  const matching = { automatic: true, sitting: { SLV: 33000 }, out: { SLV: 32800 }, profile: 0 };
+  const d = new Harness({ core: { saved: matching },
+    car: { seat: { SLV: 32800 }, car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 0, doorDR: 0, profile: 0 } } });
+  d.run(1000);
+  assert.strictEqual(d.status, 'out');
+  d.at(1500, () => d.car.set({ beltDR: 1 }, d.t));
+  d.run(20000);
+  near(d, 'SLV', 33000, 'a matching profile still returns');
+  assert.strictEqual(d.status, 'ready', d.logs.join('\n'));
+});
+
+test('no number heard at the exit start, 10 heard later while Out: the return runs as today', () => {
+  const h = profileInP(null);
+  h.run(1000);
+  switchOffAt(h, 1500);
+  h.run(10000);
+  assert.strictEqual(h.status, 'out');
+  assert.ok(!Object.prototype.hasOwnProperty.call(h.persists[0].value, 'profile'), 'no profile key when none was heard');
+  h.at(11000, () => h.car.set({ profile: 10 }, h.t));
+  h.at(12000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(25000);
+  near(h, 'SLV', 33000, 'a late 10 without a saved profile still returns');
+  assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+});
+
+test('a profile change does not cancel the passenger seat\'s return', () => {
+  const h = passengerHarness({ carState: { profile: 0 } });
+  h.run(1000);
+  h.at(1500, () => h.car.set({ beltPS: 0 }, h.t));
+  h.run(9000);
+  assert.strictEqual(h.pstatus.split(':')[0], 'out', h.logs.join('\n'));
+  h.at(9500, () => h.car.set({ profile: 10 }, h.t));
+  h.at(10000, () => h.car.set({ beltPS: 1 }, h.t));
+  h.run(20000);
+  assert.ok(Math.abs(h.seat('passenger').SLV - 33000) <= TOLERANCE, 'passenger returned: ' + h.seat('passenger').SLV);
+  assert.strictEqual(h.pstatus.split(':')[0], 'ready', h.logs.join('\n'));
+});
+
+test('the profile subscription is optional: refused or never answered, easy exit still becomes ready and exits on a switch-off', () => {
+  const profileSub = Proto.SUBS.filter((x) => x[0] === 'profile')[0];
+  assert.ok(profileSub, 'SUBS has the profile subscription');
+  assert.deepStrictEqual(profileSub, ['profile', '0x100b 1 1 4 0x8004', true]);
+  [{ what: 'refused', car: { refuseSubs: ['0x100b'] } },
+    { what: 'never answered', car: { silentSubs: ['0x100b'] } }].forEach((c) => {
+    const h = standingInP({ car: Object.assign({ car: { cond: DRIVING, gear: P, speedKmh: 0 } }, c.car) });
+    h.run(1000);
+    assert.deepStrictEqual(h.statuses, ['starting', 'ready'], c.what + ': ' + h.logs.join('\n'));
+    switchOffAt(h, 1000);
+    h.run(10000);
+    assert.strictEqual(h.status, 'out', c.what + ': ' + h.logs.join('\n'));
+    assert.ok(Math.abs(h.seat().SLV - 32800) <= TOLERANCE, c.what + ': exited: ' + h.seat().SLV);
+    assert.ok(h.car.jobs.length > 0, c.what + ': a motor job');
+  });
+});
+
+test('signals: the driver profile number (0x100b 0x8004) is one byte, init null, 0a -> 10, 00 -> 0, 0e -> 14, an empty payload changes nothing', () => {
+  const car = signals.init();
+  assert.strictEqual(car.profile, null);
+  const ev = (hex) => signals.onEvent(car, { type: 'ev', key: '0x100b 0x8004', hex: hex }, 0);
+  ev('0a');
+  assert.strictEqual(car.profile, 10);
+  ev('00');
+  assert.strictEqual(car.profile, 0);
+  ev('0e');
+  assert.strictEqual(car.profile, 14);
+  ev('');
+  assert.strictEqual(car.profile, 14, 'an empty payload changes nothing');
+});
+
+test('returned is cleared by a profile change: the same number heard again does not clear it, a change to 10 does', () => {
+  const h = profileInP(0);
+  h.run(1000);
+  switchOffAt(h, 1500);
+  h.run(10000);
+  assert.strictEqual(h.status, 'out');
+  h.at(11000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(22000);
+  assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+  assert.ok(h.state.returned, 'the last return is remembered');
+  h.at(23000, () => h.input({ kind: 'line', line: 'ev 0x100b 0x8004 00' }));
+  h.run(23500);
+  assert.ok(h.state.returned, 'hearing the same number again does not clear it');
+  h.at(24000, () => h.car.set({ profile: 10 }, h.t));
+  h.run(24500);
+  assert.strictEqual(h.state.returned, null, 'a profile change clears the remembered last return');
+  h.at(25000, () => h.input({ kind: 'line', line: 'ev 0x100b 0x8004 0a' }));
+  h.run(25500);
+  assert.strictEqual(h.state.returned, null, 'hearing the same number again does not');
+});
+
+test('a sleep and wake while Out with the same profile 0: profile 0 is resent at the wake, then a buckle returns ' +
+  'the seat to the sitting position', () => {
+  const h = profileInP(0);
+  h.run(1000);
+  switchOffAt(h, 1500);
+  h.run(10000);
+  assert.strictEqual(h.status, 'out');
+  h.sleep(11000, 3600 * 1000);
+  h.at(11000 + 1000 + 500, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(25000);
+  assert.strictEqual(h.state.car.profile, 0, 'profile 0 heard again after the wake');
+  near(h, 'SLV', 33000, 'returned after the wake with the same profile');
+  assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+});
+
+test('profile change during the return with "Return even if the seat was moved" off: stops, not tried again, ' +
+  'sitting dropped', () => {
+  const h = profileInP(0, { settings: { returnIfMoved: false } });
+  h.run(1000);
+  switchOffAt(h, 1000);
+  h.run(10000);
+  assert.strictEqual(h.status, 'out');
+  h.at(12000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.at(13000, () => h.car.set({ profile: 10 }, h.t));
+  h.run(25000);
+  const stop = stopAfter(h, 13000);
+  assert.ok(stop && stop.t - 13000 <= 500, 'STOP within 500 ms (' + (stop && stop.t - 13000) + ' ms)');
+  assert.ok(h.seat().SLV < 33000 - 10, 'stopped short of the sitting position: ' + h.seat().SLV);
+  assert.ok(jobsSent(h).every((j) => j.t <= 13000), 'no motor job after the change (not tried again)');
+  assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+  assert.strictEqual(h.state.sitting, null);
+  assert.deepStrictEqual(h.persists[h.persists.length - 1].value, { automatic: true });
+  assertMotorsStopped(h);
+});
+
+test('profile change while easy exit is disabled (master off) and Out: the sitting position is dropped; master on ' +
+  'again: ready (idle), a buckle moves nothing', () => {
+  const h = profileInP(0);
+  h.run(1000);
+  switchOffAt(h, 1500);
+  h.run(10000);
+  assert.strictEqual(h.status, 'out');
+  const jobs = h.car.jobs.length;
+  h.at(11000, () => h.master(false));
+  h.at(11500, () => h.car.set({ profile: 10 }, h.t));
+  h.at(12500, () => h.master(true));
+  h.run(14000);
+  assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+  assert.strictEqual(h.state.phase, 'idle');
+  assert.strictEqual(h.state.sitting, null);
+  h.at(15000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(25000);
+  assert.strictEqual(h.car.jobs.length, jobs, 'no motor job after the drop');
+  assert.deepStrictEqual(h.persists[h.persists.length - 1].value, { automatic: true });
+});
+
+test('profile change arriving while the return is already stopping because the driver\'s door opened: the return ' +
+  'is not resumed by the next buckle (sitting dropped)', () => {
+  const h = profileInP(0);
+  h.run(1000);
+  switchOffAt(h, 1000);
+  h.run(10000);
+  assert.strictEqual(h.status, 'out');
+  h.at(12000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.at(12500, () => h.car.set({ doorDR: 1 }, h.t));
+  h.at(12550, () => h.car.set({ profile: 10 }, h.t));
+  h.run(20000);
+  assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+  assert.strictEqual(h.state.sitting, null);
+  assert.ok(h.logs.some((l) => /stopped for the profile change/.test(l)), h.logs.join('\n'));
+  const jobs = h.car.jobs.length;
+  h.at(21000, () => h.car.set({ doorDR: 0 }, h.t));
+  h.at(22000, () => h.car.set({ beltDR: 0 }, h.t));
+  h.at(23000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(40000);
+  assert.strictEqual(h.car.jobs.length, jobs, 'no motor job on the next buckle');
+  assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+  assert.deepStrictEqual(h.persists[h.persists.length - 1].value, { automatic: true });
+  assertMotorsStopped(h);
+});
+
+test('profile change while the return waits for the driver\'s door to shut (D40): the wait is forgotten, shutting ' +
+  'the door moves nothing', () => {
+  const h = standingInPBuckled({ car: { car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 1, doorDR: 0, profile: 0 } } });
+  h.run(500);
+  outAndBackIn(h, { shut: false });
+  h.at(25000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(30000);
+  assert.strictEqual(h.status, WAITS, h.logs.join('\n'));
+  const jobs = h.car.jobs.length;
+  h.at(31000, () => h.car.set({ profile: 10 }, h.t));
+  h.run(32000);
+  assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+  assert.ok(h.logs.some((l) => /profile change/.test(l) && /door/.test(l)), 'the wait is forgotten for the profile change');
+  h.at(33000, () => h.car.set({ doorDR: 0 }, h.t));
+  h.run(45000);
+  assert.strictEqual(h.car.jobs.length, jobs, 'no motor job when the door shuts');
+  assert.strictEqual(h.status, 'ready');
+});
+
 // --- the passenger seat (ticket 17) ------------------------------------------------------------------------------
 
 function passengerHarness(o) {

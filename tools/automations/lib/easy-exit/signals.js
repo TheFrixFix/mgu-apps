@@ -3,17 +3,19 @@
 // Layouts from the workspace car-docs/vehicle-signals.md (car-tested). Node 8 compatible.
 //
 // The car part of the core's state: { cond, gear, gearAt, speedKmh, speedAt, brake, beltDR, beltPS, beltRL, beltRR,
-// occPS, doorDR, doorPS, remoteStart, seatDR, seatPS, seatMemDR } (null while unheard; times are the monotonic ms
-// they were heard at). Belts: 0 unbuckled, 1 buckled, 2 no seat fitted (car-tested on all four seats). beltRL/beltRR:
-// rear-left (behind the driver) and rear-right (behind the passenger). occPS: the passenger occupancy field, 3
-// occupied, 0 empty, 4 no sensor. Seat switches (car-tested at visit 8): the driver's 0xb512 0x8017
+// occPS, doorDR, doorPS, remoteStart, seatDR, seatPS, seatMemDR, profile } (null while unheard; times are the
+// monotonic ms they were heard at). Belts: 0 unbuckled, 1 buckled, 2 no seat fitted (car-tested on all four seats).
+// beltRL/beltRR: rear-left (behind the driver) and rear-right (behind the passenger). occPS: the passenger occupancy
+// field, 3 occupied, 0 empty, 4 no sensor. Seat switches (car-tested at visit 8): the driver's 0xb512 0x8017
 // (StatusSeatAdjustmentDR) and the passenger's 0xb512 0x8015 (statusSeatAdjustmentPS) are 15 bytes with the same
 // layout: byte 0 fore-aft (01 forward, 02 rearward), byte 1 height (01 up, 02 down), byte 2 backrest (01 forward,
 // 02 back), byte 3 tilt (01 up, 02 down), byte 9 memory button (01 memory 1, 02 memory 2; driver only, the
 // passenger has none); 00 at release; bytes 4-8 stayed 00; bytes 10-14 always 01 and ignored. seatDR / seatPS: true
 // when held (any non-zero byte 0-3 or 9), false when released (bytes 4-8 all 00), null when unknown (a non-zero byte
 // 4-8 alone) or unheard. seatMemDR: the driver's memory button from byte 9: 0 released, 1 memory 1, 2 memory 2,
-// null while unheard or for any other value.
+// null while unheard or for any other value. profile: the active driver profile number from 0x100b 0x8004
+// (car-tested at visits 7 and 8): one byte as heard (known numbers are 0-6 and 10, see knownProfile; 14 default,
+// 15 none), null while unheard; an empty payload changes nothing.
 //
 // Edges (what the state machine reacts to): switched-off, switched-on (into ready to drive or driving from any
 // other heard condition: a condition first heard as on is no edge; remote: true only while the remote start is
@@ -50,7 +52,7 @@ const LATE_BUCKLE_MS = 30000;
 function init() {
   return { cond: null, gear: null, gearAt: null, speedKmh: null, speedAt: null, brake: null, beltDR: null, beltPS: null,
     beltRL: null, beltRR: null, occPS: null, doorDR: null, doorPS: null, remoteStart: null, seatDR: null, seatPS: null,
-    seatMemDR: null, beltDRZeroAt: null };
+    seatMemDR: null, beltDRZeroAt: null, profile: null };
 }
 
 function isOn(cond) { return cond === COND.READY || cond === COND.DRIVING; }
@@ -112,6 +114,8 @@ function onEvent(car, ev, now) {
     if (prevPS !== 'open' && car.doorPS === 'open') edges.push({ type: 'door-opened', seat: 'passenger' });
   } else if (ev.key === P.EV.remote && b.length >= 6) {
     car.remoteStart = b[5] === REMOTE_START_ACTIVE;
+  } else if (ev.key === P.EV.profile && b.length >= 1) {
+    car.profile = b[0];
   } else if ((ev.key === P.EV.seat || ev.key === P.EV.seatPS) && b.length >= 15) {
     // StatusSeatAdjustmentDR (0xb512 0x8017) and statusSeatAdjustmentPS (0xb512 0x8015), same 15-byte layout
     // (workspace car-docs/vehicle-signals.md, visit 8): any non-zero byte 0-3 or 9 is held (whatever its value);
@@ -178,6 +182,10 @@ function seatHeld(car, seat) { return (seat === 'passenger' ? car.seatPS : car.s
 // The driver's memory button heard held now: memory 1 or memory 2 (0xb512 0x8017 byte 9).
 function memoryPressed(car) { return car.seatMemDR === 1 || car.seatMemDR === 2; }
 
+// A driver profile number the car uses: the integers 0-6 and 10 (14 is the default profile, 15 none, and any other
+// value, a non-integer or null while unheard is not known).
+function knownProfile(v) { return typeof v === 'number' && v % 1 === 0 && ((v >= 0 && v <= 6) || v === 10); }
+
 // What the seat switch payload holds as human text, comma-separated in byte order; bytes 10-14 are ignored.
 // Known values get their name; any other non-zero value in bytes 0-3/9 is "byte N = xx", and a non-zero byte 4-8
 // is "byte N = xx (unknown)".
@@ -206,4 +214,5 @@ function switchText(bytes) {
 module.exports = { init: init, onEvent: onEvent, standing: standing, staleAt: staleAt, doorShut: doorShut, switchedOn: switchedOn,
   rearLeftBuckled: rearLeftBuckled, rearRightBuckled: rearRightBuckled, passengerUnbuckled: passengerUnbuckled,
   passengerBuckled: passengerBuckled, passengerOccupied: passengerOccupied,
-  seatHeld: seatHeld, memoryPressed: memoryPressed, switchText: switchText, COND: COND, GEAR_P: GEAR_P };
+  seatHeld: seatHeld, memoryPressed: memoryPressed, knownProfile: knownProfile, switchText: switchText,
+  COND: COND, GEAR_P: GEAR_P };

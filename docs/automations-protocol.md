@@ -349,6 +349,15 @@ below hold for every feature alike, and a new feature adds its own key and its o
   waits until that exit ends, so the exit's own sitting position still uses it, and a press during a return never
   leaves it set (not yet tested on a car). The passenger's byte 9 only stops the passenger seat and never drops this
   memory. A return that failed, was stopped or found the seat moved does not set it.
+- **Driver profile change (D38; not yet tested on a car):** the driver's exit saves the active profile number
+  (`0x100b 0x8004`) heard when it starts, with the sitting position and in the saved state (`profile`). A known
+  number (0-6 or 10) heard later that differs from it cancels the return, whatever "Return even if the seat was
+  moved" says: while Out (also Disabled or Fault) the sitting position is dropped at once; a running exit or return
+  is stopped and the sitting position dropped when it has ended, with no try again. The car has moved the seat to
+  the new profile's position by then, and changing back does not bring the return back. 14, 15, any other value,
+  no number heard yet (also after a wake or a helper restart, until it is heard again), an exit that heard no
+  number, and an older saved state without `profile` change nothing. Any change of the last known number heard
+  also drops the remembered sitting position from the last return. The passenger seat is not affected.
 - **Faults:** per seat. A move that fails (no answer, a refusal, a stalled motor other than fore-aft, a deadline) is
   tried again at once, the exit to the same place, where it could start now: the driver's exit while the car stands,
   isn't switched on, no rear-left belt blocks it and no driver seat switch is held; the passenger's exit while the
@@ -499,6 +508,9 @@ Every request has a decimal id, repeated in its answer; answers may come in any 
   those zero is released, a non-zero byte 4-8 alone is unknown, bytes 10-14 ignored, short payloads ignored;
   refused or never answered, easy exit still becomes ready and works with the position fallback, logging a
   refusal; not yet tested on a car),
+  `0x100b 1 1 4 0x8004` (**optional**; the active driver profile number, byte 0: 0-6 users, 10 guest, 14 default,
+  15 none; the first value comes on subscribe; refused or never answered, easy exit still becomes ready and a
+  profile change is not seen),
   `0xf8a6 128 1 1 0x8001` (the gateway's answers).
 - Close to `hmictl serve`'s lines (the workspace bench speaks those), plus request ids and `urgent`.
 - The process ending counts as every request failing; the backend restarts it with backoff and subscribes again.
