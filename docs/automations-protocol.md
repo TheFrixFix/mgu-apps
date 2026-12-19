@@ -1,12 +1,15 @@
 # Automations: app ↔ backend protocol
 
-The contract between the **Automations app** (`apps/automations/`, the iDrive UI) and the **Automations backend** (`tools/automations/`, a root service). Both sides code against this file. Change it only together with both sides and their tests (the lists that repeat its values, and the stand-ins for the car: `tools/automations/README.md`, "Kept in step by hand").
+The contract between the **Automations app** (`apps/automations/`, the iDrive UI) and the **Automations backend** (`tools/automations/`, a root service).
+Both sides code against this file.
+Change it only together with both sides and their tests (the lists that repeat its values, and the stand-ins for the car: `tools/automations/README.md`, "Kept in step by hand").
 
 ## Transport
 
 - Unix stream socket **`/run/automations/ctl.sock`**, created by the backend, mode `0666` (the app runs under its own OAP uid).
 - **Newline-delimited JSON**, UTF-8, one object per line, both ways.
-- The app connects at start and **reconnects every 2 s** while the socket is missing or closed. Until it has a state, it shows the feature as unavailable (greyed out), never as off.
+- The app connects at start and **reconnects every 2 s** while the socket is missing or closed.
+  Until it has a state, it shows the feature as unavailable (greyed out), never as off.
 - Overrides for tests: `AUTOMATIONS_SOCKET` (both sides); `AUTOMATIONS_RECONNECT_MS` (the app's retry; its bench test uses 50 ms).
 
 ## Backend → app
@@ -68,7 +71,9 @@ On connect, and to every client after any change (coalesced, at most every 100 m
 | `returning` | the seat is moving back to where the driver sat | "Returning" |
 | `fault` | three moves in a row failed (`detail`: the last reason, e.g. `session: no answer`); no automatic move until the next switch-on, which clears it (to `out` if a sitting position is kept) | "Fault: " and the reason |
 
-The same values apply to `easyExit.passenger.status` / `detail` for the passenger seat (with the `master-off` of the master switch in both parts). Passenger-specific reasons: `off` / `master-off` / `comfort` as above; `ready` means the passenger seat is waiting for its belt to be heard buckled then unbuckled while occupied and standing; `exiting` after that unbuckling (the car may be on or off); `out` keeps the passenger's sitting position; `returning` on a new buckle with the passenger door shut; `blocked` when the rear-right belt blocks the passenger at the standing check (no exit; an empty or unheard occupancy there drops the wait with no exit and the status stays `ready`); `fault` after three passenger move failures, cleared by a switch-on (or switching the passenger seat off and on). The driver's status line still reports `exiting`/`out` only for the driver's seat.
+The same values apply to `easyExit.passenger.status` / `detail` for the passenger seat (with the `master-off` of the master switch in both parts).
+Passenger-specific reasons: `off` / `master-off` / `comfort` as above; `ready` means the passenger seat is waiting for its belt to be heard buckled then unbuckled while occupied and standing; `exiting` after that unbuckling (the car may be on or off); `out` keeps the passenger's sitting position; `returning` on a new buckle with the passenger door shut; `blocked` when the rear-right belt blocks the passenger at the standing check (no exit; an empty or unheard occupancy there drops the wait with no exit and the status stays `ready`); `fault` after three passenger move failures, cleared by a switch-on (or switching the passenger seat off and on).
+The driver's status line still reports `exiting`/`out` only for the driver's seat.
 
 Replies to commands:
 
@@ -96,68 +101,59 @@ Replies to commands:
 
 - `id` is optional, echoed in the reply.
 - `get` makes the backend send a fresh `state` line (and the reply).
-- `set` changes the setting; the new `state` follows. Setting the current value is fine (`ok:true`).
+- `set` changes the setting; the new `state` follows.
+  Setting the current value is fine (`ok:true`).
 - `set` of a feature while the master switch is off is refused: `ok:false`, `error:"master off"`.
-- `set` of `easyExit` with `enabled: true` while Comfort's easy exit is on is refused: `ok:false`,
-  `error:"Comfort's easy exit is on"` (the setting stays as it was; other fields in the same line aren't set).
+- `set` of `easyExit` with `enabled: true` while Comfort's easy exit is on is refused: `ok:false`, `error:"Comfort's easy exit is on"` (the setting stays as it was; other fields in the same line aren't set).
 - `master` takes only `enabled`; any other field is refused (`error:"master takes only enabled (not …)"`).
-- `acceleration` (only with `rollerRemap`) sets the level; `enabled` may then be left out, or sent in the same line. A level other than the three: `ok:false`, `error:"acceleration must be one of off, low, medium"`. Allowed while the feature is off (kept for its next start).
-- `exitMode`, `moveBack`, `saveAllAxes`, `rearBlock`, `returnIfMoved`, `shadow` (only with `easyExit`) set those
-  settings for the driver / shared, alone or together, with or without `enabled`; `passenger` is an object with the
-  passenger seat's own `enabled`, `exitMode`, `moveBack`, `saveAllAxes` (its `enabled` is off by default, also for
-  an older file; `rearBlock`, `returnIfMoved`, `shadow` stay shared). A value other than the listed ones:
-  `ok:false`, `error:"exitMode must be one of fixed, automatic"` (`moveBack must be one of little, medium, max`,
-  `saveAllAxes must be true or false`, `rearBlock must be true or false`, `returnIfMoved must be true or false`,
-  `shadow must be true or false`; passenger fields use `passenger.exitMode must be …`, etc.).
-  `exitPosition` and `passenger.exitPosition` are refused (`exitPosition is saved from the seat (saveExitPosition),
-  not set` / `passenger.exitPosition is saved from the seat (saveExitPosition), not set`). Allowed while that seat
-  is off. Changing `shadow` is refused unless easy exit is already off for both seats (`enabled` false and
-  `passenger.enabled` false) and no move of either seat is running:
-  `error:"shadow can be changed only while easy exit is off (both seats) and no move is running"`; a `set` that
-  changes `shadow` and has `enabled: true` or `passenger.enabled: true` is refused too:
-  `error:"shadow can be changed only while easy exit is off, not with enabled true"`. Setting the current value is
-  fine. An invalid passenger value never turns the passenger seat on.
-- `saveExitPosition` ("Save current position as exit position") takes `seat`: `"driver"` (the default when absent,
-  so an older app keeps working) or `"passenger"`. The backend reads that seat and stores fore-aft and height (all
-  four axes with that seat's `saveAllAxes`) as that seat's `exitPosition`: `easyExit.exitPosition` for the driver or
-  `easyExit.passenger.exitPosition` for the passenger; the reply comes once that is done (about 0.2 s), then the new
-  state. Refused while the master switch is off (`master off`), while that seat's easy exit is off (`easy exit is
-  off` / `passenger easy exit is off`; the car helper runs only while at least one seat is on), before the car
-  helper is ready (`the car helper is not ready`), while either seat moves (`the seat is moving`), for an unknown
-  seat (`unknown seat`) or when the seat module doesn't answer (`the seat module did not answer: …`). Saving
-  doesn't change `exitMode`. The patch returned when the seat answers is built from the settings as they are at
-  that moment, not as they were when the save was asked for: a setting changed while the seat was read (for
-  example the passenger seat switched off) is kept, and the answer cannot put old values or the old `enabled`
-  back.
-- Unknown commands or features: `ok:false`, connection stays open. A line that isn't JSON: ignored and logged.
+- `acceleration` (only with `rollerRemap`) sets the level; `enabled` may then be left out, or sent in the same line.
+  A level other than the three: `ok:false`, `error:"acceleration must be one of off, low, medium"`.
+  Allowed while the feature is off (kept for its next start).
+- `exitMode`, `moveBack`, `saveAllAxes`, `rearBlock`, `returnIfMoved`, `shadow` (only with `easyExit`) set those settings for the driver / shared, alone or together, with or without `enabled`; `passenger` is an object with the passenger seat's own `enabled`, `exitMode`, `moveBack`, `saveAllAxes` (its `enabled` is off by default, also for an older file; `rearBlock`, `returnIfMoved`, `shadow` stay shared).
+  A value other than the listed ones: `ok:false`, `error:"exitMode must be one of fixed, automatic"` (`moveBack must be one of little, medium, max`, `saveAllAxes must be true or false`, `rearBlock must be true or false`, `returnIfMoved must be true or false`, `shadow must be true or false`; passenger fields use `passenger.exitMode must be …`, etc.).
+  `exitPosition` and `passenger.exitPosition` are refused (`exitPosition is saved from the seat (saveExitPosition), not set` / `passenger.exitPosition is saved from the seat (saveExitPosition), not set`).
+  Allowed while that seat is off.
+  Changing `shadow` is refused unless easy exit is already off for both seats (`enabled` false and `passenger.enabled` false) and no move of either seat is running: `error:"shadow can be changed only while easy exit is off (both seats) and no move is running"`; a `set` that changes `shadow` and has `enabled: true` or `passenger.enabled: true` is refused too: `error:"shadow can be changed only while easy exit is off, not with enabled true"`.
+  Setting the current value is fine.
+  An invalid passenger value never turns the passenger seat on.
+- `saveExitPosition` ("Save current position as exit position") takes `seat`: `"driver"` (the default when absent, so an older app keeps working) or `"passenger"`.
+  The backend reads that seat and stores fore-aft and height (all four axes with that seat's `saveAllAxes`) as that seat's `exitPosition`: `easyExit.exitPosition` for the driver or `easyExit.passenger.exitPosition` for the passenger; the reply comes once that is done (about 0.2 s), then the new state.
+  Refused while the master switch is off (`master off`), while that seat's easy exit is off (`easy exit is off` / `passenger easy exit is off`; the car helper runs only while at least one seat is on), before the car helper is ready (`the car helper is not ready`), while either seat moves (`the seat is moving`), for an unknown seat (`unknown seat`) or when the seat module doesn't answer (`the seat module did not answer: …`).
+  Saving doesn't change `exitMode`.
+  The patch returned when the seat answers is built from the settings as they are at that moment, not as they were when the save was asked for: a setting changed while the seat was read (for example the passenger seat switched off) is kept, and the answer cannot put old values or the old `enabled` back.
+- Unknown commands or features: `ok:false`, connection stays open.
+  A line that isn't JSON: ignored and logged.
 
 ## Features
 
-Every key of the state other than `version` and `master` is a **feature**, and `set`'s `feature` names one. In the
-backend each feature is a module behind one interface (`tools/automations/lib/backend.js` says it), so the rules
-below hold for every feature alike, and a new feature adds its own key and its own `set` fields without changing them:
+Every key of the state other than `version` and `master` is a **feature**, and `set`'s `feature` names one.
+In the backend each feature is a module behind one interface (`tools/automations/lib/backend.js` says it), so the rules below hold for every feature alike, and a new feature adds its own key and its own `set` fields without changing them:
 
-- Its state is an object with at least `enabled` (the user's setting, persisted), `status` and `detail`; while the
-  master switch is off, `status` is `master-off` and `detail` empty, whatever the feature would report.
-- `set` with `enabled` (a boolean) and/or the feature's own fields (`rollerRemap`: `acceleration`). Fields the
-  feature doesn't know are ignored; a line with neither is refused (`enabled must be true or false`). Checks run in
-  this order: unknown feature, `enabled` not a boolean, the feature's own fields, nothing to set, master off.
+- Its state is an object with at least `enabled` (the user's setting, persisted), `status` and `detail`; while the master switch is off, `status` is `master-off` and `detail` empty, whatever the feature would report.
+- `set` with `enabled` (a boolean) and/or the feature's own fields (`rollerRemap`: `acceleration`).
+  Fields the feature doesn't know are ignored; a line with neither is refused (`enabled must be true or false`).
+  Checks run in this order: unknown feature, `enabled` not a boolean, the feature's own fields, nothing to set, master off.
 - Its settings are a section of the same name in the backend's settings file.
 
 ## How the backend carries out the master switch
 
-- **Off:** stops every feature's process (the roller helper; easy exit's car helper once a running seat move has been STOPped), waits until all have stopped, then creates the flag file **`/var/opt/automations/hook-disabled`** (atomically; synced). The loaded hook passes everything on, because the helper is stopped.
-- **On:** removes the flag file, starts the features that are enabled. If the hook isn't loaded yet, `rollerRemap` reports `no-hook` until the next head-unit start.
+- **Off:** stops every feature's process (the roller helper; easy exit's car helper once a running seat move has been STOPped), waits until all have stopped, then creates the flag file **`/var/opt/automations/hook-disabled`** (atomically; synced).
+  The loaded hook passes everything on, because the helper is stopped.
+- **On:** removes the flag file, starts the features that are enabled.
+  If the hook isn't loaded yet, `rollerRemap` reports `no-hook` until the next head-unit start.
 - **Whether the hook loads at boot** depends on how it was installed:
-  - **From the Store** (the hook is the preload tool `automations-roller-hook` of `mgu-repo.json`): the Store's own boot guard loads it whenever it is installed and its strikes allow; the flag file plays no part. Removing the hook in the Store takes it out at the next start.
+  - **From the Store** (the hook is the preload tool `automations-roller-hook` of `mgu-repo.json`): the Store's own boot guard loads it whenever it is installed and its strikes allow; the flag file plays no part.
+    Removing the hook in the Store takes it out at the next start.
   - **The hand install** (`tools/automations/visit/`, visit 4 only): its guard (`tools/automations/preload/guard.sh boot`) leaves the hook out while the flag file exists.
 - A feature switched off leaves the hook loaded (switching it on again needs no restart).
 
 ## How the backend carries out `rollerRemap`
 
-- **On:** runs `roller-remap-helper --accel <acceleration> --control-stdin` (`native/automations/`) as a child process, restarts it with backoff if it exits. The helper listens on `/run/roller-remap/roller.sock`; the HMI hook sends roller turns there and steps the volume through it.
+- **On:** runs `roller-remap-helper --accel <acceleration> --control-stdin` (`native/automations/`) as a child process, restarts it with backoff if it exits.
+  The helper listens on `/run/roller-remap/roller.sock`; the HMI hook sends roller turns there and steps the volume through it.
 - **Acceleration changed while the helper runs:** the backend writes `accel <level>` to the helper's stdin; the helper switches at once (no restart) and logs `acceleration <level>`, which becomes `accelerationApplied`.
-- **Off:** stops the helper (SIGTERM). Its socket disappears, and the HMI hook passes roller turns to the HMI again: **no HMI restart is needed either way.**
+- **Off:** stops the helper (SIGTERM).
+  Its socket disappears, and the HMI hook passes roller turns to the HMI again: **no HMI restart is needed either way.**
 - **`no-hook`:** the hook is loaded when `/proc/<HmiMain3D pid>/maps` lists `libroller-remap-hook.so`.
 
 ## How the backend carries out `easyExit`
@@ -232,8 +228,8 @@ A client needs the settings and statuses above; this section adds the facts a se
 
 ## Easy exit: the helper's line protocol
 
-Between the backend and its car helper: the helper's **stdin** takes requests, its **stdout** carries answers and
-events, one per line; its stderr is for log lines only. IDs are hex with `0x`; payloads hex without, `-` for empty.
+Between the backend and its car helper: the helper's **stdin** takes requests, its **stdout** carries answers and events, one per line; its stderr is for log lines only.
+IDs are hex with `0x`; payloads hex without, `-` for empty.
 Every request has a decimal id, repeated in its answer; answers may come in any order, events at any time between.
 
 | Backend → helper | Answer |
@@ -246,48 +242,21 @@ Every request has a decimal id, repeated in its answer; answers may come in any 
 | `ev <svc> <event> <hex>` | an event, e.g. `ev 0x1531 0x8002 0a001112020a02` (`-` for an empty payload) |
 | `up <svc> <inst>` / `down <svc> <inst>` | a service the helper uses (subscribed or called) came / went, e.g. `down 0xf8a6 128`. Only a service that was there is reported gone. The core ignores both today |
 
-- **`urgent`:** the helper still sends this call before every request it still holds, and the word stays in the
-  protocol (the native helper and shadow mode know it). The core no longer sends a STOP beside a diagnostic call
-  in flight: link.js waits for that call's answer (or 500 ms) and sends the STOP (`urgent`) one at a time, so the
-  gateway does not drop it; the helper's urgent rule then puts it ahead of anything else the helper holds.
-- **What the helper holds:** one call per method (service, instance, method) is out at a time; the next waits for
-  its answer, in arrival order (the gateway carries one request at a time). A call to a service not seen yet waits
-  for it up to 2 s. An urgent call waits for neither: if one arrives it goes out at once, beside the one out. The
-  core keeps at most one diagnostic gateway call out, so a STOP sent as urgent waits in the core for the answer in
-  flight (or its short bound) first.
-- **Errors from the native helper** (`easy-exit-helper`): `no reply` (no answer within 3 s; the next held call then
-  goes), `service 0xf8a6.128 not there` (not seen within 2 s, or gone: at once), `service 0xf8a6.128 lost` (it went
-  while the call was out), `return code 0x01` (the service answered with an error), `bad call: …`, `bad sub: …`,
-  `unknown request: …`, `subscription refused (0x07)`. A line without a decimal id is logged and dropped.
-- **Subscriptions** are answered `ok` once the subscription is acknowledged or its first value comes, whichever is
-  first; a service not there yet keeps the `sub` waiting (no timeout). When a service goes and comes back, the helper
-  subscribes again by itself and the fields' current values come as events; no new `sub` is needed.
+- **`urgent`:** the helper still sends this call before every request it still holds, and the word stays in the protocol (the native helper and shadow mode know it).
+  The core no longer sends a STOP beside a diagnostic call in flight: link.js waits for that call's answer (or 500 ms) and sends the STOP (`urgent`) one at a time, so the gateway does not drop it; the helper's urgent rule then puts it ahead of anything else the helper holds.
+- **What the helper holds:** one call per method (service, instance, method) is out at a time; the next waits for its answer, in arrival order (the gateway carries one request at a time).
+  A call to a service not seen yet waits for it up to 2 s.
+  An urgent call waits for neither: if one arrives it goes out at once, beside the one out.
+  The core keeps at most one diagnostic gateway call out, so a STOP sent as urgent waits in the core for the answer in flight (or its short bound) first.
+- **Errors from the native helper** (`easy-exit-helper`): `no reply` (no answer within 3 s; the next held call then goes), `service 0xf8a6.128 not there` (not seen within 2 s, or gone: at once), `service 0xf8a6.128 lost` (it went while the call was out), `return code 0x01` (the service answered with an error), `bad call: …`, `bad sub: …`, `unknown request: …`, `subscription refused (0x07)`.
+  A line without a decimal id is logged and dropped.
+- **Subscriptions** are answered `ok` once the subscription is acknowledged or its first value comes, whichever is first; a service not there yet keeps the `sub` waiting (no timeout).
+  When a service goes and comes back, the helper subscribes again by itself and the fields' current values come as events; no new `sub` is needed.
 - **The helper stops** on EOF on stdin (the backend gone), SIGTERM or SIGINT, exit code 0.
-- **The seat module** is reached through the diagnostic gateway: `call <id> 0xf8a6 128 1 1 <request>` (the `ok`
-  only says the request went out), the module's answer comes as `ev 0xf8a6 0x8001 <answer>`. The core keeps one
-  diagnostic request in flight (a STOP goes out after the answer in flight or a 500 ms bound, and is resent every
-  700 ms until answered or a 4 s overall bound) and matches answers by unit, service and echoed bytes. The gateway
-  does not queue: a request sent while an earlier one is unanswered is dropped silently. Frames:
-  `tools/automations/lib/easy-exit/protocol.js`, and the workspace's `car-docs/seat-module.md`.
-- **What the core subscribes to:** `0x1531 1 1 2 0x8002` (VehicleCondition in byte 5: `08` ready to drive, `0a`
-  driving, `0c` ending, `05` residing, `03` standby), `0x1536 1 1 4 0x8004` (gear, byte 0: 3 is P),
-  `0xb519 1 1 1 0x8008 0x803e` (speed: bytes 0-1 big-endian / 64 km/h, `ffff` unknown; parking brake),
-  `0x3530 1 1 1 0x8001` (belts, 7 bytes or more: CRC in byte 0, alive counter in byte 1 bits 0-3 with 15 unavailable,
-  then bits 0-1 of byte 2 the driver, byte 3 the passenger, byte 4 rear-left, byte 5 rear-right: 0 unbuckled,
-  1 buckled, 2 no seat fitted, 3 unknown; byte 3 bits 2-4 the passenger occupancy: 3 occupied, 0 empty, 4 no
-  sensor; a bad CRC or an unavailable counter makes them all unknown), `0x5530 1 1 1 0x8001` (doors: the driver's
-  in byte 2, the passenger's in byte 3, 1 open, 0 shut),
-  `0xb538 1 1 1 0x8016` (park functions: byte 5 = 2 while a remote start is active),
-  `0xb512 1 1 1 0x8017 0x8015` (**optional**; both seat switch signals, 15 bytes with the same layout: byte 0
-  fore-aft (`01` forward, `02` rearward), byte 1 height (`01` up, `02` down), byte 2 backrest (`01` forward, `02`
-  back), byte 3 tilt (`01` up, `02` down), `00` at release, byte 9 memory button (`01` memory 1,
-  `02` memory 2; driver only, `0x8015` has none); any non-zero byte 0-3 or 9 is held, bytes 4-8 all `00` with
-  those zero is released, a non-zero byte 4-8 alone is unknown, bytes 10-14 ignored, short payloads ignored;
-  refused or never answered, easy exit still becomes ready and works with the position fallback, logging a
-  refusal; not yet tested on a car),
-  `0x100b 1 1 4 0x8004` (**optional**; the active driver profile number, byte 0: 0-6 users, 10 guest, 14 default,
-  15 none; the first value comes on subscribe; an empty payload changes nothing; refused or never answered, easy exit still becomes ready and a
-  profile change is not seen),
-  `0xf8a6 128 1 1 0x8001` (the gateway's answers).
+- **The seat module** is reached through the diagnostic gateway: `call <id> 0xf8a6 128 1 1 <request>` (the `ok` only says the request went out), the module's answer comes as `ev 0xf8a6 0x8001 <answer>`.
+  The core keeps one diagnostic request in flight (a STOP goes out after the answer in flight or a 500 ms bound, and is resent every 700 ms until answered or a 4 s overall bound) and matches answers by unit, service and echoed bytes.
+  The gateway does not queue: a request sent while an earlier one is unanswered is dropped silently.
+  Frames: `tools/automations/lib/easy-exit/protocol.js`, and the workspace's `car-docs/seat-module.md`.
+- **What the core subscribes to:** `0x1531 1 1 2 0x8002` (VehicleCondition in byte 5: `08` ready to drive, `0a` driving, `0c` ending, `05` residing, `03` standby), `0x1536 1 1 4 0x8004` (gear, byte 0: 3 is P), `0xb519 1 1 1 0x8008 0x803e` (speed: bytes 0-1 big-endian / 64 km/h, `ffff` unknown; parking brake), `0x3530 1 1 1 0x8001` (belts, 7 bytes or more: CRC in byte 0, alive counter in byte 1 bits 0-3 with 15 unavailable, then bits 0-1 of byte 2 the driver, byte 3 the passenger, byte 4 rear-left, byte 5 rear-right: 0 unbuckled, 1 buckled, 2 no seat fitted, 3 unknown; byte 3 bits 2-4 the passenger occupancy: 3 occupied, 0 empty, 4 no sensor; a bad CRC or an unavailable counter makes them all unknown), `0x5530 1 1 1 0x8001` (doors: the driver's in byte 2, the passenger's in byte 3, 1 open, 0 shut), `0xb538 1 1 1 0x8016` (park functions: byte 5 = 2 while a remote start is active), `0xb512 1 1 1 0x8017 0x8015` (**optional**; both seat switch signals, 15 bytes with the same layout: byte 0 fore-aft (`01` forward, `02` rearward), byte 1 height (`01` up, `02` down), byte 2 backrest (`01` forward, `02` back), byte 3 tilt (`01` up, `02` down), `00` at release, byte 9 memory button (`01` memory 1, `02` memory 2; driver only, `0x8015` has none); any non-zero byte 0-3 or 9 is held, bytes 4-8 all `00` with those zero is released, a non-zero byte 4-8 alone is unknown, bytes 10-14 ignored, short payloads ignored; refused or never answered, easy exit still becomes ready and works with the position fallback, logging a refusal; not yet tested on a car), `0x100b 1 1 4 0x8004` (**optional**; the active driver profile number, byte 0: 0-6 users, 10 guest, 14 default, 15 none; the first value comes on subscribe; an empty payload changes nothing; refused or never answered, easy exit still becomes ready and a profile change is not seen), `0xf8a6 128 1 1 0x8001` (the gateway's answers).
 - Close to `hmictl serve`'s lines (the workspace bench speaks those), plus request ids and `urgent`.
 - The process ending counts as every request failing; the backend restarts it with backoff and subscribes again.

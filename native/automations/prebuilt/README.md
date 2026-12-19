@@ -1,9 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # Prebuilt native programs (for the Store)
 
-The mgu-store builds no native code: a tool in a repo tree installs committed programs (`docs/PUBLISHING.md` of
-robertnisipeanu/mgu-store, "Tools in a repo tree"). So the three programs are committed, each where its Store
-component takes it from:
+The mgu-store builds no native code: a tool in a repo tree installs committed programs (`docs/PUBLISHING.md` of robertnisipeanu/mgu-store, "Tools in a repo tree").
+So the three programs are committed, each where its Store component takes it from:
 
 | File | Store component (`mgu-repo.json`) | Installed as |
 |---|---|---|
@@ -22,6 +21,5 @@ From `native/automations/`, with Docker running and the car's libraries in `CAR_
 ./build.sh check-prebuilt    # a fresh build must give exactly the committed bytes (also the last step of ./build.sh test)
 ```
 
-The build is reproducible (the same sources and image give the same bytes; `check-prebuilt` builds in an empty folder
-inside the container), so `check-prebuilt` fails whenever a source changed and the programs were not rebuilt. Commit
-the programs and `SHA256SUMS` together with the source change.
+The build is reproducible (the same sources and image give the same bytes; `check-prebuilt` builds in an empty folder inside the container), so `check-prebuilt` fails whenever a source changed and the programs were not rebuilt.
+Commit the programs and `SHA256SUMS` together with the source change.

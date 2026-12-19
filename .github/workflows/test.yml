@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Every suite on the car's Node (8.16.2) for each push, and on a pull request a check that each part it changes has a
-# version above main's (docs/releasing.md). One job per suite, each with its own cap (about 3x its time on Node 8),
-# so a red run names its suite.
+# Every suite on the car's Node (8.16.2) for each push, the markdown check (scripts/md-lines.js: one sentence per
+# line), and on a pull request a check that each part it changes has a version above main's (docs/releasing.md).
+# One job per suite, each with its own cap (about 3x its time on Node 8), so a red run names its suite.
 #
 # The suites run in `docker run node:8.16.2-slim` rather than as a container job: the actions' own Node 20 doesn't
 # run on that image's glibc (Debian stretch), so actions/checkout runs on the runner and only the tests in the image.
@@ -54,6 +54,18 @@ jobs:
         run: >-
           docker run --rm --init -v "$PWD/${{ matrix.dir }}":/work:ro -w /work node:8.16.2-slim
           node ${{ matrix.run }}
+
+  markdown:
+    name: markdown one sentence per line
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: md-lines.js tests
+        run: node scripts/test/md-lines-test.js
+      - name: md-lines.js check
+        run: node scripts/md-lines.js
 
   versions:
     name: versions ahead of main

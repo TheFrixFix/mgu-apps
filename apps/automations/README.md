@@ -1,17 +1,33 @@
 # Automations (iDrive app)
 
-The iDrive front end of Automations: a native BMW list page (title bar, section header, checkbox row, status line), drawn by the HMI from an RHMI UI description, in the style of "Maps on cluster". It has a master switch, the steering wheel's settings, and a second page for easy exit:
+The iDrive front end of Automations: a native BMW list page (title bar, section header, checkbox row, status line), drawn by the HMI from an RHMI UI description, in the style of "Maps on cluster".
+It has a master switch, the steering wheel's settings, and a second page for easy exit:
 
-- **Automations on**: the master switch. Off stops every automation at once, without uninstalling (the loaded HMI hook then passes everything on, so the car is stock right away; removing the hook in the Store takes it out of the HMI); the features keep their own settings.
+- **Automations on**: the master switch.
+  Off stops every automation at once, without uninstalling (the loaded HMI hook then passes everything on, so the car is stock right away; removing the hook in the Store takes it out of the HMI); the features keep their own settings.
 - **Steering wheel → Roller controls volume**: turns the roller-to-volume remap on or off.
-- **Steering wheel → Volume acceleration**: a drop-down, Off / Low / Medium (default): how much a fast roller spin multiplies the volume steps (a slow click is always one step). Medium is the level picked on the car at visit 5 (then called Low); Low is gentler. There is no High (0.1.6, with service 0.1.2).
-- **Easy exit** (0.2.0, with service 0.2.0; the passenger seat 0.3.0, with service 0.3.0): opens its own page: the driver's seat moves back when the car is switched off and returns when the driver is back, and the passenger seat (off by default, same page) moves back when the passenger unbuckles while standing and returns on a new buckle with the passenger door shut. On/off rows with status lines ("Driver seat", "Passenger seat"), "Disabled with rear passengers", each seat's exit position (Fixed or Automatic) and "Return even if the seat was moved".
+- **Steering wheel → Volume acceleration**: a drop-down, Off / Low / Medium (default): how much a fast roller spin multiplies the volume steps (a slow click is always one step).
+  Medium is the level picked on the car at visit 5 (then called Low); Low is gentler.
+  There is no High (0.1.6, with service 0.1.2).
+- **Easy exit** (0.2.0, with service 0.2.0; the passenger seat 0.3.0, with service 0.3.0): opens its own page: the driver's seat moves back when the car is switched off and returns when the driver is back, and the passenger seat (off by default, same page) moves back when the passenger unbuckles while standing and returns on a new buckle with the passenger door shut.
+  On/off rows with status lines ("Driver seat", "Passenger seat"), "Disabled with rear passengers", each seat's exit position (Fixed or Automatic) and "Return even if the seat was moved".
 
-It is UI only. The work is done by the backend tool `automations` (`../../tools/automations/`), reached over `/run/automations/ctl.sock` as `../../docs/automations-protocol.md` specifies.
+It is UI only.
+The work is done by the backend tool `automations` (`../../tools/automations/`), reached over `/run/automations/ctl.sock` as `../../docs/automations-protocol.md` specifies.
 
 ![preview](docs/preview.png) (an approximation drawn from the UI description, not a car screenshot; regenerate from `docs/preview.svg` with `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --hide-scrollbars --force-device-scale-factor=2 --window-size=960,460 --screenshot="$PWD/docs/preview.png" "file://$PWD/docs/preview.svg"`)
 
-**Status: 0.1.2 was installed from the Store and never opened its page (issue 12: the start hung on proxies the manifest lacked). 0.1.3 fixed that and then failed in the SDK's start on `this._shutdown.bind` (our app had overwritten the SDK's own `_shutdown`; seen in the app's `/tmp` log). 0.1.4 renamed it and got further, then failed when the SDK built its `Provisioning` proxy: the unit copies a SOME/IP interface file into the app only for what `manifest.json` declares. 0.1.5 declares the same proxies as `robertn_waze_cluster` (adds `Provisioning`, `Vehicle`, `EnvironmentalInformation`, `SessionManager`, `HMIContext`); a test checks every proxy the SDK builds at start. 0.1.5 opened and worked on the car (2026-12-14), every control tested. 0.1.6: the levels are Off / Low / Medium (needs service 0.1.2). 0.2.0: the Easy exit page (needs service 0.2.0); on the car it opened blank, because only the main page's rows were sent to the HMI (`updateResources` per state). 0.2.1 sends both pages'. 0.3.0: the passenger seat's rows on the Easy exit page (needs service 0.3.0), not yet seen on the car. 0.3.1: "Out, returns when the door shuts" while the seat waits for the driver's door (shown with service 0.3.2; still needs only 0.3.0), not yet seen on the car. 0.3.2: "Out: unbuckle and buckle to return" when nothing new will return the seat, for both seats (shown with service 0.3.4; still needs only 0.3.0), not yet seen on the car.**
+**Status: 0.1.2 was installed from the Store and never opened its page (issue 12: the start hung on proxies the manifest lacked).
+0.1.3 fixed that and then failed in the SDK's start on `this._shutdown.bind` (our app had overwritten the SDK's own `_shutdown`; seen in the app's `/tmp` log).
+0.1.4 renamed it and got further, then failed when the SDK built its `Provisioning` proxy: the unit copies a SOME/IP interface file into the app only for what `manifest.json` declares.
+0.1.5 declares the same proxies as `robertn_waze_cluster` (adds `Provisioning`, `Vehicle`, `EnvironmentalInformation`, `SessionManager`, `HMIContext`); a test checks every proxy the SDK builds at start.
+0.1.5 opened and worked on the car (2026-12-14), every control tested.
+0.1.6: the levels are Off / Low / Medium (needs service 0.1.2).
+0.2.0: the Easy exit page (needs service 0.2.0); on the car it opened blank, because only the main page's rows were sent to the HMI (`updateResources` per state).
+0.2.1 sends both pages'.
+0.3.0: the passenger seat's rows on the Easy exit page (needs service 0.3.0), not yet seen on the car.
+0.3.1: "Out, returns when the door shuts" while the seat waits for the driver's door (shown with service 0.3.2; still needs only 0.3.0), not yet seen on the car.
+0.3.2: "Out: unbuckle and buckle to return" when nothing new will return the seat, for both seats (shown with service 0.3.4; still needs only 0.3.0), not yet seen on the car.**
 
 ## Layout
 
@@ -43,9 +59,8 @@ Master switch (first row; its status row shows only while `master.restartNeeded`
 | off, hook still loaded | unticked | (hidden): the hook passes everything on, so the car is stock already. An older backend that still sends `restartNeeded` here gets "Fully off after the next head-unit restart" |
 | off, hook not loaded | unticked | (hidden) |
 
-"Easy exit" (a button row under the master switch) opens the **Easy exit page** (`ST_OnlineApps_AutomationsEasyExit`,
-the layout of the combined Automations UI prototype). Its
-"Driver seat" checkbox switches `easyExit`, its status line says what easy exit is doing:
+"Easy exit" (a button row under the master switch) opens the **Easy exit page** (`ST_OnlineApps_AutomationsEasyExit`, the layout of the combined Automations UI prototype).
+Its "Driver seat" checkbox switches `easyExit`, its status line says what easy exit is doing:
 
 | Backend (`easyExit.status`) | "Driver seat" | Status line |
 |---|---|---|
@@ -64,13 +79,9 @@ the layout of the combined Automations UI prototype). Its
 | `comfort`, ours off | unticked | "Comfort's easy exit is on" (switching it on is refused) |
 | master off (`master-off`) | greyed, showing the kept setting | "Automations are off" |
 
-"Passenger seat" (a second checkbox row directly under the Driver seat's status line, with its own status line)
-shows `easyExit.passenger`; a press sends
-`{"cmd":"set","id":n,"feature":"easyExit","passenger":{"enabled":<opposite of easyExit.passenger.enabled>}}`.
-Its status line follows the same table with `easyExit.passenger.status` / `detail` (for `off`, `starting`, `ready`,
-`exiting`, `out`, `blocked`, `returning`, `fault`, `error`, `comfort`, `master-off`); a backend without
-`easyExit.passenger` is older: the row is greyed, unticked, "Needs a newer Automations service". With the master off
-it is greyed, shows the kept tick and "Automations are off".
+"Passenger seat" (a second checkbox row directly under the Driver seat's status line, with its own status line) shows `easyExit.passenger`; a press sends `{"cmd":"set","id":n,"feature":"easyExit","passenger":{"enabled":<opposite of easyExit.passenger.enabled>}}`.
+Its status line follows the same table with `easyExit.passenger.status` / `detail` (for `off`, `starting`, `ready`, `exiting`, `out`, `blocked`, `returning`, `fault`, `error`, `comfort`, `master-off`); a backend without `easyExit.passenger` is older: the row is greyed, unticked, "Needs a newer Automations service".
+With the master off it is greyed, shows the kept tick and "Automations are off".
 
 Roller (under "Steering wheel"):
 
@@ -84,22 +95,12 @@ Roller (under "Steering wheel"):
 | `error` | ticked | "Not working" (`detail` goes to the log only) |
 | master off (`master-off`) | greyed, showing the kept setting | "Automations are off" |
 
-Under the status lines, "Disabled with rear passengers" (a checkbox) shows `easyExit.rearBlock` (on by default,
-shared by both seats: rear-left blocks the driver, rear-right the passenger) and a press sends
-`{"cmd":"set","id":n,"feature":"easyExit","rearBlock":<the opposite>}`; it is greyed while neither seat row is
-usable (master off / no backend) and for a backend without `rearBlock` (older).
+Under the status lines, "Disabled with rear passengers" (a checkbox) shows `easyExit.rearBlock` (on by default, shared by both seats: rear-left blocks the driver, rear-right the passenger) and a press sends `{"cmd":"set","id":n,"feature":"easyExit","rearBlock":<the opposite>}`; it is greyed while neither seat row is usable (master off / no backend) and for a backend without `rearBlock` (older).
 
-Under the driver's "Exit position" header (the prototype's rows, without the column and "Move back to"):
-"Exit position" (a drop-down: Fixed, Automatic) picks `easyExit.exitMode`; "Save current position as exit
-position" (a button) sends `{"cmd":"saveExitPosition","id":n,"seat":"driver"}`, and the line under it says "No exit
-position saved", "Exit position saved: fore-aft and height" / "…: all axes", or "Not saved: <why>" after a refused
-save; "Save all axes" (a checkbox) sends `saveAllAxes`; "Seat moves back" (a drop-down: A little, Medium, Max) picks
-`moveBack`. Under a second header, "Passenger exit position", the same four rows show and set the passenger seat's
-own `easyExit.passenger.exitMode`, `moveBack` and `saveAllAxes` (sent nested in `"passenger": {…}`), with its own
-saved line and save-refusal reason; its "Save current position as exit position" sends
-`{"cmd":"saveExitPosition","id":n,"seat":"passenger"}`. A backend without `easyExit.passenger` greys the passenger
-exit position rows. The oap-sdk's drop-down can't be hidden, so the rows that don't apply are greyed rather than
-hidden:
+Under the driver's "Exit position" header (the prototype's rows, without the column and "Move back to"): "Exit position" (a drop-down: Fixed, Automatic) picks `easyExit.exitMode`; "Save current position as exit position" (a button) sends `{"cmd":"saveExitPosition","id":n,"seat":"driver"}`, and the line under it says "No exit position saved", "Exit position saved: fore-aft and height" / "…: all axes", or "Not saved: <why>" after a refused save; "Save all axes" (a checkbox) sends `saveAllAxes`; "Seat moves back" (a drop-down: A little, Medium, Max) picks `moveBack`.
+Under a second header, "Passenger exit position", the same four rows show and set the passenger seat's own `easyExit.passenger.exitMode`, `moveBack` and `saveAllAxes` (sent nested in `"passenger": {…}`), with its own saved line and save-refusal reason; its "Save current position as exit position" sends `{"cmd":"saveExitPosition","id":n,"seat":"passenger"}`.
+A backend without `easyExit.passenger` greys the passenger exit position rows.
+The oap-sdk's drop-down can't be hidden, so the rows that don't apply are greyed rather than hidden:
 
 | Backend (for that seat) | Exit position | Save current position, its line, Save all axes | Seat moves back |
 |---|---|---|---|
@@ -107,14 +108,9 @@ hidden:
 | `exitMode` `automatic` | usable | greyed, line hidden | usable, the backend's level |
 | `exitMode` `fixed` | usable | usable, line shown | greyed, the kept level |
 
-Picks and presses send `{"cmd":"set","id":n,"feature":"easyExit","exitMode"|"moveBack"|"saveAllAxes":…}` for the
-driver and the same fields nested in `"passenger": {…}` for the passenger; a pick on a greyed drop-down sends
-nothing and the backend's value is written back.
+Picks and presses send `{"cmd":"set","id":n,"feature":"easyExit","exitMode"|"moveBack"|"saveAllAxes":…}` for the driver and the same fields nested in `"passenger": {…}` for the passenger; a pick on a greyed drop-down sends nothing and the backend's value is written back.
 
-Under a "Return" header (the spec's replacement for the prototype's "Move back when" rows), "Return even if the
-seat was moved" (a checkbox) shows `easyExit.returnIfMoved` (on by default, shared) and a press sends
-`{"cmd":"set","id":n,"feature":"easyExit","returnIfMoved":<the opposite>}`; greyed while neither seat row is usable
-(master off / no backend) and for a backend without `returnIfMoved` (older).
+Under a "Return" header (the spec's replacement for the prototype's "Move back when" rows), "Return even if the seat was moved" (a checkbox) shows `easyExit.returnIfMoved` (on by default, shared) and a press sends `{"cmd":"set","id":n,"feature":"easyExit","returnIfMoved":<the opposite>}`; greyed while neither seat row is usable (master off / no backend) and for a backend without `returnIfMoved` (older).
 
 Volume acceleration (a native drop-down, `LT_DropDownMenu_1Row_2Col3070` as in Waze on cluster; items Off, Low, Medium):
 
@@ -124,16 +120,30 @@ Volume acceleration (a native drop-down, `LT_DropDownMenu_1Row_2Col3070` as in W
 | `acceleration` given | the backend's level; usable whenever the roller checkbox is (also while the roller is off: the level is kept) |
 | master off | greyed, showing the kept level |
 
-Picking an item sends `{"cmd":"set","id":n,"feature":"rollerRemap","acceleration":"off"|"low"|"medium"}`; an item picked while greyed sends nothing and the kept level is written back. The HMI moves the choice itself; the next state push writes the backend's level over it.
+Picking an item sends `{"cmd":"set","id":n,"feature":"rollerRemap","acceleration":"off"|"low"|"medium"}`; an item picked while greyed sends nothing and the kept level is written back.
+The HMI moves the choice itself; the next state push writes the backend's level over it.
 
-A press sends `{"cmd":"set","id":n,"feature":"master"|"rollerRemap"|"easyExit","enabled":<opposite of the backend's enabled>}`; a press on a greyed row sends nothing. A refused set (`"master off"`) is logged. The HMI flips the tick itself; the next state push writes the backend's value over it. Showing either page sends `{"cmd":"get"}`.
+A press sends `{"cmd":"set","id":n,"feature":"master"|"rollerRemap"|"easyExit","enabled":<opposite of the backend's enabled>}`; a press on a greyed row sends nothing.
+A refused set (`"master off"`) is logged.
+The HMI flips the tick itself; the next state push writes the backend's value over it.
+Showing either page sends `{"cmd":"get"}`.
 
 ## Start, limits and the log on the car
 
-- **What the SDK's start needs.** `OnlineApp.start()` builds the AppBookmarks, PrivateEntryPoint and WakeUpOnDemand proxies and waits for each with no timeout before it emits `initialized`; a proxy `manifest.json` doesn't allow never comes up, and the start hangs (0.1.2 did: the tile showed "Loading"). The manifest declares these and WodControl exactly as Waze on cluster does, and `permissions.json` has Waze's `appstart` and `privateEntryPoint_${APPNAME}` entries. `tools/test.js` checks all of it.
-- **Limits:** `cpuLimit` 20, `memoryThresholdKB` 102400 (as IterioDev's apps). The app manager sets V8's heap (`--max_old_space_size`) to `memoryThresholdKB` / 1024 MB; the SDK alone takes about 53 MB.
-- **Foreground start.** Started by its tile (or another foreground reason: `ENTRY_POINT`, `LUM`, `BOOKMARK`, `START_WIDGET`, `TRIGGER_HMI`, `SPEECH_COMMAND`, from `getVisibilityData().reason` or `--startReason`), the app gets no `entryPointExecute` for that tap. As Waze does, it calls `registerActive()` before `initialized()` (so the manager keeps it running), then reports itself visible and opens the last executed entry point (`getLastExecutedEntryPointUuid()`). A background start does none of this.
-- **The log:** `cat /tmp/luca_automations.log` (and `.1`) on the unit. tmpfs, so no eMMC writes, gone at the next restart; capped at 256 KB (then moved to `.1`, one kept). It holds the start (pid, version, argv), every line of the SDK's shared logger (the SDK's own start lines and the app's, which also go to DLT), the app's milestones (initialized, page set up, entry point ENABLED, page opened, visible/hidden), `uncaughtException` and `unhandledRejection`, and a watchdog line if `initialized` hasn't fired 20 s after start. File errors are swallowed. `AUTOMATIONS_LOG` and `AUTOMATIONS_LOG_WATCHDOG_MS` override the path and delay (the bench uses them).
+- **What the SDK's start needs.**
+  `OnlineApp.start()` builds the AppBookmarks, PrivateEntryPoint and WakeUpOnDemand proxies and waits for each with no timeout before it emits `initialized`; a proxy `manifest.json` doesn't allow never comes up, and the start hangs (0.1.2 did: the tile showed "Loading").
+  The manifest declares these and WodControl exactly as Waze on cluster does, and `permissions.json` has Waze's `appstart` and `privateEntryPoint_${APPNAME}` entries.
+  `tools/test.js` checks all of it.
+- **Limits:** `cpuLimit` 20, `memoryThresholdKB` 102400 (as IterioDev's apps).
+  The app manager sets V8's heap (`--max_old_space_size`) to `memoryThresholdKB` / 1024 MB; the SDK alone takes about 53 MB.
+- **Foreground start.**
+  Started by its tile (or another foreground reason: `ENTRY_POINT`, `LUM`, `BOOKMARK`, `START_WIDGET`, `TRIGGER_HMI`, `SPEECH_COMMAND`, from `getVisibilityData().reason` or `--startReason`), the app gets no `entryPointExecute` for that tap.
+  As Waze does, it calls `registerActive()` before `initialized()` (so the manager keeps it running), then reports itself visible and opens the last executed entry point (`getLastExecutedEntryPointUuid()`).
+  A background start does none of this.
+- **The log:** `cat /tmp/luca_automations.log` (and `.1`) on the unit. tmpfs, so no eMMC writes, gone at the next restart; capped at 256 KB (then moved to `.1`, one kept).
+  It holds the start (pid, version, argv), every line of the SDK's shared logger (the SDK's own start lines and the app's, which also go to DLT), the app's milestones (initialized, page set up, entry point ENABLED, page opened, visible/hidden), `uncaughtException` and `unhandledRejection`, and a watchdog line if `initialized` hasn't fired 20 s after start.
+  File errors are swallowed.
+  `AUTOMATIONS_LOG` and `AUTOMATIONS_LOG_WATCHDOG_MS` override the path and delay (the bench uses them).
 
 ## Build, test, pack
 
@@ -144,13 +154,17 @@ node tools/build.js                                  # dist/luca_automations@0.3
 node tools/build.js --sdk <donor.tgz>                # also the OAP tgz (donor from the unit)
 ```
 
-The bench test takes about 3 s. It sets `AUTOMATIONS_PRESS_DEDUPE_MS` (20 ms instead of the press dedupe's 400 ms) and `AUTOMATIONS_RECONNECT_MS` (50 ms instead of the 2 s retry), so it waits on conditions rather than out the real windows; one check starts an app without them, tests the real 400 ms dedupe by timing presses, and checks that the retry is set to 2 s (without waiting one out). Neither is set on the car.
+The bench test takes about 3 s.
+It sets `AUTOMATIONS_PRESS_DEDUPE_MS` (20 ms instead of the press dedupe's 400 ms) and `AUTOMATIONS_RECONNECT_MS` (50 ms instead of the 2 s retry), so it waits on conditions rather than out the real windows; one check starts an app without them, tests the real 400 ms dedupe by timing presses, and checks that the retry is set to 2 s (without waiting one out).
+Neither is set on the car.
 
 CI (`.github/workflows/test.yml` at the repo root) runs the same `docker run` line on every push, in its own `app` job.
 
-`tools/test.js` stops at its first failure. Its last line is enough alone, so a run cut with `tail -1` keeps it: `PASSED: <n> passed (node v8.16.2)`, or `FAILED: <n> passed, then failed after "<the last step that passed>" [<first line of the error>] (node v8.16.2)`.
+`tools/test.js` stops at its first failure.
+Its last line is enough alone, so a run cut with `tail -1` keeps it: `PASSED: <n> passed (node v8.16.2)`, or `FAILED: <n> passed, then failed after "<the last step that passed>" [<first line of the error>] (node v8.16.2)`.
 
-The Store installs the app from the repo tree (`../../mgu-repo.json`, `"build": "unit"`): the updater packs this folder itself, and the head unit's deploy tool links it against its own oap-sdk, as for Maps on cluster. `tools/build.js` makes the same source package for the bench and for a check by hand.
+The Store installs the app from the repo tree (`../../mgu-repo.json`, `"build": "unit"`): the updater packs this folder itself, and the head unit's deploy tool links it against its own oap-sdk, as for Maps on cluster.
+`tools/build.js` makes the same source package for the bench and for a check by hand.
 
 ## To check on the car
 
