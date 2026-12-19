@@ -43,7 +43,8 @@ async function until(what, fn, ms) {
     assert.fail(`timed out: ${what}`);
 }
 let passed = 0;
-function ok(msg) { passed++; console.log(`ok   ${msg}`); }
+let lastOk = '';   // the suite stops at its first failure: the last line says it failed after this step
+function ok(msg) { passed++; lastOk = msg; console.log(`ok   ${msg}`); }
 
 function eeTextsOf(ee, id) {
     return ee.components[id].rows.map((r) => (r.Text || r.ItemText).value);
@@ -679,10 +680,17 @@ async function main() {
     await filelogChecks(process.env.AUTOMATIONS_LOG);
     await startScenarios();
     await realTimingCheck();
-    console.log(`\n${passed} passed (node ${process.version})`);
+    console.log(`\nPASSED: ${passed} passed (node ${process.version})`);
     Module._load = load;
     realExit(0);
 }
 
 const realExit = process.exit.bind(process);
-main().catch((e) => { console.error(`FAIL ${e.stack || e.message}`); realExit(1); });
+main().catch((e) => {
+    console.error(`FAIL ${e.stack || e.message}`);
+    /* one line that survives a run cut with tail: where it stopped and why */
+    const why = String(e && e.message || e).split('\n')[0];
+    /* exit once it is written: a pipe on macOS is written asynchronously, and an exit right away can lose it */
+    process.stdout.write(`FAILED: ${passed} passed, then failed after ${lastOk ? `"${lastOk}"` : 'the start'} [${why}] (node ${process.version})\n`,
+        () => realExit(1));
+});

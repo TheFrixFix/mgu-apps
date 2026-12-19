@@ -3,14 +3,16 @@
 # Runs test/easy-exit/core-test.js, test/easy-exit/random-test.js and test/test.js on the head unit's Node (8.16.2) in
 # Docker: node:8.16.2-slim, this folder mounted read-only at /tool (the tests write only to the container's /tmp).
 # One container per suite, each with its own cap (about 2x the suite's time on Node 8: core 10 s, random 246 s,
-# process 185 s). When a cap runs out it prints "node8.sh: TIMED OUT after <N> s in <suite>" and exits 124. Stops at
-# the first failing suite with its exit status. Leaves no container behind. Arguments go to test/test.js.
-# NODE8_CAP_CORE, NODE8_CAP_RANDOM and NODE8_CAP_PROCESS override the caps (seconds).
+# process 185 s). Stops at the first failing suite with its exit status. Its own last line is then enough alone (for a
+# run cut with tail -1): "node8.sh: <suite> failed (exit <N>): <the suite's PASSED/FAILED line>", or, when a cap runs
+# out, "node8.sh: TIMED OUT after <N> s in <suite>; its last line: <...>" and exit 124. Leaves no container behind.
+# Arguments go to test/test.js. NODE8_CAP_CORE, NODE8_CAP_RANDOM and NODE8_CAP_PROCESS override the caps (seconds).
 set -u
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 NAME=
-trap '[ -n "$NAME" ] && docker rm -f "$NAME" >/dev/null 2>&1; exit 130' INT TERM
-trap '[ -n "$NAME" ] && docker rm -f "$NAME" >/dev/null 2>&1; true' EXIT
+OUT=$(mktemp "${TMPDIR:-/tmp}/node8.XXXXXX")   # a suite's stdout (it still streams), and its exit status in $OUT.st
+trap '[ -n "$NAME" ] && docker rm -f "$NAME" >/dev/null 2>&1; rm -f "$OUT" "$OUT.st"; exit 130' INT TERM
+trap '[ -n "$NAME" ] && docker rm -f "$NAME" >/dev/null 2>&1; rm -f "$OUT" "$OUT.st"; true' EXIT
 
 # suite <label> <cap seconds> <script> [args...]
 suite() {
@@ -18,15 +20,17 @@ suite() {
   shift 2
   NAME=automations-node8-$$-$label
   # coreutils timeout: TERM at the cap, KILL 5 s later; 124 (or 137 after the KILL) means the cap ran out.
-  docker run --rm --init --name "$NAME" -v "$HERE":/tool:ro -w /tool node:8.16.2-slim \
-    timeout -k 5 "$cap" node "$@"
-  status=$?
+  { docker run --rm --init --name "$NAME" -v "$HERE":/tool:ro -w /tool node:8.16.2-slim \
+      timeout -k 5 "$cap" node "$@"; echo $? > "$OUT.st"; } | tee "$OUT"
+  status=$(cat "$OUT.st")
   docker rm -f "$NAME" >/dev/null 2>&1
   NAME=
+  last=$(grep . "$OUT" | tail -n 1)
   case $status in
     0) ;;
-    124|137) echo "node8.sh: TIMED OUT after $cap s in $label" >&2; exit 124 ;;
-    *) echo "node8.sh: $label failed (exit $status)" >&2; exit "$status" ;;
+    124|137) echo "node8.sh: TIMED OUT after $cap s in $label; its last line: ${last:-none}" >&2; exit 124 ;;
+    *) summary=$(grep -E '^(PASSED|FAILED)' "$OUT" | tail -n 1)
+       echo "node8.sh: $label failed (exit $status): ${summary:-${last:-no output}}" >&2; exit "$status" ;;
   esac
 }
 

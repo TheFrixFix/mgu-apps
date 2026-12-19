@@ -360,10 +360,16 @@ test/node8.sh           # the check: the three suites below on the car's Node 8.
 Node 8 is the check: a ticket's results are `test/node8.sh` (and the app's suite, below), never a run on the Mac's
 Node. `node8.sh` runs core, random and process tests one after the other, one `docker run --rm` each with its own cap
 (30, 500 and 400 s, about twice their times on Node 8: 10, 246 and 185 s; `NODE8_CAP_CORE`, `NODE8_CAP_RANDOM`,
-`NODE8_CAP_PROCESS` override them). It stops at the first failing suite with its exit status; when a cap runs out it
-prints `node8.sh: TIMED OUT after <N> s in <suite>` and exits 124; a clean run ends with `node8.sh: all three suites
+`NODE8_CAP_PROCESS` override them). It stops at the first failing suite with its exit status and ends on
+`node8.sh: <suite> failed (exit <N>): <the suite's FAILED line>`; when a cap runs out it prints `node8.sh: TIMED OUT
+after <N> s in <suite>; its last line: <...>` and exits 124; a clean run ends with `node8.sh: all three suites
 passed`. No container is left behind, interrupted or not. Arguments go to `test/test.js`. The same files run on the
 Mac's Node (`node test/test.js` and the two below) as a quick loop while writing, not as a result.
+
+The core and process suites end on one line that is enough alone, so a run cut with `tail -1` or `grep` keeps it:
+`PASSED: 62 passed, 0 failed (node v8.16.2)`, or `FAILED: 61 passed, 1 failed: <test name> [<first line of its
+error>] (node v8.16.2)`, which names at most five failed tests, then `and N more` (the core suite says `core, node`). The error's line says which wait
+timed out (`timed out waiting: first state`). The app's suite ends the same way (its README).
 
 The real `automations.js` against `test/fake-helper.js` (stands in for the binary) and a fake `/proc` tree, plus
 `lib/backend.js` in-process with two fake feature modules (the master switch and `set` over every feature), plus
