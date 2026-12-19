@@ -24,8 +24,16 @@ process.env.AUTOMATIONS_SOCKET = SOCK;
 /* the file log goes to the test's folder, never /tmp/luca_automations.log */
 const LOGDIR = fs.mkdtempSync(path.join(os.tmpdir(), 'auto-log-'));
 process.env.AUTOMATIONS_LOG = path.join(LOGDIR, 'app.log');
+/* A short press dedupe and backend retry, so the test needn't wait out the
+ * real 400 ms and 2 s; realTimingCheck() keeps the real values tested. */
+const DEDUPE_MS = 20;
+const RECONNECT_MS = 50;
+process.env.AUTOMATIONS_PRESS_DEDUPE_MS = String(DEDUPE_MS);
+process.env.AUTOMATIONS_RECONNECT_MS = String(RECONNECT_MS);
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+/* lets the last press's dedupe window pass, so the next press is taken */
+const pastDedupe = () => wait(DEDUPE_MS + 10);
 async function until(what, fn, ms) {
     const end = Date.now() + (ms || 1500);
     while (Date.now() < end) {
@@ -183,6 +191,33 @@ async function startScenarios() {
     ok('foreground start with no last-executed entry point (first start): opens our own entry point');
 }
 
+/* The car's values: with the test's environment variables unset, a press is
+ * taken once per 400 ms (timed) and the backend retry is set to 2 s (not waited out). */
+async function realTimingCheck() {
+    const saved = [process.env.AUTOMATIONS_PRESS_DEDUPE_MS, process.env.AUTOMATIONS_RECONNECT_MS];
+    delete process.env.AUTOMATIONS_PRESS_DEDUPE_MS;
+    delete process.env.AUTOMATIONS_RECONNECT_MS;
+    const { sdk, app } = startApp({});
+    [process.env.AUTOMATIONS_PRESS_DEDUPE_MS, process.env.AUTOMATIONS_RECONNECT_MS] = saved;
+    assert.strictEqual(app._client.reconnectMs, 2000, 'the backend is retried every 2 s');
+    await until('page set up', () => sdk.entryPoints[0].availability === 'ENABLED');
+    const taken = () => sdk.logs.filter((l) => /autoRoller pressed while unavailable/.test(l)).length;
+    const t0 = Date.now();
+    sdk.byName.autoRoller.press();
+    sdk.byName.autoRoller.press();
+    assert.strictEqual(taken(), 1, 'a second press at once is the same press');
+    await wait(200);
+    const at = Date.now() - t0;
+    sdk.byName.autoRoller.press();
+    /* a stalled event loop may have let the window pass: then this press is the one taken below */
+    assert.strictEqual(taken(), at < 400 ? 1 : 2, `one ${at} ms later is too`);
+    await wait(Math.max(0, 410 - (Date.now() - t0)));
+    sdk.byName.autoRoller.press();
+    assert.strictEqual(taken(), 2, 'one 400 ms after the first is taken');
+    app._client.stop();
+    ok('the car\'s values: a press is taken once per 400 ms, and the backend is retried every 2 s');
+}
+
 async function filelogChecks(mainLog) {
     const text = fs.readFileSync(mainLog, 'utf8');
     assert(/automations \S+ start pid \d+ argv /.test(text), 'start line');
@@ -224,9 +259,8 @@ async function filelogChecks(mainLog) {
     filelog._reset();
     const wfile = path.join(LOGDIR, 'watchdog.log');
     filelog.install({ path: wfile, watchdogMs: 40, logger: { info() {} }, version: '9.9.9' });
-    await wait(120);
-    const w = fs.readFileSync(wfile, 'utf8');
-    assert(/automations 9\.9\.9 start/.test(w) && /watchdog: 'initialized' has not fired 40 ms/.test(w), 'watchdog line');
+    await until('watchdog line', () => /watchdog: 'initialized' has not fired 40 ms/.test(fs.readFileSync(wfile, 'utf8')));
+    assert(/automations 9\.9\.9 start/.test(fs.readFileSync(wfile, 'utf8')), 'start line');
     filelog._reset();
     const w2 = path.join(LOGDIR, 'watchdog2.log');
     filelog.install({ path: w2, watchdogMs: 40, logger: {}, version: '9.9.9' });
@@ -282,36 +316,34 @@ async function main() {
     ok('every page\'s rows and texts are sent to the HMI before the app writes to them');
 
     // 1. no backend -> greyed, status says so
-    await wait(50);
+    await until('status line shown', () => status.visible && status.text() === 'Automations service not running');
     assert.strictEqual(roller.enabled, false);
     assert.strictEqual(roller.checked(), false);
-    assert.strictEqual(status.text(), 'Automations service not running');
-    assert.strictEqual(status.visible, true);
     const accel = sdk.byName.autoRollerAccel;
     assert.strictEqual(accel.enabled, false, 'drop-down greyed without a backend');
     roller.press();
-    await wait(30);
-    assert.strictEqual(roller.checked(), false, 'a press while greyed is written back');
+    assert.strictEqual(roller.checked(), true, 'the HMI ticks it itself');
+    await until('a press while greyed is written back', () => !roller.checked());
     ok('no backend: checkbox greyed and unticked, status "Automations service not running"');
 
-    // 2. backend appears (reconnect within 2 s) with enabled=true active
+    // 2. backend appears (the next retry connects) with enabled=true active
     const be = new FakeBackend(SOCK, { version: 1, rollerRemap: { enabled: true, status: 'active', detail: '' } });
     await be.listen();
     const t0 = Date.now();
-    await until('connected and ticked', () => roller.enabled && roller.checked(), 2600);
+    await until('connected and ticked', () => roller.enabled && roller.checked());
     const dt = Date.now() - t0;
     assert.strictEqual(status.visible, false);
-    ok(`backend started later: connected after ${dt} ms (retry every 2 s), checkbox enabled and ticked, no status line`);
+    ok(`backend started later: connected after ${dt} ms (retry every ${RECONNECT_MS} ms here, 2 s on the car), checkbox enabled and ticked, no status line`);
 
     // 3. toggle -> correct set line
-    await wait(450);
+    await pastDedupe();
     roller.press();
     await until('set line', () => be.received.some((l) => /"cmd":"set"/.test(l)));
     const set = JSON.parse(be.received.filter((l) => /"cmd":"set"/.test(l))[0]);
     assert.deepStrictEqual([set.cmd, set.feature, set.enabled, typeof set.id], ['set', 'rollerRemap', false, 'number']);
     await until('unticked by state', () => !roller.checked() && be.state.rollerRemap.status === 'off');
     ok(`toggle sends ${JSON.stringify(set)}; the pushed state unticks it`);
-    await wait(450);
+    await pastDedupe();
     roller.press();
     await until('second set', () => be.received.filter((l) => /"cmd":"set"/.test(l)).length === 2);
     assert.strictEqual(JSON.parse(be.received.filter((l) => /"cmd":"set"/.test(l))[1]).enabled, true);
@@ -336,7 +368,7 @@ async function main() {
 
     // 5. a pushed state overrides a tick the HMI flipped itself, refused set keeps state
     be.push({ enabled: true, status: 'active' });
-    await wait(450);
+    await pastDedupe();
     roller.press();
     await until('set sent', () => be.received.filter((l) => /"cmd":"set"/.test(l)).length === 3);
     await until('state back', () => !roller.checked());
@@ -349,8 +381,8 @@ async function main() {
     ok('backend gone: greyed again, never shown as off');
     const be2 = new FakeBackend(SOCK, { version: 1, rollerRemap: { enabled: true, status: 'no-hook', detail: '' } });
     await be2.listen();
-    await until('reconnected', () => roller.enabled && roller.checked() && status.text() === 'Needs a head-unit restart', 2600);
-    ok('backend restart: reconnected within 2 s, shows the new state');
+    await until('reconnected', () => roller.enabled && roller.checked() && status.text() === 'Needs a head-unit restart');
+    ok('backend restart: reconnected at the next retry, shows the new state');
 
     // 7. bad lines are ignored, page visible sends get
     be2.clients.forEach((s) => s.write('not json\n{"ok":false,"id":99,"error":"unknown feature"}\n'));
@@ -375,7 +407,7 @@ async function main() {
     await until('Medium written', () => accel.shown() === 'Volume acceleration: Medium');
     ok('a pushed level (changed elsewhere) is written to the drop-down');
     be2.push({ enabled: false, status: 'off' });
-    await wait(450);
+    await pastDedupe();
     accel.pick(0);
     await until('off sent while roller off', () => be2.received.some((l) => /"acceleration":"off"/.test(l)));
     await until('Off shown', () => accel.shown() === 'Volume acceleration: Off' && accel.enabled);
@@ -394,7 +426,7 @@ async function main() {
     be2.push({ enabled: true, status: 'active' }, { enabled: true, hookLoaded: true, restartNeeded: false });
     await until('master on, no restart line', () => master.enabled && master.checked() && !mstatus.visible && !status.visible);
     ok('master on and hook loaded: "Automations on" ticked, no restart line');
-    await wait(450);
+    await pastDedupe();
     master.press();
     await until('master set', () => be2.received.some((l) => /"feature":"master"/.test(l)));
     const mset = JSON.parse(be2.received.filter((l) => /"feature":"master"/.test(l))[0]);
@@ -403,7 +435,7 @@ async function main() {
         !roller.enabled && roller.checked() && status.text() === 'Automations are off');
     ok(`master toggle sends ${JSON.stringify(mset)}; off + hook loaded: no restart line (the hook passes everything on); roller greyed, keeps its tick, "Automations are off"`);
     const nSet = be2.received.filter((l) => /"feature":"rollerRemap"/.test(l)).length;
-    await wait(450);
+    await pastDedupe();
     roller.press();
     await wait(60);
     assert.strictEqual(be2.received.filter((l) => /"feature":"rollerRemap"/.test(l)).length, nSet, 'no set while master off');
@@ -411,7 +443,7 @@ async function main() {
     ok('a press on the greyed roller sends nothing and the kept tick stays');
     assert.strictEqual(accel.enabled, false, 'drop-down greyed while master is off');
     const nAccel = be2.received.filter((l) => /"acceleration"/.test(l)).length;
-    await wait(450);
+    await pastDedupe();
     accel.pick(1);
     await until('Medium written back', () => accel.shown() === 'Volume acceleration: Medium');
     assert.strictEqual(be2.received.filter((l) => /"acceleration"/.test(l)).length, nAccel, 'no acceleration set while master off');
@@ -419,7 +451,7 @@ async function main() {
     be2.push({ status: 'master-off' }, { enabled: false, hookLoaded: false, restartNeeded: false });
     await until('fully off', () => !mstatus.visible && !roller.enabled && status.text() === 'Automations are off');
     ok('master off after restart (hook not loaded): no restart line');
-    await wait(450);
+    await pastDedupe();
     master.press();
     await until('master on, needs restart', () => master.checked() && mstatus.visible &&
         mstatus.text() === 'Takes effect after the next head-unit restart' && roller.enabled &&
@@ -449,7 +481,7 @@ async function main() {
     ok('"Easy exit" on the main page opens the Easy exit page');
     be2.pushFeature('easyExit', { enabled: false, status: 'off', detail: '' });
     await until('easy exit off', () => eeOn.enabled && !eeOn.checked() && !eeStatus.visible);
-    await wait(450);
+    await pastDedupe();
     eeOn.press();
     await until('easyExit set', () => be2.received.some((l) => /"feature":"easyExit"/.test(l)));
     const eset = JSON.parse(be2.received.filter((l) => /"feature":"easyExit"/.test(l))[0]);
@@ -502,7 +534,7 @@ async function main() {
     await until('older backend: rear row greyed', () => !eeRear.enabled);
     be2.pushFeature('easyExit', { rearBlock: true });
     await until('rear row on', () => eeRear.enabled && eeRear.checked());
-    await wait(450);
+    await pastDedupe();
     eeRear.press();
     await until('rearBlock sent', () => be2.received.some((l) => /"rearBlock":false/.test(l)));
     const rset = JSON.parse(be2.received.filter((l) => /"rearBlock"/.test(l))[0]);
@@ -513,7 +545,7 @@ async function main() {
     await until('older backend: return row greyed', () => !eeRet.enabled);
     be2.pushFeature('easyExit', { returnIfMoved: true });
     await until('return row on', () => eeRet.enabled && eeRet.checked());
-    await wait(450);
+    await pastDedupe();
     eeRet.press();
     await until('returnIfMoved sent', () => be2.received.some((l) => /"returnIfMoved":false/.test(l)));
     const riset = JSON.parse(be2.received.filter((l) => /"returnIfMoved"/.test(l))[0]);
@@ -524,35 +556,35 @@ async function main() {
     await until('automatic', () => eeMode.enabled && eeMode.shown() === 'Exit position: Automatic' && eeBack.enabled &&
         eeBack.shown() === 'Seat moves back: Medium' && !eeSave.enabled && !eeAll.enabled && !eeSaved.visible);
     ok('Automatic: "Seat moves back" usable (Medium shown); Save current position and Save all axes greyed');
-    await wait(450);
+    await pastDedupe();
     eeBack.pick(2);
     await until('moveBack sent', () => be2.received.some((l) => /"moveBack"/.test(l)));
     const bset = JSON.parse(be2.received.filter((l) => /"moveBack"/.test(l))[0]);
     assert.deepStrictEqual([bset.cmd, bset.feature, bset.moveBack, bset.enabled], ['set', 'easyExit', 'max', undefined]);
     await until('Max shown', () => eeBack.shown() === 'Seat moves back: Max');
     ok(`picking Max sends ${JSON.stringify(bset)}`);
-    await wait(450);
+    await pastDedupe();
     eeMode.pick(0);
     await until('exitMode sent', () => be2.received.some((l) => /"exitMode":"fixed"/.test(l)));
     await until('fixed', () => eeMode.shown() === 'Exit position: Fixed' && !eeBack.enabled && eeSave.enabled && eeAll.enabled &&
         eeSaved.visible && eeSaved.text() === 'No exit position saved');
     ok('Fixed: Save current position and Save all axes usable, "No exit position saved"; Seat moves back greyed');
-    await wait(450);
+    await pastDedupe();
     eeSave.press();
     await until('save sent', () => be2.received.some((l) => /"saveExitPosition"/.test(l)));
     assert.strictEqual(JSON.parse(be2.received.filter((l) => /"saveExitPosition"/.test(l))[0]).cmd, 'saveExitPosition');
     await until('saved', () => eeSaved.text() === 'Exit position saved: fore-aft and height');
     ok('Save current position sends {"cmd":"saveExitPosition"}; the saved position shows "Exit position saved: fore-aft and height"');
-    await wait(450);
+    await pastDedupe();
     eeAll.press();
     await until('saveAllAxes sent', () => be2.received.some((l) => /"saveAllAxes":true/.test(l)));
     await until('all ticked', () => eeAll.checked());
-    await wait(450);
+    await pastDedupe();
     eeSave.press();
     await until('all saved', () => eeSaved.text() === 'Exit position saved: all axes');
     ok('Save all axes sends saveAllAxes true; saving then stores all axes');
     be2.refuseSave = 'the seat is moving';
-    await wait(450);
+    await pastDedupe();
     eeSave.press();
     await until('refused shown', () => eeSaved.text() === 'Not saved: the seat is moving');
     ok('a refused save shows "Not saved: <why>"');
@@ -575,7 +607,7 @@ async function main() {
     be2.pushFeature('easyExit', { enabled: true, status: 'ready', exitMode: 'automatic', moveBack: 'medium',
         saveAllAxes: false, exitPosition: null, passenger: pSection() });
     await until('passenger row enabled, off', () => eePass.enabled && !eePass.checked() && !eePassStatus.visible);
-    await wait(450);
+    await pastDedupe();
     eePass.press();
     await until('passenger enabled sent', () => be2.received.some((l) => /"passenger":\{"enabled":true\}/.test(l)));
     const pset = JSON.parse(be2.received.filter((l) => /"passenger":\{"enabled":true\}/.test(l))[0]);
@@ -596,32 +628,32 @@ async function main() {
     await until('passenger automatic', () => eePassMode.enabled && eePassMode.shown() === 'Exit position: Automatic' &&
         eePassBack.enabled && eePassBack.shown() === 'Seat moves back: Medium' && !eePassSave.enabled && !eePassAll.enabled &&
         !eePassSaved.visible);
-    await wait(450);
+    await pastDedupe();
     eePassBack.pick(2);
     await until('passenger moveBack sent', () => be2.received.some((l) => /"passenger":\{"moveBack":"max"\}/.test(l)));
     const pbset = JSON.parse(be2.received.filter((l) => /"passenger":\{"moveBack":"max"\}/.test(l))[0]);
     assert.deepStrictEqual([pbset.cmd, pbset.feature, pbset.passenger], ['set', 'easyExit', { moveBack: 'max' }]);
-    await wait(450);
+    await pastDedupe();
     eePassMode.pick(0);
     await until('passenger exitMode sent', () => be2.received.some((l) => /"passenger":\{"exitMode":"fixed"\}/.test(l)));
     await until('passenger fixed', () => eePassMode.shown() === 'Exit position: Fixed' && !eePassBack.enabled &&
         eePassSave.enabled && eePassAll.enabled && eePassSaved.visible && eePassSaved.text() === 'No exit position saved');
-    await wait(450);
+    await pastDedupe();
     eePassSave.press();
     await until('passenger save sent', () => be2.received.some((l) => /"cmd":"saveExitPosition".*"seat":"passenger"/.test(l)));
     const psave = JSON.parse(be2.received.filter((l) => /"cmd":"saveExitPosition".*"seat":"passenger"/.test(l))[0]);
     assert.deepStrictEqual([psave.cmd, psave.seat], ['saveExitPosition', 'passenger']);
     await until('passenger saved', () => eePassSaved.text() === 'Exit position saved: fore-aft and height');
     assert.strictEqual(eeSaved.visible, false, 'the driver\'s saved line is its own (driver is Automatic: hidden)');
-    await wait(450);
+    await pastDedupe();
     eePassAll.press();
     await until('passenger saveAllAxes sent', () => be2.received.some((l) => /"passenger":\{"saveAllAxes":true\}/.test(l)));
     await until('passenger all ticked', () => eePassAll.checked());
-    await wait(450);
+    await pastDedupe();
     eePassSave.press();
     await until('passenger all saved', () => eePassSaved.text() === 'Exit position saved: all axes');
     be2.refuseSave = 'the passenger seat is moving';
-    await wait(450);
+    await pastDedupe();
     eePassSave.press();
     await until('passenger refused shown', () => eePassSaved.text() === 'Not saved: the passenger seat is moving');
     ok('Passenger seat: own statuses, Automatic (Seat moves back) and Fixed (Save current position with seat "passenger", ' +
@@ -646,6 +678,7 @@ async function main() {
     await be2.close();
     await filelogChecks(process.env.AUTOMATIONS_LOG);
     await startScenarios();
+    await realTimingCheck();
     console.log(`\n${passed} passed (node ${process.version})`);
     Module._load = load;
     realExit(0);

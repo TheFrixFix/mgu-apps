@@ -144,6 +144,8 @@ node tools/build.js                                  # dist/luca_automations@0.3
 node tools/build.js --sdk <donor.tgz>                # also the OAP tgz (donor from the unit)
 ```
 
+The bench test takes about 3 s. It sets `AUTOMATIONS_PRESS_DEDUPE_MS` (20 ms instead of the press dedupe's 400 ms) and `AUTOMATIONS_RECONNECT_MS` (50 ms instead of the 2 s retry), so it waits on conditions rather than out the real windows; one check starts an app without them, tests the real 400 ms dedupe by timing presses, and checks that the retry is set to 2 s (without waiting one out). Neither is set on the car.
+
 The Store installs the app from the repo tree (`../../mgu-repo.json`, `"build": "unit"`): the updater packs this folder itself, and the head unit's deploy tool links it against its own oap-sdk, as for Maps on cluster. `tools/build.js` makes the same source package for the bench and for a check by hand.
 
 ## To check on the car

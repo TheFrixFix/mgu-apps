@@ -20,7 +20,8 @@ class BackendClient extends EventEmitter {
         super();
         const o = opts || {};
         this.socketPath = o.socketPath || process.env.AUTOMATIONS_SOCKET || DEFAULT_SOCKET;
-        this.reconnectMs = o.reconnectMs || RECONNECT_MS;
+        /* AUTOMATIONS_RECONNECT_MS: a shorter retry, for the bench test only (tools/test.js); unset on the car */
+        this.reconnectMs = o.reconnectMs || Number(process.env.AUTOMATIONS_RECONNECT_MS) || RECONNECT_MS;
         this.log = o.log || { info() {}, warn() {} };
         this.state = null;
         this._sock = null;
