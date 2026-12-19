@@ -110,8 +110,10 @@ test/node8.sh           # the check: the three suites below on the car's Node 8.
 
 Node 8 is the check: a ticket's results are `test/node8.sh` (and the app's suite, below), never a run on the Mac's
 Node. `node8.sh` runs core, random and process tests one after the other, one `docker run --rm` each with its own cap
-(30, 100 and 400 s: about twice their times on Node 8, 10 and 45 s over 6 workers, and for the process suite (25 s
-over 6 workers) room for a serial run; `NODE8_CAP_CORE`, `NODE8_CAP_RANDOM`,
+(30, 200 and 400 s. Core takes 10 s. Random takes 41–48 s over 6 workers alone, and 85–96 s beside another
+container keeping 6 CPUs busy, as when another session's bench shares the VM; its cap is twice that, since 100 s
+ran out under such load. The process suite takes 25 s over 6 workers, and its cap leaves room for a serial run, about
+140 s; `NODE8_CAP_CORE`, `NODE8_CAP_RANDOM`,
 `NODE8_CAP_PROCESS` override them). It stops at the first failing suite with its exit status and ends on
 `node8.sh: <suite> failed (exit <N>): <the suite's FAILED line>`; when a cap runs out it prints `node8.sh: TIMED OUT
 after <N> s in <suite>; its last line: <...>` and exits 124; a clean run ends with `node8.sh: all three suites
@@ -135,7 +137,12 @@ The process suite runs its tests in parallel, each in its own worker process (`t
 with its time (`ok   <name> (6.2 s)`). The first line says how many workers and why. The count is
 `AUTOMATIONS_TEST_JOBS` if set, else 6 in a container, else the machine's CPUs - 2, and never more than the tests
 picked (`test/jobs.js`, the same rule as random-test's). `AUTOMATIONS_TEST_JOBS=1` is the serial switch: one test at a time, in the one process, as before, to rule
-load in or out when a test flakes (`AUTOMATIONS_TEST_JOBS=1 test/node8.sh`).
+load in or out when a test flakes (`AUTOMATIONS_TEST_JOBS=1 test/node8.sh`; `node8.sh` passes it to the process suite
+only, since core and random run in virtual time and a serial random suite would run past its cap).
+`AUTOMATIONS_TEST_KEEP=<folder>` keeps what a failed test leaves: its tmpdir (helper, car and decision logs, state
+files) and its whole backend output (`backend.out`) are copied to `<folder>/<name>-<pid>-<time>`, named on a
+`kept:` line under the FAIL; for flake hunts, where the 15 backend lines the FAIL prints aren't enough. In Docker,
+mount a writable folder for it (`-v "$PWD/keep":/keep -e AUTOMATIONS_TEST_KEEP=/keep`).
 
 ```
 node test/easy-exit/core-test.js    # easy exit's core seam (also run by test/node8.sh)

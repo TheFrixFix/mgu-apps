@@ -51,6 +51,27 @@ function rmrf(p) {
   if (fs.lstatSync(p).isDirectory()) { fs.readdirSync(p).forEach((f) => rmrf(path.join(p, f))); fs.rmdirSync(p); }
   else fs.unlinkSync(p);
 }
+// copies a test's tmpdir (regular files only: the socket is skipped) for AUTOMATIONS_TEST_KEEP
+function copyFiles(from, to) {
+  fs.mkdirSync(to);
+  fs.readdirSync(from).forEach((f) => {
+    const s = fs.lstatSync(path.join(from, f));
+    if (s.isDirectory()) copyFiles(path.join(from, f), path.join(to, f));
+    else if (s.isFile()) fs.writeFileSync(path.join(to, f), fs.readFileSync(path.join(from, f)));
+  });
+}
+// AUTOMATIONS_TEST_KEEP=<folder>: a failed test's tmpdir (helper, car and decision logs, state files) and its whole
+// backend output (backend.out) are copied to <folder>/<name>-<pid>, for flake hunts; the FAIL lines name the copy
+function keepFailed(name, dir, out) {
+  const keep = process.env.AUTOMATIONS_TEST_KEEP;
+  if (!keep) return null;
+  try {
+    const to = path.join(keep, name.replace(/[^A-Za-z0-9]+/g, '-').slice(0, 60) + '-' + process.pid + '-' + Date.now());
+    copyFiles(dir, to);
+    fs.writeFileSync(path.join(to, 'backend.out'), out);
+    return to;
+  } catch (e) { return 'not kept (' + e.message + ')'; }
+}
 
 // A fake /proc with an HMI (pid 1234) whose maps list the hook or not, and an unrelated process.
 function fakeProc(dir, hmi) {
@@ -2195,6 +2216,9 @@ async function runOne(tc) {
       await b.exited;
     }
     b.helperPids('start').concat(b.helperPids('start', b.carLog)).forEach((pid) => { if (alive(pid)) process.kill(pid, 'SIGKILL'); });
+    // after the backend and helpers are gone, so the copied logs are complete
+    const kept = r && r.ok ? null : keepFailed(tc.name, dir, b.out);
+    if (kept) console.log('     kept: ' + kept);
     rmrf(dir);
   }
   return r;
