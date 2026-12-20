@@ -231,6 +231,10 @@ class Client {
 }
 
 function alive(pid) { try { process.kill(pid, 0); return true; } catch (e) { return false; } }
+// SIGKILLs a process if it still runs; one that exits first (ESRCH) is fine, any other error throws.
+function killIfAlive(pid) {
+  try { process.kill(pid, 'SIGKILL'); } catch (e) { if (e.code !== 'ESRCH') throw e; }
+}
 
 const tests = [];
 function test(name, fn, timeout) { tests.push({ name: name, fn: fn, timeout: timeout }); }
@@ -1693,9 +1697,7 @@ test('easy exit live: a decision logger whose every method throws does not stop 
         if (b.p.exitCode === null && b.p.signalCode === null) b.p.kill('SIGKILL');
         await b.exited;
       }
-      b.helperPids('start').concat(b.helperPids('start', b.carLog)).forEach((pid) => {
-        try { if (alive(pid)) process.kill(pid, 'SIGKILL'); } catch (e) { /* gone */ }
-      });
+      b.helperPids('start').concat(b.helperPids('start', b.carLog)).forEach(killIfAlive);
       rmrf(dir);
     }
   };
@@ -1759,9 +1761,7 @@ test('easy exit: the helper dying mid-exit and mid-return gives the same status 
         if (b.p.exitCode === null && b.p.signalCode === null) b.p.kill('SIGKILL');
         await b.exited;
       }
-      b.helperPids('start').concat(b.helperPids('start', b.carLog)).forEach((pid) => {
-        try { if (alive(pid)) process.kill(pid, 'SIGKILL'); } catch (e) { /* gone */ }
-      });
+      b.helperPids('start').concat(b.helperPids('start', b.carLog)).forEach(killIfAlive);
       rmrf(dir);
     }
   };
@@ -2220,7 +2220,7 @@ async function runOne(tc) {
       if (b.p.exitCode === null && b.p.signalCode === null) b.p.kill('SIGKILL');
       await b.exited;
     }
-    b.helperPids('start').concat(b.helperPids('start', b.carLog)).forEach((pid) => { if (alive(pid)) process.kill(pid, 'SIGKILL'); });
+    b.helperPids('start').concat(b.helperPids('start', b.carLog)).forEach(killIfAlive);
     // after the backend and helpers are gone, so the copied logs are complete
     const kept = r && r.ok ? null : keepFailed(tc.name, dir, b.out);
     if (kept) console.log('     kept: ' + kept);
