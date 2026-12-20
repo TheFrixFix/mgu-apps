@@ -13,7 +13,8 @@
  *
  * fakeSdk(ui): a fake oap-sdk (OnlineApp, logging) whose RhmiApplication is
  * built from the shipped uiDescription.json; each component records what
- * the app writes (enabled, visible, cells) and can be pressed.
+ * the app writes (enabled, visible, cells) and can be pressed; a state can
+ * be shown or left (hmiVisible, its visible event).
  * fakeSdk(ui, appDescription, { startReason, lastUuid }): the start as the
  * app manager gives it (--startReason, the last executed entry point);
  * `calls` records registerActive, initialized, registerHmiVisible,
@@ -216,6 +217,8 @@ class FakeComponent extends EventEmitter {
         if (this.type === 'checkBox') this.rows[0].eParam_RowSelected = !this.rows[0].eParam_RowSelected;
         this.emit('action', {});
     }
+    /* a state shown or left, as the HMI tells it: the state's visible event */
+    hmiVisible(visible) { this.emit('visible', { visible: !!visible }); }
     text() { return this.rows[0] && this.rows[0].Text; }
     checked() { return !!this.rows[0].eParam_RowSelected; }
 }
