@@ -3850,6 +3850,54 @@ test('passenger: rear-right blocks only the passenger and rear-left only the dri
   assert.strictEqual(m.state.rearBelt, false, 'driver memory untouched');
 });
 
+test('each seat has its own "Disabled with rear passengers": the passenger\'s off moves the passenger seat for a ' +
+  'rear-right buckle while the driver\'s on still holds the driver\'s seat for a rear-left buckle, and the reverse', () => {
+  [{ driver: true, passenger: false }, { driver: false, passenger: true }].forEach((c) => {
+    const name = JSON.stringify(c);
+    const h = passengerHarness({ driver: true, carState: { beltRL: 1, beltRR: 1 },
+      settings: { rearBlock: c.driver, passenger: { rearBlock: c.passenger } } });
+    h.run(1000);
+    switchOffAt(h, 1500);
+    h.at(1500, () => h.car.set({ beltPS: 0 }, h.t));
+    h.run(12000);
+    const moved = (seat) => h.car.jobs.some((j) => j.seat === seat && j.dir !== 0);
+    assert.strictEqual(moved('driver'), !c.driver, name + ': driver seat ' + h.logs.join('\n'));
+    assert.strictEqual(moved('passenger'), !c.passenger, name + ': passenger seat ' + h.logs.join('\n'));
+    assert.strictEqual(h.status, c.driver ? 'blocked: rear passenger' : 'out', name + ': driver status');
+    assert.strictEqual(h.pstatus.split(':')[0], c.passenger ? 'blocked' : 'out', name + ': passenger status');
+  });
+});
+
+test('each seat has its own "Return even if the seat was moved": both seats moved while Out, the seat with it on ' +
+  'returns, the other stays where it was put', () => {
+  [{ driver: true, passenger: false }, { driver: false, passenger: true }].forEach((c) => {
+    const name = JSON.stringify(c);
+    const h = passengerHarness({ driver: true, carState: { beltDR: 1 },
+      settings: { returnIfMoved: c.driver, passenger: { returnIfMoved: c.passenger } } });
+    h.run(1000);
+    switchOffAt(h, 1500);
+    h.at(1500, () => h.car.set({ beltPS: 0 }, h.t));
+    h.at(3000, () => h.car.set({ beltDR: 0 }, h.t));
+    h.run(12000);
+    assert.strictEqual(h.status.split(':')[0], 'out', name + ': driver out');
+    assert.strictEqual(h.pstatus.split(':')[0], 'out', name + ': passenger out');
+    h.at(13000, () => h.car.seatSwitch('SLV', 1, h.t, 2000, 'driver'));
+    h.at(13000, () => h.car.seatSwitch('SLV', 1, h.t, 2000, 'passenger'));
+    h.run(20000);
+    const put = { driver: h.seat('driver').SLV, passenger: h.seat('passenger').SLV };
+    h.at(21000, () => h.car.set({ beltDR: 1, beltPS: 1 }, h.t));
+    h.run(40000);
+    ['driver', 'passenger'].forEach((seat) => {
+      if (c[seat]) {
+        assert.ok(Math.abs(h.seat(seat).SLV - 33000) <= TOLERANCE, name + ': ' + seat + ' returned to 33000: ' + h.seat(seat).SLV);
+      } else {
+        assert.strictEqual(h.seat(seat).SLV, put[seat], name + ': ' + seat + ' stays where it was put');
+        assert.ok(h.car.jobs.filter((j) => j.seat === seat && j.t >= 21000).every((j) => j.dir === 0), name + ': no ' + seat + ' motor job');
+      }
+    });
+  });
+});
+
 test('passenger: still out at a later unbuckling keeps the first sitting position and does nothing', () => {
   const h = passengerHarness();
   h.run(1000);

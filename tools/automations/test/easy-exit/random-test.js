@@ -7,7 +7,7 @@
 // pure core in virtual time (harness.js, sim-car.js), both seats sharing one
 // gateway, and every invariant is checked after every core step and at the end of the run. A failure prints its seed,
 // the script and the core's last log lines; the same seed replays it. Also the rear-left/rear-right belts and the
-// rear passenger block setting, the belt memories that clear only at a switch-on after the car was off, stops
+// rear passenger block setting of each seat, the belt memories that clear only at a switch-on after the car was off, stops
 // arriving while a failed move is still ending, seat switch signal and passenger rules, and driver profile changes
 // (0x100b 0x8004: the known numbers 0-6 and 10, and 14 and 15).
 //
@@ -123,14 +123,13 @@ const INVARIANTS = [
     },
   },
   {
-    // with "Disabled with rear passengers" on: no exit starts, and no rearward fore-aft
+    // with that seat's "Disabled with rear passengers" on: no exit starts, and no rearward fore-aft
     // motor job of that seat's exit or return is carried out more than REAR_GRACE_MS after its rear belt is heard
     // buckled (the STOP goes out at once; a job already in the gateway may still be carried out). Heard: a belts
     // message saying so for that seat (rear-left for the driver, rear-right for the passenger), since the last one
     // saying unbuckled and since the last head-unit sleep.
     name: 'no rearward move while the rear belt behind the seat is heard buckled',
     step(run, input, before, r) {
-      if (!run.rearBlock) return;
       const now = run.h.t;
       if (run.wakes !== run.rlShift) { run.rlShift = run.wakes; run.rlHeard = null; run.rrHeard = null; }
       const key = input.kind === 'line' ? (P.parseLine(input.line) || {}).key : null;
@@ -144,6 +143,7 @@ const INVARIANTS = [
       }
       const heardOf = (seat) => (seat === 'driver' ? run.rlHeard : run.rrHeard);
       SEATS.forEach((seat) => {
+        if (!run.rearBlock[seat]) return;
         const b = seatState(before, seat), a = seatState(r.state, seat);
         const heard = heardOf(seat);
         if (b.phase !== 'exiting' && a.phase === 'exiting') {
@@ -156,7 +156,7 @@ const INVARIANTS = [
       const jobs = run.h.car.jobs;
       for (; run.jobsSeen < jobs.length; run.jobsSeen++) {
         const j = jobs[run.jobsSeen];
-        if (j.axis !== 'SLV' || j.dir !== P.MINUS) continue;
+        if (j.axis !== 'SLV' || j.dir !== P.MINUS || !run.rearBlock[j.seat]) continue;
         const heard = heardOf(j.seat);
         if (heard === null || heard === undefined) continue;
         assert.ok(j.t - heard <= REAR_GRACE_MS, 'a rearward fore-aft job (' + j.seat + ') at ' + j.t +
@@ -167,7 +167,7 @@ const INVARIANTS = [
   {
     // a rear-left belt (driver) / rear-right belt (passenger) heard buckled (1) is remembered per seat
     // until the next switch-on after the car was off (a condition edge from not-on to ready/driving; a sleep keeps
-    // it). With the block on it blocks that seat's exit start and retry, and it is cleared at nothing else.
+    // it). With that seat's block on it blocks that seat's exit start and retry, and it is cleared at nothing else.
     name: 'each rear belt memory blocks its seat and clears only at a switch-on after an off condition',
     step(run, input, before, r) {
       if (run.wakes !== run.rearWallShift) { run.rearWallShift = run.wakes; run.rearCond = null; }
@@ -187,8 +187,8 @@ const INVARIANTS = [
       }
       assert.strictEqual(r.state.rearBelt, run.rearMemory.driver, 'the remembered rear-left belt changed unexpectedly');
       assert.strictEqual(r.state.passenger.rearBelt, run.rearMemory.passenger, 'the remembered rear-right belt changed unexpectedly');
-      if (!run.rearBlock) return;
       SEATS.forEach((seat) => {
+        if (!run.rearBlock[seat]) return;
         const b = seatState(before, seat), a = seatState(r.state, seat);
         if (run.rearMemory[seat] && b.phase !== 'exiting' && a.phase === 'exiting') {
           assert.fail(seat + ': an exit started while its rear belt was remembered');
@@ -749,7 +749,7 @@ function stopEvent(run, input, before, seat) {
   const on = (c) => c === READY || c === DRIVING;
   if (bs.phase === 'exiting') {
     if (msg.key === P.EV.cond && b.length >= 6 && on(b[5]) && before.car.cond !== null && !on(before.car.cond)) return 'a switch-on';
-    if (msg.key === P.EV.belt && run.rearBlock && b.length >= 7) {
+    if (msg.key === P.EV.belt && run.rearBlock[seat] && b.length >= 7) {
       const rear = seat === 'driver' ? (b[4] & 3) : (b[5] & 3);
       const prev = seat === 'driver' ? before.car.beltRL : before.car.beltRR;
       if (rear === 1 && prev !== 1) return seat === 'driver' ? 'a rear-left buckle' : 'a rear-right buckle';
@@ -806,10 +806,12 @@ function makeRun(seed) {
     exitMode: rand() < 0.5 ? 'automatic' : 'fixed', moveBack: pick(['little', 'medium', 'max']),
     saveAllAxes: false, exitPosition: rand() < 0.5 ? fixedPosition(rand() < 0.5, between) : null };
   if (passengerExit.exitMode === 'fixed' && !passengerExit.exitPosition) passengerExit.exitPosition = fixedPosition(false, between);
-  // the rear passenger block: on (the default, unset) in most runs, off in some
+  // each seat's rear passenger block: on (the default, unset) in most runs, off in some
   if (rand() < 0.2) driverExit.rearBlock = false;
-  // "Return even if the seat was moved": on (the default, unset) in most runs, off in some
+  if (rand() < 0.2) passengerExit.rearBlock = false;
+  // each seat's "Return even if the seat was moved": on (the default, unset) in most runs, off in some
   if (rand() < 0.3) driverExit.returnIfMoved = false;
+  if (rand() < 0.3) passengerExit.returnIfMoved = false;
   const exit = Object.assign({}, driverExit, { passenger: passengerExit });
   car.beltRL = rand() < 0.15 ? 1 : 0;
   // the active driver profile number: heard from the start in most runs, unheard (null) until a change in some
@@ -1050,7 +1052,8 @@ function makeRun(seed) {
 
   const run = { h: h, seed: seed, auto: auto, saved: saved, start: car, script: script, end: end,
     moveFrom: { driver: 0, passenger: 0 },
-    moves: [], rearBlock: exit.rearBlock !== false, rlHeard: null, rrHeard: null, rlShift: 0, rearReturns: 0, jobsSeen: 0,
+    moves: [], rearBlock: { driver: exit.rearBlock !== false,
+      passenger: (passengerExit.rearBlock !== undefined ? passengerExit.rearBlock : exit.rearBlock) !== false }, rlHeard: null, rrHeard: null, rlShift: 0, rearReturns: 0, jobsSeen: 0,
     faults: 0, silent: silent,
     notStandingSince: null, disabledSince: { driver: null, passenger: null }, disabledMoves: 0,
     stopHeard: { driver: null, passenger: null }, failingStops: 0,

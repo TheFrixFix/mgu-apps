@@ -31,7 +31,8 @@
 // }
 //
 // settings (the feature's section, lib/easy-exit.js): { enabled, exitMode, moveBack, saveAllAxes, exitPosition,
-//   passenger: { enabled, exitMode, moveBack, saveAllAxes, exitPosition }, rearBlock, returnIfMoved, ... }
+//   rearBlock, returnIfMoved, passenger: { enabled, exitMode, moveBack, saveAllAxes, exitPosition, rearBlock,
+//   returnIfMoved }, ... }: the top-level rearBlock and returnIfMoved are the driver's, the passenger's are its own
 //
 // States, per seat: disabled, idle, exiting, out, returning, fault.
 //
@@ -377,7 +378,7 @@ function cancelResume(s, seat, ctx) {
   const d = seatOf(s, seat);
   if (!d.resume || d.phase !== 'out') return;
   d.resume = false;
-  if (!returnIfMoved(s)) {
+  if (!returnIfMoved(s, seat)) {
     logSeat(seat, ctx, 'the seat switch during the return, "return even if the seat was moved" off: stays');
     dropSitting(s, seat, ctx);
   } else {
@@ -932,15 +933,21 @@ function startExit(s, seat, ctx) {
   d.moving = 'exit';
 }
 
-// "Disabled with rear passengers": on unless the setting says off.
-function rearBlock(settings) { return settings.rearBlock !== false; }
+// A seat's own on/off setting (rearBlock, returnIfMoved), on unless it says false. The passenger's comes from its
+// part; a part without one uses the top-level (driver's) value.
+function seatFlag(s, seat, key) {
+  const own = seatSettings(s, seat)[key];
+  return (typeof own === 'boolean' ? own : (s.settings || {})[key]) !== false;
+}
+// "Disabled with rear passengers", for this seat.
+function rearBlock(s, seat) { return seatFlag(s, seat, 'rearBlock'); }
 // ... and a rear passenger heard now: the rearward return and the running exit's stop use this.
 function rearBlockedNow(s, seat) {
-  return rearBlock(s.settings) && (seat === 'passenger' ? signals.rearRightBuckled(s.car) : signals.rearLeftBuckled(s.car));
+  return rearBlock(s, seat) && (seat === 'passenger' ? signals.rearRightBuckled(s.car) : signals.rearLeftBuckled(s.car));
 }
 // The exit's block: heard now, or remembered from during the drive.
 function rearBlocked(s, seat) {
-  return rearBlockedNow(s, seat) || (rearBlock(s.settings) && seatOf(s, seat).rearBelt);
+  return rearBlockedNow(s, seat) || (rearBlock(s, seat) && seatOf(s, seat).rearBelt);
 }
 
 // Where the seat's exit goes: { axis: { by } | { to, noForward } }, or null (Fixed, nothing saved). With an existing
@@ -1001,7 +1008,7 @@ function startReturn(s, seat, ctx, again) {
   d.phase = 'returning';
   const targets = {};
   let only = null;
-  if (!returnIfMoved(s) && d.out && !again) {
+  if (!returnIfMoved(s, seat) && d.out && !again) {
     only = { at: {}, counts: MOVED_COUNTS };
     P.AXES.forEach((a) => { if (d.sitting[a] !== undefined && d.out[a] !== undefined) only.at[a] = [d.out[a], d.sitting[a]]; });
   }
@@ -1010,7 +1017,8 @@ function startReturn(s, seat, ctx, again) {
   d.moving = 'return';
 }
 
-function returnIfMoved(s) { return s.settings.returnIfMoved !== false; }
+// "Return even if the seat was moved", for this seat.
+function returnIfMoved(s, seat) { return seatFlag(s, seat, 'returnIfMoved'); }
 
 function dropSitting(s, seat, ctx) {
   const d = seatOf(s, seat);
@@ -1114,7 +1122,7 @@ function moveDone(s, d, seat, ctx, r) {
     } else if (r.switched) {
       // Returning -> Idle when "return even if the seat was moved" is off: the driver took over and the
       // seat stays where they put it; otherwise Out with the sitting position kept
-      if (!returnIfMoved(s)) {
+      if (!returnIfMoved(s, seat)) {
         logSeat(seat, ctx, 'the seat switch during the return, "return even if the seat was moved" off: stays');
         dropSitting(s, seat, ctx);
       } else {
