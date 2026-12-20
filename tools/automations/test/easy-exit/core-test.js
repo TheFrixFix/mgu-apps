@@ -1591,6 +1591,65 @@ test('visit 8 R replayed without the belts after the wake (the driver does not b
   assert.ok(!h.logs.some((l) => /remote start/.test(l)), h.logs.join('\n'));
 });
 
+// Visit 9's E2 (fixtures/visit9-remote-start-clock.tsv, its header has the timeline): a short stop, a sleep, a remote
+// start, the driver in with the door shut, a switch-on during the remote start, then later a buckle and a switch-off
+// in P. The car's own condition, gear, parking brake, belts, doors and park functions replayed; the simulated car adds
+// the seat and the speed (0 on subscribe and again at the wake, as the car sent it, and never while it stands). The
+// wall clock as the service saw it (the header): -9 s and +8 s just before the sleep, +40 s at the wake, +0.4 s and
+// +1.3 s after it. After the capture the simulated car plays the rest from the service's log.
+const VISIT9 = { switchOff: 41628, asleep: 112490, wake: 139190, secondStep: 145880, remoteStart: 143924,
+  switchOn: 285140, captureEnd: 485589, buckled: 570229, unbuckled: 707176, switchOffInP: 730322, end: 740000 };
+function replayVisit9() {
+  const rec = loadRecording(path.join(__dirname, 'fixtures', 'visit9-remote-start-clock.tsv'));
+  const replayed = ['cond', 'gear', 'brake', 'belt', 'door', 'remote'];
+  const h = new Harness({ wall0: rec.wall0, car: { quiet: replayed,
+    car: { cond: DRIVING, gear: P, speedKmh: 0, brake: 1, beltDR: 0, doorDR: 0, remoteStart: false } } });
+  h.replay(rec.events);
+  h.at(105040, () => { h.wallShift = -9100; });   // seen at the doors' 105045 (on the car ~0.1 s later)
+  h.at(105205, () => { h.wallShift = -900; });
+  h.at(VISIT9.asleep, () => { h.car.sleep(h.t); h.wallShift = 38813; });
+  h.at(VISIT9.wake, () => h.car.wake(h.t));
+  h.at(142000, () => { h.wallShift = 39230; });
+  h.at(VISIT9.secondStep, () => { h.wallShift = 40519; });
+  // after the capture: the car as it was then (driving, P, the driver's belt open, the door shut), sending again
+  h.at(VISIT9.captureEnd + 10, () => h.car.quiet(['cond', 'gear', 'brake', 'belt', 'door'], false));
+  h.at(VISIT9.buckled, () => h.car.set({ beltDR: 1 }, h.t));
+  h.at(591220, () => h.car.set({ beltDR: 0 }, h.t));
+  h.at(592538, () => h.car.set({ beltDR: 1 }, h.t));
+  h.at(VISIT9.unbuckled, () => h.car.set({ beltDR: 0 }, h.t));
+  h.at(VISIT9.switchOffInP, () => h.car.set({ cond: ENDING }, h.t));
+  h.at(VISIT9.switchOffInP + 246, () => h.car.set({ cond: RESIDING }, h.t));
+  return h;
+}
+
+test('visit 9 E2 replayed: out at the switch-off; through the sleep and the remote start nothing moves; the ' +
+  'switch-on during the remote start is no return; the buckle later returns the seat. The +1.3 s step 6 s after ' +
+  'the wake counts as a second sleep and drops the speed heard at the wake, and the car never sends it again while ' +
+  'it stands, so the switch-off in P that follows does not exit (as on the car; the fix turns this into an exit)', () => {
+  const h = replayVisit9();
+  h.run(VISIT9.switchOff - 1);
+  const sat = h.seat();
+  h.run(VISIT9.buckled - 1);
+  const exit = h.car.jobs.filter((j) => j.t >= VISIT9.switchOff);
+  assert.ok(exit.length && exit[0].t - VISIT9.switchOff < 800, 'the exit at the switch-off: ' + h.logs.join('\n'));
+  assert.ok(exit.every((j) => j.t < VISIT9.switchOff + 8000), 'nothing moves after the exit until the buckle');
+  assert.strictEqual(h.status, 'out', h.logs.join('\n'));
+  assert.ok(h.logs.some((l) => /switched on during a remote start: no return/.test(l)), h.logs.join('\n'));
+  const woke = h.logs.filter((l) => /woke from a sleep/.test(l));
+  assert.deepStrictEqual(woke.map((l) => /jumped (-?\d+) s/.exec(l)[1]), ['-9', '40', '1'], h.logs.join('\n'));
+  assert.ok(h.logs.some((l) => /jumped 8 s right after the wake/.test(l)), h.logs.join('\n'));
+  h.run(VISIT9.switchOffInP - 1);
+  const back = h.car.jobs.filter((j) => j.t >= VISIT9.buckled);
+  assert.ok(back.length && back[0].t - VISIT9.buckled < 800, 'the return at the buckle: ' + h.logs.join('\n'));
+  assert.ok(Math.abs(h.seat().SLV - sat.SLV) <= TOLERANCE, 'back to ' + sat.SLV + ': ' + h.seat().SLV);
+  assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+  assert.strictEqual(h.state.car.speedKmh, null, 'the speed unheard since the second step');
+  h.run(VISIT9.end);
+  assert.ok(h.logs.some((l) => /switched off, not standing: no exit/.test(l)), h.logs.join('\n'));
+  assert.ok(h.car.jobs.every((j) => j.t < VISIT9.switchOffInP), 'nothing moves at the switch-off in P');
+  assertMotorsStopped(h);
+});
+
 // Visit 7's P (fixtures/visit7-profile-change.tsv, its header has the timeline): four profile changes on the screen,
 // the car on in P; the car's own condition, gear, speed, parking brake, doors and profile number replayed; the
 // simulated car adds the seat and the belts (the driver buckled). Easy exit was unticked there, so the core starts
