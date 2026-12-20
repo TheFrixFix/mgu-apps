@@ -71,7 +71,7 @@ node scripts/test-all.js   # the check: every suite at once on the car's Node 8.
 
 It runs the core, random, process and app suites at once on the car's Node, each in its own container, and prints a table of suite, result, seconds and log; about 2 minutes.
 Its last line says what passed or which suite failed, and the flags (`--only`, `--serial`, `--mac` for the Mac's Node) are in the script's header.
-CI (`.github/workflows/test.yml`) runs the same suites on every push.
+CI (`.github/workflows/test.yml`) runs the same suites on every push, and on a pull request from a fork.
 
 The same files run on any Node alone (`node test/test.js` and the two below), as a quick loop while writing.
 
