@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# On a pull request, a check that each part it changes has a version above main's (docs/releasing.md).
+# Its own workflow, on pull_request only, so no push run reports a skipped job by this name (test.yml's header).
+name: versions
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: versions-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  versions:
+    name: versions ahead of main
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: bump.js tests
+        run: node scripts/test/bump-test.js
+      - name: bump.js --check
+        run: node scripts/bump.js --check
