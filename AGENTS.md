@@ -13,9 +13,11 @@ If `../AGENTS.md` exists, you are inside the research workspace this repo is dev
   Here, `docs/automations-protocol.md` holds the wire facts only: the app protocol, the helper's lines, subscriptions, byte layouts, saved-state keys and files.
 - **Code comments say what a function does,** in a line or two, not the history of the rule; a file's header maps its parts to function names.
   They cite no spec decision number, ticket or review finding: this repo is public and those are not.
-- **READMEs say what each file is for and how to run its tests,** not their behaviour, and give no test counts: each suite prints its own.
-  A release's entry in a README is a sentence or two on what changed.
-  Rules for agents go here, in one section per module, not in a README.
+- **READMEs are a newcomer's overview:** what the repo or module is, a short list of its apps and tools, how to install and test it.
+  Detail (what each file is for, the tests, packaging, what is car-tested) goes in the module's doc, `docs/automations-backend.md`, `-app.md` or `-native.md`, linked from its README.
+  A module README ends on its version entries, where `scripts/bump.js` relabels them; each is a sentence or two on what changed.
+  Test counts stay out of both: each suite prints its own.
+  Rules for agents go here, in one section per module.
 - **Markdown: one sentence per line, no hard wrapping at a width.**
   A list item's later sentences go on their own lines at the item's indent; tables, code blocks and headings are left alone.
   `node scripts/md-lines.js` checks every tracked `*.md` (CI runs it), and `--write` fixes them.

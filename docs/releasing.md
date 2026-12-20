@@ -22,7 +22,7 @@ A release that ships one feature bumps its version in the feature PR itself.
 
 1. While you work, describe the change in the part's README under a marker instead of a version number:
    - service: `**Unreleased** (not yet tested on a car; ...)` (a sentence or two on what changed, no ticket number: `AGENTS.md`, "Conventions") in `tools/automations/README.md`
-   - app: `Unreleased: ...` in the status paragraph of `apps/automations/README.md`
+   - app: `Unreleased: ...` in the Versions list of `apps/automations/README.md`
    - hook: `**Unreleased** ...` in `native/automations/README.md` (it has no version entries yet: the hook's first release starts them, in the service README's form)
 2. Before the PR: `git fetch origin && git rebase origin/main`, then `scripts/bump.js <part>` (a patch step) or `scripts/bump.js <part> minor`.
    It reads the part's version on `origin/main`, sets the branch to that plus one step in every file above, and turns the README's marker into the version.
@@ -80,4 +80,4 @@ A release counts as checked when either:
 2. it carries a named car check: a part in the next visit plan, or an item for the next log read.
 
 "Not yet tested on a car" stays in the README status texts only for (2), until that check has passed.
-The car-tested lines in the READMEs change only after a car check, by hand.
+The car-tested lines in the READMEs and the module docs (`docs/automations-*.md`, "Status") change only after a car check, by hand.
