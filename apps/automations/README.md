@@ -7,7 +7,7 @@ It shows native BMW menus and does no work itself; the [Automations service](../
 
 - **Automations on:** the master switch, which stops every automation at once without uninstalling anything.
 - **Driver seat** and **Passenger seat** (a page each), with **Easy exit**: the driver's seat moves back when the car is switched off and returns when the driver is back; the passenger's seat can do the same, following the passenger's belt.
-  Each seat has its own settings: its exit position (Fixed or Automatic), "Disabled with rear passengers" to keep it where it is when someone sits behind it, and "Return even if the seat was moved".
+  Each seat has its own settings: its exit position (Fixed or Automatic), "Not with rear passengers" to keep it where it is when someone sits behind it, and "Return even if moved".
 - **Steering wheel** (its own page): let the roller act as the volume knob, with a volume acceleration (Off, Low, Medium).
 
 The Store installs it as **Automations** (`luca_automations`) and builds it on the head unit.
@@ -17,8 +17,9 @@ The Store installs it as **Automations** (`luca_automations`) and builds it on t
 **Test:** `node scripts/test-all.js --only app` from the repo root (the bench test, on Node 8.16.2 in Docker).
 
 ```sh
-node tools/build.js                                  # dist/luca_automations@0.4.0.src.tgz
+node tools/build.js                                  # dist/luca_automations@0.4.1.src.tgz
 node tools/build.js --sdk <donor.tgz>                # also the OAP tgz (donor from the unit)
+node tools/build.js --layout full                    # the full-width pages instead of the half-width ones
 ```
 
 **More:** each file, what every row shows for every service state, the start on the car and its log are in [docs/automations-app.md](../../docs/automations-app.md).
@@ -39,3 +40,5 @@ node tools/build.js --sdk <donor.tgz>                # also the OAP tgz (donor f
 0.4.0: the pages are by place (Driver seat, Passenger seat and Steering wheel under the main page), and a status shows in its own row ("Easy exit · Ready"), not yet seen on the car.
 Each seat has its own "Disabled with rear passengers" and "Return even if the seat was moved"; the passenger's are greyed with a service before 0.4.0 (the app still needs only 0.3.0).
 With the exit position on Automatic, "Save current position as exit position" and "Save all axes" are hidden rather than greyed.
+0.4.1: every page is a half-width list with a help pane on the right, like the car's own settings pages, not yet seen on the car.
+The rows have short labels, a status row shows a short word ("Easy exit · Out"), and the pane explains the focused row and what its status means; `tools/build.js --layout full` still builds the full-width pages of 0.4.0.

@@ -16,14 +16,26 @@
  * the seat's "Easy exit" checkbox with its status after a "·" in the row
  * itself, "Exit position" (Fixed, Automatic), "Save current position as exit
  * position" with a line under it saying what is saved (or why a save was
- * refused), "Save all axes", "Seat moves back" (A little, Medium, Max),
+ * refused), "Save all axes", "Auto move distance" (A little, Medium, Max),
  * "Disabled with rear passengers" and "Return even if the seat was moved".
  * Every row sets that seat's own value: the driver's top-level easyExit
  * fields, the passenger's nested in "passenger". The rows that don't apply
  * to the chosen exit mode are greyed (the oap-sdk's drop-down can't be hidden).
  *
- * Steering wheel page: under a "Roller" header, "Roller controls volume" with
+ * Steering wheel page: under a "Roller remap" header, "Roller controls volume" with
  * its status after a "·", and "Volume acceleration" (Off, Low, Medium).
+ *
+ * That is the full-width layout. The shipped description is the half-width
+ * one (tools/layout.js derives the other): each page a narrow list with a
+ * pane on the right, a preview per focusable row that the HMI shows while
+ * the row has focus; the main page's entry rows name the page they open
+ * instead, so the pane shows that page (the HMI's state preview). There
+ * the rows have short labels ("Save as exit position", "Not with rear
+ * passengers", "Return even if moved", "Roller for volume"), a status row
+ * shows a short word after its "·" ("Easy exit · Out"), and each row's pane
+ * shows its live text (what the status means, the restart texts, what is
+ * saved) above its help; the lines under rows stay hidden. The app knows its
+ * layout by whether the description has the panes.
  *
  * The backend's state decides everything the pages show (src/view.js). While
  * there is no state every row is greyed and the status rows say so. A press
@@ -39,8 +51,8 @@ const OnlineApp = require('oap-sdk/src/core/OnlineApp.js');
 const logging = require('oap-sdk/src/logging/logging');
 const { BackendClient } = require('./backend_client.js');
 const filelog = require('./filelog.js');
-const { withStatus, rollerView, masterView, accelView, easyExitView, passengerEasyExitView, rearBlockView, returnIfMovedView,
-    exitPositionView, ACCEL_LEVELS, EXIT_MODES, MOVE_BACKS } = require('./view.js');
+const { HELP, LONG_LABELS, paneText, withStatus, rollerView, masterView, accelView, easyExitView, passengerEasyExitView,
+    rearBlockView, returnIfMovedView, exitPositionView, ACCEL_LEVELS, EXIT_MODES, MOVE_BACKS } = require('./view.js');
 
 const logger = logging.getSDKLogger();
 
@@ -56,8 +68,12 @@ const MASTER_NAME = 'autoMaster';
 const MASTER_STATUS_NAME = 'autoMasterStatus';
 const ROLLER_NAME = 'autoRoller';
 const ACCEL_NAME = 'autoRollerAccel';
-const ROLLER_LABEL = 'Roller controls volume';
+const ROLLER_LABEL = 'Roller for volume';
 const EASY_EXIT_LABEL = 'Easy exit';
+/* the preview a focusable row names (half width only): its pane */
+const paneOf = (name) => `${name}Pane`;
+/* the fixed help of the wheel page's drop-down (the main page's entry rows have no help: their pane shows the page they open) */
+const MAIN_HELP = { autoRollerAccel: HELP.accel };
 /* each seat page's rows, and the view of its "Easy exit" row */
 const SEATS = {
     driver: { on: 'autoEeOn', mode: 'autoEeMode', save: 'autoEeSave', saved: 'autoEeSaved', all: 'autoEeAllAxes',
@@ -66,6 +82,10 @@ const SEATS = {
         all: 'autoEePassengerAllAxes', back: 'autoEePassengerBack', rear: 'autoEePassengerRearBlock',
         ret: 'autoEePassengerReturnIfMoved', view: passengerEasyExitView }
 };
+/* the lines under rows, shown at full width only (their text goes into a pane at half width) */
+const LINES = [MASTER_STATUS_NAME, SEATS.driver.saved, SEATS.passenger.saved];
+/* the rows with no preview of their own: those lines, and the entry rows, whose pane is the page they open */
+const NO_PANE = LINES.concat(Object.keys(ENTRIES));
 const PRESS_DEDUPE_MS = 400;
 /* AUTOMATIONS_PRESS_DEDUPE_MS: a shorter window, for the bench test only (tools/test.js); unset on the car. */
 function dedupeMs() {
@@ -98,6 +118,8 @@ class AutomationsApp extends OnlineApp {
         this._saveId = null;
         this._saveSeat = 'driver';
         this._saveErrors = { driver: '', passenger: '' };
+        /* the layout of the description the app runs with: half width (panes) or full width; known once the page is set up */
+        this._half = false;
         this._client.on('reply', (msg) => this._onReply(msg));
         /* not _shutdown: oap-sdk 4.20.2's OnlineApp has a _shutdown method of its own, which start() binds */
         this._shutdownPromise = null;
@@ -164,8 +186,11 @@ class AutomationsApp extends OnlineApp {
         const names = [MASTER_NAME, MASTER_STATUS_NAME, ROLLER_NAME, ACCEL_NAME].concat(Object.keys(ENTRIES));
         Object.keys(SEATS).forEach((seat) => Object.keys(SEATS[seat]).filter((k) => k !== 'view')
             .forEach((k) => names.push(SEATS[seat][k])));
-        names.forEach((name) => { this._components[name] = rhmi.getByName(name); });
-        if (this._states.some((st) => !st) || names.some((name) => !this._components[name])) {
+        /* half width: every focusable row but an entry row has its pane */
+        this._half = !!rhmi.getByName(paneOf(MASTER_NAME));
+        const all = this._half ? names.concat(names.filter((n) => NO_PANE.indexOf(n) < 0).map(paneOf)) : names;
+        all.forEach((name) => { this._components[name] = rhmi.getByName(name); });
+        if (this._states.some((st) => !st) || all.some((name) => !this._components[name])) {
             return Promise.reject(new Error('uiDescription lacks an Automations page'));
         }
         /* a press, by component name; checkboxes are told apart for the userEvent path only by this table */
@@ -364,9 +389,12 @@ class AutomationsApp extends OnlineApp {
         const master = masterView(state);
         this._renderBox(MASTER_NAME, master);
         this._renderLine(MASTER_STATUS_NAME, master.status, master.status !== '');
+        this._renderPane(MASTER_NAME, paneText(master.live, HELP.master));
+        Object.keys(MAIN_HELP).forEach((name) => this._renderPane(name, MAIN_HELP[name]));
         const roller = rollerView(state);
         this._renderBox(ROLLER_NAME, roller);
-        this._renderText(ROLLER_NAME, withStatus(ROLLER_LABEL, roller.status));
+        this._renderStatusRow(ROLLER_NAME, ROLLER_LABEL, roller);
+        this._renderPane(ROLLER_NAME, paneText(roller.live, HELP.roller));
         this._renderDropDown(ACCEL_NAME, accelView(state));
         Object.keys(SEATS).forEach((seat) => this._renderSeat(seat, state));
     }
@@ -376,17 +404,39 @@ class AutomationsApp extends OnlineApp {
         const s = SEATS[seat];
         const on = s.view(state);
         this._renderBox(s.on, on);
-        this._renderText(s.on, withStatus(EASY_EXIT_LABEL, on.status));
+        this._renderStatusRow(s.on, EASY_EXIT_LABEL, on);
+        this._renderPane(s.on, paneText(on.live, ''));
         const ep = this._exitView(state, seat);
         this._renderDropDown(s.mode, ep.mode);
+        this._renderPane(s.mode, HELP.mode);
         this._renderDropDown(s.back, ep.moveBack);
+        this._renderPane(s.back, HELP.moveBack);
         this._renderEnabled(s.save, ep.save.available);
         this._renderVisible(s.save, ep.save.visible);
         this._renderLine(s.saved, ep.saved.text, ep.saved.visible);
+        this._renderPane(s.save, paneText(ep.saved.live, HELP.save));
         this._renderBox(s.all, ep.allAxes);
         this._renderVisible(s.all, ep.allAxes.visible);
+        this._renderPane(s.all, HELP.allAxes);
         this._renderBox(s.rear, rearBlockView(state, seat));
+        this._renderPane(s.rear, HELP.rearBlock);
         this._renderBox(s.ret, returnIfMovedView(state, seat));
+        this._renderPane(s.ret, HELP.returnIfMoved[seat]);
+    }
+
+    /* A status row's text: its short label and short word at half width, its long label and long status at full width. */
+    _renderStatusRow(name, label, view) {
+        this._renderText(name, this._half ? withStatus(label, view.short)
+            : withStatus(LONG_LABELS[label] || label, view.status));
+    }
+
+    /* A row's pane text (half width only). */
+    _renderPane(name, text) {
+        if (!this._half) {
+            return;
+        }
+        const pane = this._components[paneOf(name)];
+        this._write(`${paneOf(name)}:text`, text, (v) => pane.setValue(0, 'Description', v, 'Text'));
     }
 
     /* The drop-down has no setEnabled in the oap-sdk, only the property;
@@ -410,8 +460,11 @@ class AutomationsApp extends OnlineApp {
         this._write(`${name}:checked`, view.checked, (v) => box.setValue(0, 'eParam_RowSelected', v, 'Bool'));
     }
 
-    /* A line under a row (a label): its text, and whether it shows. */
+    /* A line under a row (a label), full width only: its text, and whether it shows. */
     _renderLine(name, text, visible) {
+        if (this._half) {
+            return;
+        }
         const line = this._components[name];
         this._write(`${name}:text`, text, (v) => line.setValue(0, 'Text', v, 'Text'));
         this._renderVisible(name, visible);

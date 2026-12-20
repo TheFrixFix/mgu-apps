@@ -27,6 +27,10 @@
           "type": "checkBox",
           "name": "autoMaster",
           "properties": {
+            "Preview": {
+              "value": 16,
+              "type": "UInt"
+            },
             "Visible": {
               "value": 1,
               "type": "UInt"
@@ -79,6 +83,10 @@
           "type": "button",
           "name": "autoDriverSeat",
           "properties": {
+            "Preview": {
+              "value": 2,
+              "type": "UInt"
+            },
             "Visible": {
               "value": 1,
               "type": "UInt"
@@ -101,6 +109,10 @@
           "type": "button",
           "name": "autoPassengerSeat",
           "properties": {
+            "Preview": {
+              "value": 3,
+              "type": "UInt"
+            },
             "Visible": {
               "value": 1,
               "type": "UInt"
@@ -123,6 +135,10 @@
           "type": "button",
           "name": "autoWheel",
           "properties": {
+            "Preview": {
+              "value": 4,
+              "type": "UInt"
+            },
             "Visible": {
               "value": 1,
               "type": "UInt"
@@ -140,7 +156,8 @@
               }
             }
           ]
-        }
+        },
+        "16": { "type": "preview", "name": "autoMasterPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] }
       }
     },
     "2": {
@@ -197,6 +214,10 @@
           "type": "checkBox",
           "name": "autoEeOn",
           "properties": {
+            "Preview": {
+              "value": 40,
+              "type": "UInt"
+            },
             "Visible": {
               "value": 1,
               "type": "UInt"
@@ -227,6 +248,10 @@
           "type": "dropDownMenu",
           "name": "autoEeMode",
           "properties": {
+            "Preview": {
+              "value": 41,
+              "type": "UInt"
+            },
             "Visible": {
               "value": 1,
               "type": "UInt"
@@ -242,7 +267,7 @@
           },
           "cells": {
             "HeaderText": {
-              "value": "Exit position",
+              "value": "Exit position:",
               "type": "Text"
             },
             "SelectedItem": {
@@ -269,6 +294,10 @@
           "type": "button",
           "name": "autoEeSave",
           "properties": {
+            "Preview": {
+              "value": 42,
+              "type": "UInt"
+            },
             "Visible": {
               "value": 1,
               "type": "UInt"
@@ -285,7 +314,7 @@
           "rows": [
             {
               "Text": {
-                "value": "Save current position as exit position",
+                "value": "Save as exit position",
                 "type": "Text"
               }
             }
@@ -317,6 +346,10 @@
           "type": "checkBox",
           "name": "autoEeAllAxes",
           "properties": {
+            "Preview": {
+              "value": 43,
+              "type": "UInt"
+            },
             "Visible": {
               "value": 1,
               "type": "UInt"
@@ -347,6 +380,10 @@
           "type": "dropDownMenu",
           "name": "autoEeMoveBack",
           "properties": {
+            "Preview": {
+              "value": 44,
+              "type": "UInt"
+            },
             "Visible": {
               "value": 1,
               "type": "UInt"
@@ -362,7 +399,7 @@
           },
           "cells": {
             "HeaderText": {
-              "value": "Seat moves back",
+              "value": "Auto move distance:",
               "type": "Text"
             },
             "SelectedItem": {
@@ -395,6 +432,10 @@
           "type": "checkBox",
           "name": "autoEeRearBlock",
           "properties": {
+            "Preview": {
+              "value": 45,
+              "type": "UInt"
+            },
             "Visible": {
               "value": 1,
               "type": "UInt"
@@ -411,7 +452,7 @@
           "rows": [
             {
               "Text": {
-                "value": "Disabled with rear passengers",
+                "value": "Not with rear passengers",
                 "type": "Text"
               },
               "eParam_RowSelected": {
@@ -425,6 +466,10 @@
           "type": "checkBox",
           "name": "autoEeReturnIfMoved",
           "properties": {
+            "Preview": {
+              "value": 46,
+              "type": "UInt"
+            },
             "Visible": {
               "value": 1,
               "type": "UInt"
@@ -441,7 +486,7 @@
           "rows": [
             {
               "Text": {
-                "value": "Return even if the seat was moved",
+                "value": "Return even if moved",
                 "type": "Text"
               },
               "eParam_RowSelected": {
@@ -450,7 +495,14 @@
               }
             }
           ]
-        }
+        },
+        "40": { "type": "preview", "name": "autoEeOnPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
+        "41": { "type": "preview", "name": "autoEeModePane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
+        "42": { "type": "preview", "name": "autoEeSavePane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
+        "43": { "type": "preview", "name": "autoEeAllAxesPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
+        "44": { "type": "preview", "name": "autoEeMoveBackPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
+        "45": { "type": "preview", "name": "autoEeRearBlockPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
+        "46": { "type": "preview", "name": "autoEeReturnIfMovedPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] }
       }
     },
     "3": {
@@ -507,6 +559,10 @@
           "type": "checkBox",
           "name": "autoEePassenger",
           "properties": {
+            "Preview": {
+              "value": 60,
+              "type": "UInt"
+            },
             "Visible": {
               "value": 1,
               "type": "UInt"
@@ -537,6 +593,10 @@
           "type": "dropDownMenu",
           "name": "autoEePassengerMode",
           "properties": {
+            "Preview": {
+              "value": 61,
+              "type": "UInt"
+            },
             "Visible": {
               "value": 1,
               "type": "UInt"
@@ -552,7 +612,7 @@
           },
           "cells": {
             "HeaderText": {
-              "value": "Exit position",
+              "value": "Exit position:",
               "type": "Text"
             },
             "SelectedItem": {
@@ -579,6 +639,10 @@
           "type": "button",
           "name": "autoEePassengerSave",
           "properties": {
+            "Preview": {
+              "value": 62,
+              "type": "UInt"
+            },
             "Visible": {
               "value": 1,
               "type": "UInt"
@@ -595,7 +659,7 @@
           "rows": [
             {
               "Text": {
-                "value": "Save current position as exit position",
+                "value": "Save as exit position",
                 "type": "Text"
               }
             }
@@ -627,6 +691,10 @@
           "type": "checkBox",
           "name": "autoEePassengerAllAxes",
           "properties": {
+            "Preview": {
+              "value": 63,
+              "type": "UInt"
+            },
             "Visible": {
               "value": 1,
               "type": "UInt"
@@ -657,6 +725,10 @@
           "type": "dropDownMenu",
           "name": "autoEePassengerBack",
           "properties": {
+            "Preview": {
+              "value": 64,
+              "type": "UInt"
+            },
             "Visible": {
               "value": 1,
               "type": "UInt"
@@ -672,7 +744,7 @@
           },
           "cells": {
             "HeaderText": {
-              "value": "Seat moves back",
+              "value": "Auto move distance:",
               "type": "Text"
             },
             "SelectedItem": {
@@ -705,6 +777,10 @@
           "type": "checkBox",
           "name": "autoEePassengerRearBlock",
           "properties": {
+            "Preview": {
+              "value": 65,
+              "type": "UInt"
+            },
             "Visible": {
               "value": 1,
               "type": "UInt"
@@ -721,7 +797,7 @@
           "rows": [
             {
               "Text": {
-                "value": "Disabled with rear passengers",
+                "value": "Not with rear passengers",
                 "type": "Text"
               },
               "eParam_RowSelected": {
@@ -735,6 +811,10 @@
           "type": "checkBox",
           "name": "autoEePassengerReturnIfMoved",
           "properties": {
+            "Preview": {
+              "value": 66,
+              "type": "UInt"
+            },
             "Visible": {
               "value": 1,
               "type": "UInt"
@@ -751,7 +831,7 @@
           "rows": [
             {
               "Text": {
-                "value": "Return even if the seat was moved",
+                "value": "Return even if moved",
                 "type": "Text"
               },
               "eParam_RowSelected": {
@@ -760,7 +840,14 @@
               }
             }
           ]
-        }
+        },
+        "60": { "type": "preview", "name": "autoEePassengerPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
+        "61": { "type": "preview", "name": "autoEePassengerModePane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
+        "62": { "type": "preview", "name": "autoEePassengerSavePane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
+        "63": { "type": "preview", "name": "autoEePassengerAllAxesPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
+        "64": { "type": "preview", "name": "autoEePassengerBackPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
+        "65": { "type": "preview", "name": "autoEePassengerRearBlockPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
+        "66": { "type": "preview", "name": "autoEePassengerReturnIfMovedPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] }
       }
     },
     "4": {
@@ -807,7 +894,7 @@
           "rows": [
             {
               "Text": {
-                "value": "Roller",
+                "value": "Roller remap",
                 "type": "Text"
               }
             }
@@ -817,6 +904,10 @@
           "type": "checkBox",
           "name": "autoRoller",
           "properties": {
+            "Preview": {
+              "value": 74,
+              "type": "UInt"
+            },
             "Visible": {
               "value": 1,
               "type": "UInt"
@@ -833,7 +924,7 @@
           "rows": [
             {
               "Text": {
-                "value": "Roller controls volume",
+                "value": "Roller for volume",
                 "type": "Text"
               },
               "eParam_RowSelected": {
@@ -847,6 +938,10 @@
           "type": "dropDownMenu",
           "name": "autoRollerAccel",
           "properties": {
+            "Preview": {
+              "value": 75,
+              "type": "UInt"
+            },
             "Visible": {
               "value": 1,
               "type": "UInt"
@@ -862,7 +957,7 @@
           },
           "cells": {
             "HeaderText": {
-              "value": "Volume acceleration",
+              "value": "Volume acceleration:",
               "type": "Text"
             },
             "SelectedItem": {
@@ -890,7 +985,9 @@
               }
             }
           ]
-        }
+        },
+        "74": { "type": "preview", "name": "autoRollerPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
+        "75": { "type": "preview", "name": "autoRollerAccelPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] }
       }
     }
   }

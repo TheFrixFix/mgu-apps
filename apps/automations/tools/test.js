@@ -2,8 +2,10 @@
 'use strict';
 /**
  * Runs the app's modules against the fake SDK (built from the shipped
- * uiDescription.json) and a fake backend socket. Run on the car's Node 8.16.2
- * from the repo root:
+ * uiDescription.json) and a fake backend socket, once per layout: the
+ * shipped half-width description, then (in a second process, --layout full)
+ * the full-width one tools/layout.js derives from it. Run on the car's
+ * Node 8.16.2 from the repo root:
  *
  *   node scripts/test-all.js --only app
  */
@@ -12,12 +14,58 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const Module = require('module');
+const { spawnSync } = require('child_process');
 const { FakeBackend, fakeSdk } = require('./fakes.js');
+const layout = require('./layout.js');
 
 const HERE = path.join(__dirname, '..');
 const PKG = path.join(HERE, 'package');
-const UI = JSON.parse(fs.readFileSync(path.join(PKG, 'rhmiData/uiDescriptions/ID7/uiDescription.json'), 'utf8'));
-const XML = fs.readFileSync(path.join(PKG, 'rhmiData/uiDescriptions/ID7/application.xml'), 'utf8');
+const LAYOUT = process.argv.indexOf('--layout') >= 0 ? process.argv[process.argv.indexOf('--layout') + 1] : 'half';
+const HALF = LAYOUT === 'half';
+const { ui: UI, xml: XML } = layout.read(LAYOUT);
+
+/* Each row's help and the live texts, as the pane shows them at half width; a line starting "• " is a bullet. */
+const HELP = {
+    master: 'Turns all automations on or off. Settings are kept.',
+    mode: '• Fixed: moves to your saved exit position.\n• Automatic: slides back by the configured distance.',
+    save: 'Saves the current seat position as the exit position. Only used with Fixed.',
+    allAxes: 'Saves the backrest and seat angles in addition to fore-aft and height.',
+    moveBack: 'How far the seat slides back with Automatic.',
+    rearBlock: 'When on, easy exit isn\'t triggered while a rear passenger is detected.',
+    retDriver: '• On: the seat returns even if it was moved while in exit position.\n' +
+        '• Off: the seat doesn\'t return if it was moved while in exit position.\n• A profile change cancels it.',
+    retPassenger: '• On: the seat returns even if it was moved while in exit position.\n' +
+        '• Off: the seat doesn\'t return if it was moved while in exit position.',
+    roller: 'Remaps the roller on the right side of the steering wheel to change the volume instead of scrolling lists.\n' +
+        'Needs a head-unit restart: hold the volume knob for 30 s after enabling.',
+    accel: '• Off: one step per click.\n• Low, Medium: fast turns take bigger steps.'
+};
+/* The live texts above the help, "! " where they are bad. */
+const NO_SERVICE_PANE = '! The Automations service isn\'t running. Install it from the Store, then restart.';
+const MASTER_OFF_PANE = 'Automations are off.';
+const LIVE = {
+    newer: '! Needs a newer Automations service.',
+    untick: 'Tick to enable easy exit on this seat.',
+    readyDriver: '• Moves back when you switch off.\n• Returns when you buckle up or switch on.',
+    readyPassenger: '• Moves back when the passenger unbuckles at a standstill.\n• Returns when they buckle up with the door shut.',
+    exiting: 'The seat switch stops it.',
+    returning: 'The seat switch or opening the door stops it.',
+    error: '! The service reported an error. A head-unit restart may help.',
+    blocked: '! Rear passenger detected. Untick "Not with rear passengers" to move anyway.',
+    rearDriver: 'Stopped: a rear passenger was detected. Returns when you buckle up or switch on.',
+    rearPassenger: 'Stopped: a rear passenger was detected. Returns when the passenger buckles up.',
+    standstill: 'Returns at the next standstill.',
+    door: 'Returns when the door shuts.',
+    buckle: 'Unbuckle and buckle again to return.',
+    fault: '! The seat failed to move three times. Clears at the next switch-on.',
+    comfort: '! IterioDev Comfort\'s easy exit (Seats app) is on. Switch it off there.',
+    noHook: '! Restart the head unit to start the roller remap.',
+    rollerError: '! The roller helper failed. A head-unit restart may help.',
+    masterOn: 'The roller remap starts after the next head-unit restart.',
+    nothingSaved: 'Nothing saved yet: save a position to use Fixed.'
+};
+/* a pane's text: the live text above the help */
+const pane = (liveText, help) => [liveText, help].filter(Boolean).join('\n');
 const APPDESC = JSON.parse(fs.readFileSync(path.join(PKG, 'rhmiData/application.json'), 'utf8'));
 const MANIFEST = JSON.parse(fs.readFileSync(path.join(HERE, 'mgu-app.json'), 'utf8'));
 const SOCK = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'auto-')), 'ctl.sock');
@@ -72,7 +120,13 @@ function staticChecks() {
     assert.deepStrictEqual(ids.slice().sort(), all.slice().sort(), 'xml and uiDescription agree');
     assert.deepStrictEqual(Object.keys(UI.containers).map((k) => UI.containers[k].name), ['ST_OnlineApps_Automations',
         'ST_OnlineApps_AutomationsDriver', 'ST_OnlineApps_AutomationsPassenger', 'ST_OnlineApps_AutomationsWheel'], 'four pages, no Easy exit page');
-    const rowsOf = (name) => { const p = pageOf(name); return Object.keys(p.desc.components).map((id) => rowLine(p.desc, id)); };
+    const rowsOf = (name) => {
+        const p = pageOf(name);
+        return Object.keys(p.desc.components).filter((id) => p.desc.components[id].type !== 'preview').map((id) => rowLine(p.desc, id));
+    };
+    /* half width: a drop-down's value under its "Name:"; full width: beside its name */
+    const ddWidget = HALF ? 'LT_DropDownMenu_2Row' : 'LT_DropDownMenu_1Row_2Col3070';
+    const colon = HALF ? ':' : '';
     assert.deepStrictEqual(rowsOf('ST_OnlineApps_Automations'), [
         'title SID_AUTO_TITLE',
         'autoMaster LT_CheckBox_1Row 1/3 Automations on unticked',
@@ -84,13 +138,13 @@ function staticChecks() {
     const seatRows = (n) => [
         `${n.head} LT_Label_Header_1Row 1/0 Easy exit`,
         `${n.on} LT_CheckBox_1Row 1/3 Easy exit unticked`,
-        `${n.mode} LT_DropDownMenu_1Row_2Col3070 1/3 Exit position: Fixed/Automatic`,
-        `${n.save} LT_Button_1Row 1/3 Save current position as exit position`,
+        `${n.mode} ${ddWidget} 1/3 Exit position${colon}: Fixed/Automatic`,
+        `${n.save} LT_Button_1Row 1/3 ${HALF ? 'Save as exit position' : 'Save current position as exit position'}`,
         `${n.saved} LT_Label_1Row 0/0 `,
         `${n.all} LT_CheckBox_1Row 1/3 Save all axes unticked`,
-        `${n.back} LT_DropDownMenu_1Row_2Col3070 1/3 Seat moves back: A little/Medium/Max`,
-        `${n.rear} LT_CheckBox_1Row 1/3 Disabled with rear passengers ticked`,
-        `${n.ret} LT_CheckBox_1Row 1/3 Return even if the seat was moved ticked`
+        `${n.back} ${ddWidget} 1/3 Auto move distance${colon}: A little/Medium/Max`,
+        `${n.rear} LT_CheckBox_1Row 1/3 ${HALF ? 'Not with rear passengers' : 'Disabled with rear passengers'} ticked`,
+        `${n.ret} LT_CheckBox_1Row 1/3 ${HALF ? 'Return even if moved' : 'Return even if the seat was moved'} ticked`
     ];
     assert.deepStrictEqual(rowsOf('ST_OnlineApps_AutomationsDriver'), ['title SID_AUTO_DRIVER_TITLE'].concat(seatRows({ head: 'autoEeHead',
         on: 'autoEeOn', mode: 'autoEeMode', save: 'autoEeSave', saved: 'autoEeSaved', all: 'autoEeAllAxes', back: 'autoEeMoveBack',
@@ -101,15 +155,18 @@ function staticChecks() {
         ret: 'autoEePassengerReturnIfMoved' })), 'the Passenger seat page: the same rows, its own');
     assert.deepStrictEqual(rowsOf('ST_OnlineApps_AutomationsWheel'), [
         'title SID_AUTO_WHEEL_TITLE',
-        'autoHeadRoller LT_Label_Header_1Row 1/0 Roller',
-        'autoRoller LT_CheckBox_1Row 1/3 Roller controls volume unticked',
-        'autoRollerAccel LT_DropDownMenu_1Row_2Col3070 1/3 Volume acceleration: Off/Low/Medium'
-    ], 'the Steering wheel page: the Roller header, the roller and its acceleration (items in ACCEL_LEVELS order, no High)');
+        'autoHeadRoller LT_Label_Header_1Row 1/0 Roller remap',
+        `autoRoller LT_CheckBox_1Row 1/3 ${HALF ? 'Roller for volume' : 'Roller controls volume'} unticked`,
+        `autoRollerAccel ${ddWidget} 1/3 Volume acceleration${colon}: Off/Low/Medium`
+    ], 'the Steering wheel page: the Roller remap header, the roller and its acceleration (items in ACCEL_LEVELS order, no High)');
+    const stateWidget = HALF ? 'LT_State_Regular_ContentHidden' : 'LT_State_Wide';
+    assert(new RegExp(`<container id="1" type="state" widget="${stateWidget}">`).test(XML), `the main page is ${stateWidget}`);
     ['ST_OnlineApps_AutomationsDriver', 'ST_OnlineApps_AutomationsPassenger', 'ST_OnlineApps_AutomationsWheel'].forEach((name) => {
         const p = pageOf(name);
         assert.strictEqual(p.desc.properties.ParentState.value, 1, `${name}: a child of the main page`);
-        assert(new RegExp(`<container id="${p.id}" type="state" widget="LT_State_Wide">\\s*<property id="9" value="1"\\/>`).test(XML), `${name}: its parent in the layout too`);
+        assert(new RegExp(`<container id="${p.id}" type="state" widget="${stateWidget}">\\s*<property id="9" value="1"\\/>`).test(XML), `${name}: ${stateWidget}, its parent in the layout too`);
     });
+    paneChecks();
     Object.keys(UI.containers).forEach((k) => Object.keys(UI.containers[k].components).forEach((id) => {
         const c = UI.containers[k].components[id];
         if (c.type === 'checkBox' || c.type === 'dropDownMenu') assert.strictEqual(c.properties.Enabled.value, 0, `${c.name}: greyed until a state`);
@@ -131,9 +188,72 @@ function staticChecks() {
     assert.strictEqual(pkg.name, MANIFEST.id);
     assert.strictEqual(pkg.version, MANIFEST.version);
     manifestChecks(pkg);
-    ok('UI description: the main page (Automations on, its hidden restart line, Driver seat, Passenger seat, Steering wheel); ' +
-        'the two seat pages (Easy exit header and every row of that seat, each its own) and the Steering wheel page (Roller header), ' +
+    ok(`UI description (${HALF ? 'half width: short labels, a drop-down\'s value under its "Name:"' : 'full width: long labels'}): ` +
+        'the main page (Automations on, its hidden restart line, Driver seat, Passenger seat, Steering wheel); ' +
+        'the two seat pages (Easy exit header and every row of that seat, each its own) and the Steering wheel page (Roller remap header), ' +
         'each a child of the main page; entry point "Automations" with icon');
+}
+
+/* Half width: each focusable row names its own one-text preview (property 4, "<row>Pane") in its page's pane, but
+ * the main page's entry rows, which name the page they open (the HMI's state preview: a child of the row's page);
+ * headers and hidden lines name none. Full width: no pane and no preview anywhere. */
+const ENTRY_PAGES = { autoDriverSeat: 'ST_OnlineApps_AutomationsDriver', autoPassengerSeat: 'ST_OnlineApps_AutomationsPassenger',
+    autoWheel: 'ST_OnlineApps_AutomationsWheel' };
+function paneChecks() {
+    const groups = XML.match(/<layoutGroup id="\d+" name="ContentPreview">/g) || [];
+    if (!HALF) {
+        assert.strictEqual(groups.length, 0, 'full width: no pane');
+        assert(!/<property id="4" /.test(XML), 'full width: no row names a preview');
+        Object.keys(UI.containers).forEach((k) => Object.keys(UI.containers[k].components).forEach((id) => {
+            const c = UI.containers[k].components[id];
+            assert(c.type !== 'preview' && !(c.properties && c.properties.Preview), `full width: ${c.name} has no preview`);
+        }));
+        ok('full width: no pane, no preview, no row names one');
+        return;
+    }
+    assert.strictEqual(groups.length, 4, 'a pane on each of the four pages');
+    let rows = 0;
+    let entries = 0;
+    Object.keys(UI.containers).forEach((k) => {
+        const comps = UI.containers[k].components;
+        const body = new RegExp(`<container id="${k}" [^>]*>([\\s\\S]*?)</container>`).exec(XML)[1];
+        const paneIds = (/<layoutGroup id="\d+" name="ContentPreview">([\s\S]*?)<\/layoutGroup>/.exec(body)[1]
+            .match(/<component id="\d+" type="preview" widget="LT_PreviewTable_1Text"\/>/g) || []).map((s) => s.match(/\d+/)[0]);
+        const named = [];
+        Object.keys(comps).forEach((id) => {
+            const c = comps[id];
+            const focus = c.properties && c.properties.Focusable && c.properties.Focusable.value;
+            const prev = c.properties && c.properties.Preview && c.properties.Preview.value;
+            if (c.type === 'preview' || c.type === 'title') return;
+            if (!focus) {
+                assert(!prev, `${c.name}: takes no focus, so names no preview`);
+                return;
+            }
+            if (ENTRY_PAGES[c.name]) {
+                const sub = UI.containers[String(prev)];
+                assert(sub && sub.name === ENTRY_PAGES[c.name], `${c.name}: names the page it opens, ${ENTRY_PAGES[c.name]}`);
+                assert(new RegExp(`<container id="${prev}" [^>]*>\\s*<property id="9" value="${k}"\\/>`).test(XML),
+                    `${sub.name}: a child of ${UI.containers[k].name}, as a state preview needs`);
+                assert(new RegExp(`<component id="${id}" [^>]*>(?:(?!</component>)[\\s\\S])*<property id="4" value="${prev}"\\/>`).test(body),
+                    `${c.name}: property 4 in the layout too`);
+                assert(!Object.keys(comps).some((i) => comps[i].name === `${c.name}Pane`), `${c.name}: no preview of its own`);
+                entries++;
+                return;
+            }
+            const p = comps[String(prev)];
+            assert(p && p.type === 'preview' && p.name === `${c.name}Pane`, `${c.name}: names its own preview ${c.name}Pane in its page`);
+            assert(new RegExp(`<component id="${id}" [^>]*>(?:(?!</component>)[\\s\\S])*<property id="4" value="${prev}"\\/>`).test(body),
+                `${c.name}: property 4 in the layout too`);
+            assert.deepStrictEqual(p.rows.map((r) => Object.keys(r)), [['Description']], `${p.name}: one text`);
+            named.push(String(prev));
+            rows++;
+        });
+        assert.deepStrictEqual(named.slice().sort(), paneIds.slice().sort(), `${UI.containers[k].name}: one preview per focusable row, all in its pane`);
+    });
+    assert.strictEqual(entries, 3, 'the three entry rows');
+    ok(`half width: each page is LT_State_Regular_ContentHidden with a pane; each of the ${rows} focusable rows names its own ` +
+        'one-text preview (property 4), and each entry row the page it opens (a child of the main page) and no preview of its own; ' +
+        'headers and hidden lines name none');
 }
 
 /* OnlineApp.start() (oap-sdk 4.20.2, the unit's donor) builds these proxies
@@ -308,6 +428,8 @@ function sdkNameCheck(sdk) {
 
 async function main() {
     staticChecks();
+    if (HALF) helpLineChecks(35, 6);
+    else stageChecks();
     const sdk = fakeSdk(UI, APPDESC);
     const load = Module._load;
     Module._load = function (request, parent, isMain) {
@@ -319,8 +441,24 @@ async function main() {
     sdkNameCheck(sdk);
     require(path.join(HERE, MANIFEST.modules[0]));
     const roller = sdk.byName.autoRoller;
-    /* full width: the roller's status is in its own row, after a "·" */
-    const rollerSays = (s) => roller.text() === (s ? `Roller controls volume · ${s}` : 'Roller controls volume');
+    const paneText = (name) => sdk.byName[`${name}Pane`].description();
+    const row = (label, s) => (s ? `${label} · ${s}` : label);
+    /* A status row after its "·": the long status at full width; at half width the short word, and its pane's live text
+     * (the help follows it, the roller's and the master's fixed, the seat's "Easy exit" none). */
+    const rollerSays = (long, short, live) => (HALF ? roller.text() === row('Roller for volume', short) &&
+        paneText('autoRoller') === pane(live, HELP.roller) : roller.text() === row('Roller controls volume', long));
+    const eeSays = (box, long, short, live) => (HALF ? box.text() === row('Easy exit', short) && paneText(box.name) === (live || '')
+        : box.text() === row('Easy exit', long));
+    /* "Automations on": the line under it at full width, its pane at half width (the line stays hidden) */
+    const mstatus = sdk.byName.autoMasterStatus;
+    const masterSays = (line, live) => (HALF ? !mstatus.visible && paneText('autoMaster') === pane(live, HELP.master)
+        : (line ? mstatus.visible && mstatus.text() === line : !mstatus.visible));
+    /* "Save current position as exit position": the line under it at full width, its pane at half width */
+    const savedSays = (save, saved, line, live) => (HALF ? !saved.visible && paneText(save.name) === pane(live, HELP.save)
+        : (line ? saved.visible && saved.text() === line : !saved.visible));
+    if (!HALF) {
+        assert(!sdk.byName.autoMasterPane && !sdk.byName.autoRollerPane, 'full width: no panes');
+    }
     await until('page set up', () => sdk.entryPoints[0].availability === 'ENABLED');
     assert.deepStrictEqual(sdk.rhmi.mapped, [[APPDESC.application.entryPoints[0].uuid, 'ST_OnlineApps_Automations']]);
     ok('entry point mapped to the page and ENABLED');
@@ -335,7 +473,7 @@ async function main() {
     ok('every page\'s rows and texts are sent to the HMI before the app writes to them');
 
     // 1. no backend -> greyed, status says so
-    await until('status in the row', () => rollerSays('Automations service not running'));
+    await until('status in the row', () => rollerSays('Automations service not running', 'No service', NO_SERVICE_PANE));
     assert.strictEqual(roller.enabled, false);
     assert.strictEqual(roller.checked(), false);
     const accel = sdk.byName.autoRollerAccel;
@@ -343,15 +481,29 @@ async function main() {
     roller.press();
     assert.strictEqual(roller.checked(), true, 'the HMI ticks it itself');
     await until('a press while greyed is written back', () => !roller.checked());
-    ok('no backend: checkbox greyed and unticked, "Roller controls volume · Automations service not running"');
-    ['autoEeOn', 'autoEePassenger'].forEach((n) => assert.strictEqual(sdk.byName[n].text(), 'Easy exit · Automations service not running', n));
+    ok(HALF ? 'no backend: checkbox greyed and unticked, "Roller for volume · No service", its pane says the service isn\'t running'
+        : 'no backend: checkbox greyed and unticked, "Roller controls volume · Automations service not running"');
+    ['autoEeOn', 'autoEePassenger'].forEach((n) => assert(eeSays(sdk.byName[n], 'Automations service not running', 'No service', NO_SERVICE_PANE),
+        `${n}: ${sdk.byName[n].text()}`));
     ['autoEeOn', 'autoEeMode', 'autoEeSave', 'autoEeAllAxes', 'autoEeMoveBack', 'autoEeRearBlock', 'autoEeReturnIfMoved', 'autoEePassenger',
         'autoEePassengerMode', 'autoEePassengerSave', 'autoEePassengerAllAxes', 'autoEePassengerBack', 'autoEePassengerRearBlock',
         'autoEePassengerReturnIfMoved', 'autoMaster'].forEach((n) => assert.strictEqual(sdk.byName[n].enabled, false, `${n} greyed`));
-    const noServiceLine = sdk.byName.autoMasterStatus;
-    assert(noServiceLine.visible && noServiceLine.text() === 'Automations service not running', 'the line under "Automations on"');
-    ok('no backend: "Automations on" greyed with "Automations service not running" under it; both seat pages\' rows greyed, ' +
+    assert(masterSays('Automations service not running', NO_SERVICE_PANE), 'the line under "Automations on", or its pane');
+    ok(HALF ? 'no backend: "Automations on" greyed, its pane says the service isn\'t running above its help; both seat pages\' rows greyed, ' +
+        'each "Easy exit · No service" with the same live text'
+        : 'no backend: "Automations on" greyed with "Automations service not running" under it; both seat pages\' rows greyed, ' +
         'each "Easy exit · Automations service not running"');
+    if (HALF) {
+        const fixed = [['autoRollerAccel', HELP.accel], ['autoEeMode', HELP.mode], ['autoEeAllAxes', HELP.allAxes],
+            ['autoEeMoveBack', HELP.moveBack], ['autoEeRearBlock', HELP.rearBlock], ['autoEeReturnIfMoved', HELP.retDriver],
+            ['autoEePassengerMode', HELP.mode], ['autoEePassengerAllAxes', HELP.allAxes], ['autoEePassengerBack', HELP.moveBack],
+            ['autoEePassengerRearBlock', HELP.rearBlock], ['autoEePassengerReturnIfMoved', HELP.retPassenger], ['autoEeSave', HELP.save],
+            ['autoEePassengerSave', HELP.save]];
+        fixed.forEach(([n, help]) => assert.strictEqual(paneText(n), help, `${n}'s pane`));
+        Object.keys(ENTRY_PAGES).forEach((n) => assert(!sdk.byName[`${n}Pane`], `${n}: no text pane (it shows its page)`));
+        ok('half width: the drop-downs, checkboxes and save buttons show their help in their pane, the entry rows have none; ' +
+            'the passenger\'s "Return even if moved" its own');
+    }
 
     // 2. backend appears (the next retry connects) with enabled=true active
     const be = new FakeBackend(SOCK, { version: 1, rollerRemap: { enabled: true, status: 'active', detail: '' } });
@@ -359,8 +511,9 @@ async function main() {
     const t0 = Date.now();
     await until('connected and ticked', () => roller.enabled && roller.checked());
     const dt = Date.now() - t0;
-    assert(rollerSays(''), roller.text());
-    ok(`backend started later: connected after ${dt} ms (retry every ${RECONNECT_MS} ms here, 2 s on the car), checkbox enabled and ticked, no status in the row`);
+    await until('active shown', () => rollerSays('', 'On', null));
+    ok(`backend started later: connected after ${dt} ms (retry every ${RECONNECT_MS} ms here, 2 s on the car), checkbox enabled and ticked, ` +
+        (HALF ? '"Roller for volume · On", its pane only its help' : 'no status in the row'));
 
     // 3. toggle -> correct set line
     await pastDedupe();
@@ -374,24 +527,25 @@ async function main() {
     roller.press();
     await until('second set', () => be.received.filter((l) => /"cmd":"set"/.test(l)).length === 2);
     assert.strictEqual(JSON.parse(be.received.filter((l) => /"cmd":"set"/.test(l))[1]).enabled, true);
-    await until('ticked, starting', () => roller.checked() && rollerSays('Starting…'));
+    await until('ticked, starting', () => roller.checked() && rollerSays('Starting…', 'Starting…', null));
     ok('toggle again sends enabled:true; state starting -> ticked, "Starting…"');
 
-    // 4. each status -> its text
+    // 4. each status -> its text: [state, ticked, long status, short word, the pane's live text]
     const cases = [
-        [{ enabled: false, status: 'off' }, false, null],
-        [{ enabled: true, status: 'starting' }, true, 'Starting…'],
-        [{ enabled: true, status: 'active' }, true, null],
-        [{ enabled: true, status: 'no-hook' }, true, 'Needs a head-unit restart'],
-        [{ enabled: true, status: 'error', detail: 'helper exited 1' }, true, 'Not working']
+        [{ enabled: false, status: 'off' }, false, '', '', null],
+        [{ enabled: true, status: 'starting' }, true, 'Starting…', 'Starting…', null],
+        [{ enabled: true, status: 'active' }, true, '', 'On', null],
+        [{ enabled: true, status: 'no-hook' }, true, 'Needs a head-unit restart', 'Restart', LIVE.noHook],
+        [{ enabled: true, status: 'error', detail: 'helper exited 1' }, true, 'Not working', 'Not working', LIVE.rollerError]
     ];
-    for (const [st, checked, text] of cases) {
+    for (const [st, checked, long, short, live] of cases) {
         be.push(st);
-        await until(`status ${st.status}`, () => roller.checked() === checked &&
-            rollerSays(text || ''));
+        await until(`status ${st.status}`, () => roller.checked() === checked && rollerSays(long, short, live));
         assert.strictEqual(roller.enabled, true);
     }
-    ok('statuses in the row: off unticked, starting "· Starting…", active none, no-hook "· Needs a head-unit restart", error "· Not working"');
+    ok(HALF ? 'statuses in the row: off unticked and no word, starting "· Starting…", active "· On", no-hook "· Restart", ' +
+        'error "· Not working"; no-hook and error say what to do in the pane, marked bad'
+        : 'statuses in the row: off unticked, starting "· Starting…", active none, no-hook "· Needs a head-unit restart", error "· Not working"');
 
     // 5. a pushed state overrides a tick the HMI flipped itself, refused set keeps state
     be.push({ enabled: true, status: 'active' });
@@ -404,11 +558,11 @@ async function main() {
     // 6. backend restart -> greyed, then reconnect
     be.state.rollerRemap = { enabled: true, status: 'active', detail: '' };
     await be.close();
-    await until('greyed after close', () => !roller.enabled && rollerSays('Automations service not running'));
+    await until('greyed after close', () => !roller.enabled && rollerSays('Automations service not running', 'No service', NO_SERVICE_PANE));
     ok('backend gone: greyed again, never shown as off');
     const be2 = new FakeBackend(SOCK, { version: 1, rollerRemap: { enabled: true, status: 'no-hook', detail: '' } });
     await be2.listen();
-    await until('reconnected', () => roller.enabled && roller.checked() && rollerSays('Needs a head-unit restart'));
+    await until('reconnected', () => roller.enabled && roller.checked() && rollerSays('Needs a head-unit restart', 'Restart', LIVE.noHook));
     ok('backend restart: reconnected at the next retry, shows the new state');
 
     // 7. bad lines are ignored, page visible sends get
@@ -449,18 +603,18 @@ async function main() {
 
     // 8. master switch
     const master = sdk.byName.autoMaster;
-    const mstatus = sdk.byName.autoMasterStatus;
     be2.push({ enabled: true, status: 'active' }, { enabled: true, hookLoaded: true, restartNeeded: false });
-    await until('master on, no restart line', () => master.enabled && master.checked() && !mstatus.visible && rollerSays(''));
-    ok('master on and hook loaded: "Automations on" ticked, no restart line');
+    await until('master on, no restart line', () => master.enabled && master.checked() && masterSays('', null) && rollerSays('', 'On', null));
+    ok(`master on and hook loaded: "Automations on" ticked, ${HALF ? 'its pane only its help' : 'no restart line'}`);
     await pastDedupe();
     master.press();
     await until('master set', () => be2.received.some((l) => /"feature":"master"/.test(l)));
     const mset = JSON.parse(be2.received.filter((l) => /"feature":"master"/.test(l))[0]);
     assert.deepStrictEqual([mset.cmd, mset.feature, mset.enabled], ['set', 'master', false]);
-    await until('master off view', () => !master.checked() && !mstatus.visible &&
-        !roller.enabled && roller.checked() && rollerSays('Automations are off'));
-    ok(`master toggle sends ${JSON.stringify(mset)}; off + hook loaded: no restart line (the hook passes everything on); roller greyed, keeps its tick, "Automations are off"`);
+    await until('master off view', () => !master.checked() && masterSays('', null) &&
+        !roller.enabled && roller.checked() && rollerSays('Automations are off', 'Off', MASTER_OFF_PANE));
+    ok(`master toggle sends ${JSON.stringify(mset)}; off + hook loaded: no restart text (the hook passes everything on); roller greyed, keeps its tick, ` +
+        (HALF ? '"Roller for volume · Off", "Automations are off." in its pane' : '"Automations are off"'));
     const nSet = be2.received.filter((l) => /"feature":"rollerRemap"/.test(l)).length;
     await pastDedupe();
     roller.press();
@@ -476,14 +630,22 @@ async function main() {
     assert.strictEqual(be2.received.filter((l) => /"acceleration"/.test(l)).length, nAccel, 'no acceleration set while master off');
     ok('master off: the drop-down is greyed; an item picked anyway sends nothing and the kept level is written back');
     be2.push({ status: 'master-off' }, { enabled: false, hookLoaded: false, restartNeeded: false });
-    await until('fully off', () => !mstatus.visible && !roller.enabled && rollerSays('Automations are off'));
-    ok('master off after restart (hook not loaded): no restart line');
+    await until('fully off', () => masterSays('', null) && !roller.enabled && rollerSays('Automations are off', 'Off', MASTER_OFF_PANE));
+    ok('master off after restart (hook not loaded): no restart text');
+    be2.push({ status: 'master-off' }, { enabled: false, hookLoaded: true, restartNeeded: true });
+    await until('master off, still loaded', () => masterSays('Fully off after the next head-unit restart',
+        'The roller remap stops fully after the next head-unit restart.'));
+    ok(HALF ? 'master off, hook still loaded until a restart: the pane says the roller remap stops fully after the next head-unit restart'
+        : 'master off, hook still loaded until a restart: "Fully off after the next head-unit restart"');
+    be2.push({ status: 'master-off' }, { enabled: false, hookLoaded: false, restartNeeded: false });
+    await until('fully off again', () => masterSays('', null));
     await pastDedupe();
     master.press();
-    await until('master on, needs restart', () => master.checked() && mstatus.visible &&
-        mstatus.text() === 'Takes effect after the next head-unit restart' && roller.enabled &&
-        rollerSays('Needs a head-unit restart'));
-    ok('master on, hook not loaded: "Takes effect after the next head-unit restart"; roller enabled again');
+    await until('master on, needs restart', () => master.checked() &&
+        masterSays('Takes effect after the next head-unit restart', LIVE.masterOn) && roller.enabled &&
+        rollerSays('Needs a head-unit restart', 'Restart', LIVE.noHook));
+    ok(HALF ? 'master on, hook not loaded: the pane says the roller remap starts after the next head-unit restart; roller enabled again, "· Restart"'
+        : 'master on, hook not loaded: "Takes effect after the next head-unit restart"; roller enabled again');
     be2.push({ status: 'master-off' }, { enabled: false, hookLoaded: false, restartNeeded: false });
     await until('off again', () => !roller.enabled);
     be2.clients.forEach((s) => s.write(JSON.stringify({ cmd: 'x' }) + '\n'));
@@ -520,46 +682,58 @@ async function main() {
 
     // 10b. the Driver seat page: "Easy exit" and its status in the row
     const eeOn = sdk.byName.autoEeOn;
-    /* full width: the seat's status is in its "Easy exit" row, after a "·" */
-    const eeSays = (box, s) => box.text() === (s ? `Easy exit · ${s}` : 'Easy exit');
     be2.push({ enabled: true, status: 'active' }, { enabled: true, hookLoaded: true, restartNeeded: false });
     await until('older backend: easy exit greyed', () => master.checked() && !eeOn.enabled &&
-        eeSays(eeOn, 'Needs a newer Automations service'));
-    ok('a backend without easyExit (older): the driver\'s "Easy exit" greyed, "Easy exit · Needs a newer Automations service"');
+        eeSays(eeOn, 'Needs a newer Automations service', '', LIVE.newer));
+    ok(HALF ? 'a backend without easyExit (older): the driver\'s "Easy exit" greyed, no word in the row, its pane says it needs a newer service'
+        : 'a backend without easyExit (older): the driver\'s "Easy exit" greyed, "Easy exit · Needs a newer Automations service"');
     be2.pushFeature('easyExit', { enabled: false, status: 'off', detail: '' });
-    await until('easy exit off', () => eeOn.enabled && !eeOn.checked() && eeSays(eeOn, ''));
+    await until('easy exit off', () => eeOn.enabled && !eeOn.checked() && eeSays(eeOn, '', 'Off', LIVE.untick));
     await pastDedupe();
     eeOn.press();
     await until('easyExit set', () => be2.received.some((l) => /"feature":"easyExit"/.test(l)));
     const eset = JSON.parse(be2.received.filter((l) => /"feature":"easyExit"/.test(l))[0]);
     assert.deepStrictEqual([eset.cmd, eset.feature, eset.enabled, typeof eset.id], ['set', 'easyExit', true, 'number']);
-    await until('starting', () => eeOn.checked() && eeSays(eeOn, 'Starting…'));
-    ok(`the driver's "Easy exit" sends ${JSON.stringify(eset)}; the pushed state ticks it, "Easy exit · Starting…"`);
-    const eeCases = [['ready', 'Ready'], ['exiting', 'Moving out'], ['out', 'Out'], ['returning', 'Returning'], ['error', 'Not working'],
-        ['blocked', 'Blocked: rear passenger', 'rear passenger'], ['out', 'Out, stopped: rear passenger', 'rear passenger'],
-        ['out', 'Out, returns at the next standstill', 'returns at the next standstill'],
-        ['out', 'Out, returns when the door shuts', 'returns when the door shuts'],
-        ['out', 'Out: unbuckle and buckle to return', 'buckle again'],
-        ['fault', 'Fault: session: no answer', 'session: no answer'], ['fault', 'Fault', '']];
-    for (const [st, text, detail] of eeCases) {
-        be2.pushFeature('easyExit', { enabled: true, status: st, detail: detail || '' });
-        await until(`easy exit ${st}`, () => eeOn.enabled && eeOn.checked() && eeSays(eeOn, text));
+    await until('starting', () => eeOn.checked() && eeSays(eeOn, 'Starting…', 'Starting…', null));
+    ok(`the driver's "Easy exit" sends ${JSON.stringify(eset)}; the pushed state ticks it, "Easy exit · Starting…"` +
+        (HALF ? '; unticked it was "Easy exit · Off", its pane "Tick to enable easy exit on this seat."' : ''));
+    /* [status, long status, detail, short word, the pane's live text] */
+    const eeCases = [['ready', 'Ready', '', 'Ready', LIVE.readyDriver], ['exiting', 'Moving out', '', 'Moving out', LIVE.exiting],
+        ['out', 'Out', '', 'Out', null], ['returning', 'Returning', '', 'Returning', LIVE.returning],
+        ['error', 'Not working', '', 'Not working', LIVE.error],
+        ['blocked', 'Blocked: rear passenger', 'rear passenger', 'Blocked', LIVE.blocked],
+        ['out', 'Out, stopped: rear passenger', 'rear passenger', 'Out', LIVE.rearDriver],
+        ['out', 'Out, returns at the next standstill', 'returns at the next standstill', 'Out', LIVE.standstill],
+        ['out', 'Out, returns when the door shuts', 'returns when the door shuts', 'Out', LIVE.door],
+        ['out', 'Out: unbuckle and buckle to return', 'buckle again', 'Out', LIVE.buckle],
+        ['fault', 'Fault: session: no answer', 'session: no answer', 'Fault', LIVE.fault], ['fault', 'Fault', '', 'Fault', LIVE.fault]];
+    for (const [st, long, detail, short, live] of eeCases) {
+        be2.pushFeature('easyExit', { enabled: true, status: st, detail });
+        await until(`easy exit ${st} ${detail}`, () => eeOn.enabled && eeOn.checked() && eeSays(eeOn, long, short, live));
     }
-    ok('easy exit states, after "Easy exit · ": ready "Ready", exiting "Moving out", out "Out", returning "Returning", error "Not working", ' +
+    ok(HALF ? 'easy exit states, after "Easy exit · ": the short words Ready, Moving out, Out, Returning, Not working, Blocked, Fault; ' +
+        'the pane says what each means for the driver (an out by its detail: stopped by a rear passenger, at the next standstill, ' +
+        'when the door shuts, buckle again), blocked, error and fault marked bad; Out alone and Starting… have no live text'
+        : 'easy exit states, after "Easy exit · ": ready "Ready", exiting "Moving out", out "Out", returning "Returning", error "Not working", ' +
         'blocked "Blocked: rear passenger", out after a rear buckle "Out, stopped: rear passenger", out with the rest ' +
         'held "Out, returns at the next standstill", out with the door open at the return "Out, returns when the door ' +
         'shuts", out with nothing new to return it "Out: unbuckle and buckle to return", fault "Fault: <reason>"');
     be2.pushFeature('easyExit', { enabled: true, status: 'comfort', detail: '' });
-    await until('easy exit comfort, on', () => eeOn.enabled && eeOn.checked() && eeSays(eeOn, 'Disabled: Comfort\'s easy exit is on'));
+    await until('easy exit comfort, on', () => eeOn.enabled && eeOn.checked() &&
+        eeSays(eeOn, 'Disabled: IterioDev Comfort\'s easy exit is on', 'Disabled', LIVE.comfort));
     be2.pushFeature('easyExit', { enabled: false, status: 'comfort', detail: '' });
-    await until('easy exit comfort, off', () => eeOn.enabled && !eeOn.checked() && eeSays(eeOn, 'Comfort\'s easy exit is on'));
-    ok('Comfort\'s easy exit on: "Easy exit · Disabled: Comfort\'s easy exit is on" while ours is on; switched off, the row ' +
+    await until('easy exit comfort, off', () => eeOn.enabled && !eeOn.checked() &&
+        eeSays(eeOn, 'IterioDev Comfort\'s easy exit is on', 'Off', LIVE.comfort));
+    ok(HALF ? 'Comfort\'s easy exit on: "Easy exit · Disabled" while ours is on, "· Off" once off; the pane says to switch Comfort\'s off, ' +
+        'so it still says why switching ours on is refused'
+        : 'Comfort\'s easy exit on: "Easy exit · Disabled: IterioDev Comfort\'s easy exit is on" while ours is on; switched off, the row ' +
         'still says why switching it on is refused');
     be2.pushFeature('easyExit', { enabled: true, status: 'ready', detail: '' });
     be2.pushFeature('easyExit', { status: 'master-off' });
     be2.push({ status: 'master-off' }, { enabled: false, hookLoaded: true, restartNeeded: false });
-    await until('easy exit master off', () => !eeOn.enabled && eeOn.checked() && eeSays(eeOn, 'Automations are off'));
-    ok('master off: the driver\'s "Easy exit" greyed with its kept tick, "Easy exit · Automations are off"');
+    await until('easy exit master off', () => !eeOn.enabled && eeOn.checked() && eeSays(eeOn, 'Automations are off', 'Off', MASTER_OFF_PANE));
+    ok(`master off: the driver's "Easy exit" greyed with its kept tick, ${HALF ? '"Easy exit · Off", "Automations are off." in its pane'
+        : '"Easy exit · Automations are off"'}`);
 
     // 11. the exit position rows (Fixed / Automatic)
     const eeMode = sdk.byName.autoEeMode;
@@ -596,40 +770,43 @@ async function main() {
     ok(`the driver's "Return even if the seat was moved": greyed for a backend without it, ticked when on; a press sends ${JSON.stringify(riset)}`);
     be2.pushFeature('easyExit', { exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null });
     await until('automatic', () => eeMode.enabled && eeMode.shown() === 'Exit position: Automatic' && eeBack.enabled &&
-        eeBack.shown() === 'Seat moves back: Medium' && !eeSave.visible && !eeAll.visible && !eeSaved.visible);
-    ok('Automatic: "Seat moves back" usable (Medium shown); Save current position, its line and Save all axes hidden');
+        eeBack.shown() === 'Auto move distance: Medium' && !eeSave.visible && !eeAll.visible && !eeSaved.visible);
+    ok('Automatic: "Auto move distance" usable (Medium shown); Save current position, its line and Save all axes hidden');
     await pastDedupe();
     eeBack.pick(2);
     await until('moveBack sent', () => be2.received.some((l) => /"moveBack"/.test(l)));
     const bset = JSON.parse(be2.received.filter((l) => /"moveBack"/.test(l))[0]);
     assert.deepStrictEqual([bset.cmd, bset.feature, bset.moveBack, bset.enabled], ['set', 'easyExit', 'max', undefined]);
-    await until('Max shown', () => eeBack.shown() === 'Seat moves back: Max');
+    await until('Max shown', () => eeBack.shown() === 'Auto move distance: Max');
     ok(`picking Max sends ${JSON.stringify(bset)}`);
+    assert(savedSays(eeSave, eeSaved, '', null), 'Automatic: the save line hidden, the save pane only its help');
     await pastDedupe();
     eeMode.pick(0);
     await until('exitMode sent', () => be2.received.some((l) => /"exitMode":"fixed"/.test(l)));
     await until('fixed', () => eeMode.shown() === 'Exit position: Fixed' && !eeBack.enabled && eeSave.enabled && eeAll.enabled &&
-        eeSave.visible && eeAll.visible && eeSaved.visible && eeSaved.text() === 'No exit position saved');
-    ok('Fixed: Save current position and Save all axes shown and usable, "No exit position saved"; Seat moves back greyed');
+        eeSave.visible && eeAll.visible && savedSays(eeSave, eeSaved, 'No exit position saved', LIVE.nothingSaved));
+    ok(`Fixed: Save current position and Save all axes shown and usable, ${HALF ? 'the save pane says nothing is saved yet'
+        : '"No exit position saved"'}; Auto move distance greyed`);
     await pastDedupe();
     eeSave.press();
     await until('save sent', () => be2.received.some((l) => /"saveExitPosition"/.test(l)));
     assert.strictEqual(JSON.parse(be2.received.filter((l) => /"saveExitPosition"/.test(l))[0]).cmd, 'saveExitPosition');
-    await until('saved', () => eeSaved.text() === 'Exit position saved: fore-aft and height');
-    ok('Save current position sends {"cmd":"saveExitPosition"}; the saved position shows "Exit position saved: fore-aft and height"');
+    await until('saved', () => savedSays(eeSave, eeSaved, 'Exit position saved: fore-aft and height', 'Saved: fore-aft and height.'));
+    ok(`Save current position sends {"cmd":"saveExitPosition"}; the saved position shows ${HALF ? '"Saved: fore-aft and height." in its pane'
+        : '"Exit position saved: fore-aft and height"'}`);
     await pastDedupe();
     eeAll.press();
     await until('saveAllAxes sent', () => be2.received.some((l) => /"saveAllAxes":true/.test(l)));
     await until('all ticked', () => eeAll.checked());
     await pastDedupe();
     eeSave.press();
-    await until('all saved', () => eeSaved.text() === 'Exit position saved: all axes');
+    await until('all saved', () => savedSays(eeSave, eeSaved, 'Exit position saved: all axes', 'Saved: all axes.'));
     ok('Save all axes sends saveAllAxes true; saving then stores all axes');
     be2.refuseSave = 'the seat is moving';
     await pastDedupe();
     eeSave.press();
-    await until('refused shown', () => eeSaved.text() === 'Not saved: the seat is moving');
-    ok('a refused save shows "Not saved: <why>"');
+    await until('refused shown', () => savedSays(eeSave, eeSaved, 'Not saved: the seat is moving', 'Not saved: the seat is moving.'));
+    ok(`a refused save shows "Not saved: <why>"${HALF ? ' in the save pane' : ''}`);
     be2.refuseSave = '';
 
     // 11b. the Passenger seat page: its "Easy exit", status and its own exit position settings
@@ -642,20 +819,21 @@ async function main() {
     const eePassRear = sdk.byName.autoEePassengerRearBlock;
     const eePassRet = sdk.byName.autoEePassengerReturnIfMoved;
     assert.strictEqual(eePass.enabled, false, 'an older backend without easyExit.passenger greys the passenger\'s "Easy exit"');
-    assert(eeSays(eePass, 'Needs a newer Automations service'), eePass.text());
+    assert(eeSays(eePass, 'Needs a newer Automations service', '', LIVE.newer), eePass.text());
     assert(!eePassRear.enabled && !eePassRet.enabled, 'and its two split rows');
-    ok('a backend without the passenger part (older): the passenger\'s "Easy exit" greyed, "Easy exit · Needs a newer Automations service"');
+    ok('a backend without the passenger part (older): the passenger\'s "Easy exit" greyed, ' +
+        (HALF ? 'its pane says it needs a newer service' : '"Easy exit · Needs a newer Automations service"'));
     const pSection = (p) => Object.assign({ enabled: false, status: 'off', detail: '', exitMode: 'automatic', moveBack: 'medium',
         saveAllAxes: false, exitPosition: null }, p || {});
     be2.pushFeature('easyExit', { enabled: true, status: 'ready', exitMode: 'automatic', moveBack: 'medium',
         saveAllAxes: false, exitPosition: null, passenger: pSection() });
-    await until('passenger row enabled, off', () => eePass.enabled && !eePass.checked() && eeSays(eePass, ''));
+    await until('passenger row enabled, off', () => eePass.enabled && !eePass.checked() && eeSays(eePass, '', 'Off', LIVE.untick));
     await pastDedupe();
     eePass.press();
     await until('passenger enabled sent', () => be2.received.some((l) => /"passenger":\{"enabled":true\}/.test(l)));
     const pset = JSON.parse(be2.received.filter((l) => /"passenger":\{"enabled":true\}/.test(l))[0]);
     assert.deepStrictEqual([pset.cmd, pset.feature, pset.passenger, pset.enabled], ['set', 'easyExit', { enabled: true }, undefined]);
-    await until('passenger starting', () => eePass.checked() && eeSays(eePass, 'Starting…'));
+    await until('passenger starting', () => eePass.checked() && eeSays(eePass, 'Starting…', 'Starting…', null));
     ok(`the passenger's "Easy exit" sends ${JSON.stringify(pset)}; the pushed state ticks it, "Easy exit · Starting…"`);
     assert(!eePassRear.enabled && !eePassRet.enabled, 'a passenger part without its own rearBlock / returnIfMoved: greyed');
     /* both shared values are off now (pressed above), against the description's ticked start */
@@ -681,20 +859,22 @@ async function main() {
     assert(!eeRear.checked() && !eeRet.checked(), 'the driver\'s unchanged');
     ok(`the passenger's own "Disabled with rear passengers" and "Return even if the seat was moved": a press sends ` +
         `${JSON.stringify(prset)} / ${JSON.stringify(priset)}; the driver's rows don't change`);
-    const pCases = [['ready', 'Ready'], ['exiting', 'Moving out'], ['out', 'Out'], ['returning', 'Returning'],
-        ['blocked', 'Blocked: rear passenger', 'rear passenger'], ['out', 'Out, stopped: rear passenger', 'rear passenger'],
-        ['out', 'Out: unbuckle and buckle to return', 'buckle again'],
-        ['fault', 'Fault: session: no answer', 'session: no answer']];
-    for (const [st, text, detail] of pCases) {
-        be2.pushFeature('easyExit', { passenger: pSection({ enabled: true, status: st, detail: detail || '' }) });
-        await until(`passenger ${st}`, () => eePass.enabled && eePass.checked() && eeSays(eePass, text));
+    const pCases = [['ready', 'Ready', '', 'Ready', LIVE.readyPassenger], ['exiting', 'Moving out', '', 'Moving out', LIVE.exiting],
+        ['out', 'Out', '', 'Out', null], ['returning', 'Returning', '', 'Returning', LIVE.returning],
+        ['blocked', 'Blocked: rear passenger', 'rear passenger', 'Blocked', LIVE.blocked],
+        ['out', 'Out, stopped: rear passenger', 'rear passenger', 'Out', LIVE.rearPassenger],
+        ['out', 'Out: unbuckle and buckle to return', 'buckle again', 'Out', LIVE.buckle],
+        ['fault', 'Fault: session: no answer', 'session: no answer', 'Fault', LIVE.fault]];
+    for (const [st, long, detail, short, live] of pCases) {
+        be2.pushFeature('easyExit', { passenger: pSection({ enabled: true, status: st, detail }) });
+        await until(`passenger ${st} ${detail}`, () => eePass.enabled && eePass.checked() && eeSays(eePass, long, short, live));
     }
     be2.pushFeature('easyExit', { passenger: pSection({ enabled: true, status: 'comfort', detail: '' }) });
-    await until('passenger comfort', () => eeSays(eePass, 'Disabled: Comfort\'s easy exit is on'));
-    assert(eeSays(eeOn, 'Ready'), `the driver's row keeps its own status: ${eeOn.text()}`);
+    await until('passenger comfort', () => eeSays(eePass, 'Disabled: IterioDev Comfort\'s easy exit is on', 'Disabled', LIVE.comfort));
+    assert(eeSays(eeOn, 'Ready', 'Ready', LIVE.readyDriver), `the driver's row keeps its own status: ${eeOn.text()}`);
     be2.pushFeature('easyExit', { passenger: pSection({ enabled: true, status: 'ready', detail: '' }) });
     await until('passenger automatic', () => eePassMode.enabled && eePassMode.shown() === 'Exit position: Automatic' &&
-        eePassBack.enabled && eePassBack.shown() === 'Seat moves back: Medium' && !eePassSave.visible && !eePassAll.visible &&
+        eePassBack.enabled && eePassBack.shown() === 'Auto move distance: Medium' && !eePassSave.visible && !eePassAll.visible &&
         !eePassSaved.visible);
     await pastDedupe();
     eePassBack.pick(2);
@@ -705,28 +885,30 @@ async function main() {
     eePassMode.pick(0);
     await until('passenger exitMode sent', () => be2.received.some((l) => /"passenger":\{"exitMode":"fixed"\}/.test(l)));
     await until('passenger fixed', () => eePassMode.shown() === 'Exit position: Fixed' && !eePassBack.enabled &&
-        eePassSave.enabled && eePassAll.enabled && eePassSave.visible && eePassAll.visible && eePassSaved.visible &&
-        eePassSaved.text() === 'No exit position saved');
+        eePassSave.enabled && eePassAll.enabled && eePassSave.visible && eePassAll.visible &&
+        savedSays(eePassSave, eePassSaved, 'No exit position saved', LIVE.nothingSaved));
     await pastDedupe();
     eePassSave.press();
     await until('passenger save sent', () => be2.received.some((l) => /"cmd":"saveExitPosition".*"seat":"passenger"/.test(l)));
     const psave = JSON.parse(be2.received.filter((l) => /"cmd":"saveExitPosition".*"seat":"passenger"/.test(l))[0]);
     assert.deepStrictEqual([psave.cmd, psave.seat], ['saveExitPosition', 'passenger']);
-    await until('passenger saved', () => eePassSaved.text() === 'Exit position saved: fore-aft and height');
-    assert.strictEqual(eeSaved.visible, false, 'the driver\'s saved line is its own (driver is Automatic: hidden)');
+    await until('passenger saved', () => savedSays(eePassSave, eePassSaved, 'Exit position saved: fore-aft and height', 'Saved: fore-aft and height.'));
+    assert(savedSays(eeSave, eeSaved, '', null), 'the driver\'s save line or pane is its own (driver is Automatic: no saved text)');
     await pastDedupe();
     eePassAll.press();
     await until('passenger saveAllAxes sent', () => be2.received.some((l) => /"passenger":\{"saveAllAxes":true\}/.test(l)));
     await until('passenger all ticked', () => eePassAll.checked());
     await pastDedupe();
     eePassSave.press();
-    await until('passenger all saved', () => eePassSaved.text() === 'Exit position saved: all axes');
+    await until('passenger all saved', () => savedSays(eePassSave, eePassSaved, 'Exit position saved: all axes', 'Saved: all axes.'));
     be2.refuseSave = 'the passenger seat is moving';
     await pastDedupe();
     eePassSave.press();
-    await until('passenger refused shown', () => eePassSaved.text() === 'Not saved: the passenger seat is moving');
-    ok('Passenger seat page: own statuses in its "Easy exit" row, Automatic (Seat moves back) and Fixed (Save current position with seat "passenger", ' +
-        'Save all axes, saved line, refused save); the driver\'s rows are separate');
+    await until('passenger refused shown', () => savedSays(eePassSave, eePassSaved, 'Not saved: the passenger seat is moving',
+        'Not saved: the passenger seat is moving.'));
+    ok('Passenger seat page: own statuses in its "Easy exit" row' + (HALF ? ' and its own live texts for Ready and a rear passenger' : '') +
+        ', Automatic (Auto move distance) and Fixed (Save current position with seat "passenger", Save all axes, ' +
+        `${HALF ? 'the save pane' : 'saved line'}, refused save); the driver's rows are separate`);
     be2.refuseSave = '';
     be2.pushFeature('easyExit', { passenger: pSection({ enabled: true, status: 'ready', rearBlock: true, returnIfMoved: true }) });
     await until('passenger rows usable', () => eePassRear.enabled && eePassRet.enabled);
@@ -734,12 +916,13 @@ async function main() {
     be2.pushFeature('easyExit', { status: 'master-off' });
     be2.push({ status: 'master-off' }, { enabled: false, hookLoaded: true, restartNeeded: false });
     await until('rows greyed, master off', () => !eeMode.enabled && !eeSave.enabled && !eeAll.enabled && !eeBack.enabled &&
-        !eeRear.enabled && !eeRet.enabled && !eePass.enabled && eePass.checked() && eeSays(eePass, 'Automations are off') &&
+        !eeRear.enabled && !eeRet.enabled && !eePass.enabled && eePass.checked() && eeSays(eePass, 'Automations are off', 'Off', MASTER_OFF_PANE) &&
         !eePassMode.enabled && !eePassSave.enabled && !eePassAll.enabled && !eePassBack.enabled && !eePassRear.enabled && !eePassRet.enabled &&
         !eeSave.visible && !eeAll.visible && !eePassSave.visible && !eePassAll.visible);
     be2.pushFeature('easyExit', { exitMode: 'fixed' });
-    await until('master off, Fixed', () => eeSave.visible && eeAll.visible && !eeSave.enabled && !eeAll.enabled && !eeSaved.visible);
-    ok('master off: every row of both seat pages greyed, "Easy exit · Automations are off"; Fixed\'s rows hidden in Automatic, shown greyed in Fixed');
+    await until('master off, Fixed', () => eeSave.visible && eeAll.visible && !eeSave.enabled && !eeAll.enabled && savedSays(eeSave, eeSaved, '', null));
+    ok(`master off: every row of both seat pages greyed, ${HALF ? '"Easy exit · Off"' : '"Easy exit · Automations are off"'}; ` +
+        'Fixed\'s rows hidden in Automatic, shown greyed in Fixed with no saved text');
 
     // 9. tile tap opens the page; shutdown closes the socket and exits
     const app = sdk.holder.app;
@@ -755,9 +938,51 @@ async function main() {
     await realTimingCheck();
     await renderChecks();
     await previewChecks();
-    console.log(`\nPASSED: ${passed} passed (node ${process.version})`);
     Module._load = load;
+    if (!HALF) {
+        console.log(`\nPASSED: ${passed} passed (node ${process.version})`);
+        realExit(0);
+    }
+    const full = fullWidthRun();
+    if (full === null) return;
+    console.log(`\nPASSED: ${passed + full} passed, ${passed} at half width and ${full} at full width (node ${process.version})`);
     realExit(0);
+}
+
+/* Each help text in at most `most` pane lines: words wrapped at `width` characters a line. */
+function helpLineChecks(width, most) {
+    const lines = (text) => text.split('\n').reduce((n, para) => {
+        let count = 1;
+        let len = 0;
+        para.split(' ').forEach((w) => {
+            if (len && len + 1 + w.length > width) { count++; len = w.length; } else len += (len ? 1 : 0) + w.length;
+        });
+        return n + count;
+    }, 0);
+    const { HELP: APP_HELP } = require(path.join(HERE, 'src/view.js'));
+    const texts = [];
+    Object.keys(APP_HELP).forEach((k) => (typeof APP_HELP[k] === 'string' ? texts.push([k, APP_HELP[k]])
+        : Object.keys(APP_HELP[k]).forEach((s) => texts.push([`${k} (${s})`, APP_HELP[k][s]]))));
+    texts.forEach(([k, t]) => assert(lines(t) <= most, `${k}'s help takes ${lines(t)} lines of ${width} characters: ${t}`));
+    ok(`every help text (${texts.length}) fits ${most} pane lines of ${width} characters`);
+}
+
+/* The full-width pass: this file again with --layout full, in a process of its own (its own fake SDK, socket and
+ * log), its lines passed through. -> how many it passed; on a failure its FAILED line, marked full width, ends this run. */
+function fullWidthRun() {
+    console.log('\n--- full width (--layout full) ---');
+    const r = spawnSync(process.execPath, [__filename, '--layout', 'full'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    const out = (r.stdout || '').replace(/\n+$/, '').split('\n');
+    const last = out.pop() || '';
+    console.log(out.join('\n'));
+    /* its errors on stdout too, so they come before the verdict line */
+    if (r.stderr) console.log(r.stderr.replace(/\n+$/, ''));
+    const m = /^PASSED: (\d+) passed/.exec(last);
+    if (r.status !== 0 || !m) {
+        process.stdout.write(`${last.replace(/^(FAILED: )?/, 'FAILED: at full width: ')}\n`, () => realExit(1));
+        return null;
+    }
+    return Number(m[1]);
 }
 
 /* tools/render.js: the pages it draws hold the rows the app shows for a state, in application.xml's order */
@@ -765,11 +990,15 @@ async function renderChecks() {
     const render = require('./render.js');
     const texts = JSON.parse(fs.readFileSync(path.join(PKG, 'rhmiData/variantGroups/Common/texts/en_GB.json'), 'utf8'));
     const layout = render.parseLayout(XML);
-    assert.deepStrictEqual(layout.map((p) => [p.id, p.parent, p.components.length]), [['1', null, 6], ['2', '1', 10], ['3', '1', 10], ['4', '1', 4]]);
+    /* each page's components; at half width with one preview per focusable row but the entry rows */
+    assert.deepStrictEqual(layout.map((p) => [p.id, p.parent, p.components.length]),
+        HALF ? [['1', null, 7], ['2', '1', 17], ['3', '1', 17], ['4', '1', 6]] : [['1', null, 6], ['2', '1', 10], ['3', '1', 10], ['4', '1', 4]]);
     const pages = await render.capture(render.EXAMPLE_STATE, UI, APPDESC, (sdk) => render.pageModel(layout, UI, sdk, texts));
     const show = (r) => [r.kind, r.text, r.value, r.checked, r.enabled].filter((v) => v !== undefined).join(' ');
-    assert.deepStrictEqual(pages.map((p) => [p.title, p.wide]), [['Automations', true], ['Driver seat', true], ['Passenger seat', true],
-        ['Steering wheel', true]], 'four full-width pages, titled');
+    assert.deepStrictEqual(pages.map((p) => [p.title, p.wide, p.pane]), [['Automations', !HALF, HALF], ['Driver seat', !HALF, HALF],
+        ['Passenger seat', !HALF, HALF], ['Steering wheel', !HALF, HALF]], `four ${HALF ? 'half-width pages with a pane' : 'full-width pages'}, titled`);
+    const dd = HALF ? ':' : '';
+    const L = (half, full) => (HALF ? half : full);
     assert.deepStrictEqual(pages[0].rows.map(show), [
         'checkbox Automations on true true',
         'button Driver seat true',
@@ -778,45 +1007,92 @@ async function renderChecks() {
     ]);
     assert.deepStrictEqual(pages[1].rows.map(show), [
         'header Easy exit true',
-        'checkbox Easy exit · Ready true true',
-        'dropdown Exit position Fixed true',
-        'button Save current position as exit position true',
-        'label Exit position saved: fore-aft and height true',
+        `checkbox Easy exit · Ready true true`,
+        `dropdown Exit position${dd} Fixed true`,
+        `button ${L('Save as exit position', 'Save current position as exit position')} true`
+    ].concat(HALF ? [] : ['label Exit position saved: fore-aft and height true']).concat([
         'checkbox Save all axes false true',
-        'dropdown Seat moves back Medium false',
-        'checkbox Disabled with rear passengers true true',
-        'checkbox Return even if the seat was moved true true'
-    ], 'the driver: Fixed, a saved position, Ready');
+        `dropdown Auto move distance${dd} Medium false`,
+        `checkbox ${L('Not with rear passengers', 'Disabled with rear passengers')} true true`,
+        `checkbox ${L('Return even if moved', 'Return even if the seat was moved')} true true`
+    ]), 'the driver: Fixed, a saved position, Ready');
     assert.deepStrictEqual(pages[2].rows.map(show), [
         'header Easy exit true',
-        'checkbox Easy exit false true',
-        'dropdown Exit position Automatic true',
-        'dropdown Seat moves back Medium true',
-        'checkbox Disabled with rear passengers true true',
-        'checkbox Return even if the seat was moved true true'
+        `checkbox Easy exit${L(' · Off', '')} false true`,
+        `dropdown Exit position${dd} Automatic true`,
+        `dropdown Auto move distance${dd} Medium true`,
+        `checkbox ${L('Not with rear passengers', 'Disabled with rear passengers')} true true`,
+        `checkbox ${L('Return even if moved', 'Return even if the seat was moved')} true true`
     ], 'the passenger: off, Automatic (its rows usable to set up before switching it on)');
     assert.deepStrictEqual(pages[3].rows.map(show), [
-        'header Roller true',
-        'checkbox Roller controls volume true true',
-        'dropdown Volume acceleration Medium true'
+        'header Roller remap true',
+        `checkbox ${L('Roller for volume · On', 'Roller controls volume')} true true`,
+        `dropdown Volume acceleration${dd} Medium true`
     ]);
+    const panes = pages.map((p) => p.rows.filter((r) => r.focusable).map((r) => r.pane));
+    if (HALF) {
+        assert.deepStrictEqual(panes[1], [LIVE.readyDriver, HELP.mode, pane('Saved: fore-aft and height.', HELP.save), HELP.allAxes,
+            HELP.moveBack, HELP.rearBlock, HELP.retDriver], 'the driver page\'s panes');
+        assert.deepStrictEqual(panes[2][0], LIVE.untick, 'the passenger\'s unticked "Easy exit"');
+        assert.deepStrictEqual(pages[0].rows.slice(1).map((r) => [r.pane, r.panePage.title, r.panePage.rows]),
+            [1, 2, 3].map((i) => [undefined, pages[i].title, pages[i].rows]), 'each entry row\'s pane is the page it opens, as drawn');
+        assert(pages.slice(1).every((p) => p.rows.every((r) => !r.panePage)) && !pages[0].rows[0].panePage, 'no other row has one');
+        const entryHtml = render.pageHtml(pages[0], { focus: 'autoDriverSeat' });
+        const ppage = entryHtml.slice(entryHtml.indexOf('<div class="ppage">'), entryHtml.indexOf('</body>'));
+        assert(ppage.length > 0 && entryHtml.indexOf('class="ptext"') < 0, 'focus on "Driver seat": its page in the pane, no text');
+        assert.strictEqual((ppage.match(/class="prow /g) || []).length, pages[1].rows.length, 'every row of the driver page');
+        assert(ppage.indexOf('class="prow checkbox"><span class="box">✓</span>Easy exit · Ready</div>') > 0 &&
+            ppage.indexOf('class="prow dropdown two">Exit position:<span class="v">Fixed</span></div>') > 0 &&
+            ppage.indexOf('class="prow dropdown two off">') > 0 && ppage.indexOf(' focus') < 0,
+            'its ticks, values and greyed rows as drawn on the page itself, no row focused');
+        assert(pages.every((p) => p.rows.every((r) => r.two === (r.kind === 'dropdown' ? true : undefined))), 'every drop-down two rows');
+    } else {
+        assert(panes.every((p) => p.every((t) => t === undefined)), 'full width: no row has a pane');
+    }
     const html = render.pageHtml(pages[3], {});
     assert(html.indexOf('@font-face') < 0, 'no font is named without --fonts');
-    assert(html.indexOf('Roller controls volume') > 0 && /class="row checkbox focus"/.test(html), 'first stop focused');
+    assert(html.indexOf(L('Roller for volume', 'Roller controls volume')) > 0 && /class="row checkbox focus"/.test(html), 'first stop focused');
+    if (HALF) {
+        assert(html.indexOf('<div class="pane"><div class="ptext"><p>Remaps the roller on the right side of the steering wheel to change the volume instead of scrolling lists.</p>' +
+            '<p>Needs a head-unit restart: hold the volume knob for 30 s after enabling.</p></div></div>') > 0, 'the pane shows the focused row\'s text, a paragraph a line');
+        const accelHtml = render.pageHtml(pages[3], { focus: 'autoRollerAccel' });
+        assert(accelHtml.indexOf('<p>• Off: one step per click.</p>') > 0 && /class="row dropdown two focus" style="top:298px;height:146px/.test(accelHtml),
+            'another focus, another pane text; a drop-down is two rows high');
+    } else {
+        assert(html.indexOf('class="pane"') < 0, 'full width: no pane drawn');
+    }
     const mainHtml = render.pageHtml(pages[0], {});
     assert(mainHtml.indexOf('class="list"') < 0 && /class="row checkbox focus" style="top:90px/.test(mainHtml), 'no scrolling list without scroll');
     const scrolled = render.pageHtml(pages[0], { scroll: true });
     const list = scrolled.slice(scrolled.indexOf('<div class="list">'), scrolled.indexOf('</body>'));
     assert(/class="row checkbox focus" style="top:0px/.test(list) && (list.match(/class="row /g) || []).length === pages[0].rows.length,
         'with scroll, every row in the list, placed from its top');
-    ok('render.js: the four pages\' visible rows as the app writes them for a state, in application.xml order; no font without --fonts; the scrolling list');
+    ok(`render.js (${HALF ? 'half width' : 'full width'}): the four pages' visible rows as the app writes them for a state, in application.xml order; ` +
+        (HALF ? 'the focused row\'s pane text right of the list, drop-downs two rows high; ' : 'no pane; ') +
+        'no font without --fonts; the scrolling list');
+}
+
+/* tools/build.js's full-width build: the app folder it packs holds the derived description, and is removed after */
+function stageChecks() {
+    const dir = layout.stage('full');
+    try {
+        const rel = 'package/rhmiData/uiDescriptions/ID7';
+        assert.strictEqual(fs.readFileSync(path.join(dir, rel, 'application.xml'), 'utf8'), XML);
+        assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(dir, rel, 'uiDescription.json'), 'utf8')), UI);
+        assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'src')).sort(), fs.readdirSync(path.join(HERE, 'src')).sort());
+        assert(fs.existsSync(path.join(dir, 'mgu-app.json')));
+    } finally {
+        layout.unstage(dir);
+    }
+    assert(!fs.existsSync(dir), 'unstaged');
+    ok('build.js --layout full: packs a copy of the app holding the full-width description, removed afterwards');
 }
 
 /* tools/preview.js: one session driven through its HTTP endpoints, as the browser drives it */
 async function previewChecks() {
     const http = require('http');
     const preview = require('./preview.js');
-    const p = await preview.start(['--port', '0']);
+    const p = await preview.start(['--port', '0', '--layout', LAYOUT]);
     const port = p.server.address().port;
     const req = (method, url, body) => new Promise((resolve, reject) => {
         const data = body === undefined ? '' : JSON.stringify(body);
@@ -857,18 +1133,20 @@ async function previewChecks() {
             'registerActive', 'registerHmiVisible'], 'the app heard the main page left and the Driver seat page shown');
         assert.strictEqual(v.focus, 'autoEeOn', 'a new page focuses its first stop (past the header)');
         assert(/class="row checkbox focus"/.test(v.html) && v.html.indexOf('Easy exit · Ready') > 0, 'the Driver seat page as render.js draws it');
+        assert.strictEqual(v.html.indexOf('<p>• Moves back when you switch off.</p>') > 0, HALF, 'the focused row\'s pane at half width only');
         assert.strictEqual(p.preview.session.backend.received.filter((l) => /"cmd":"get"/.test(l)).length, 2, 'a get each time a page shows');
 
-        assert(!row(v, 'autoEeMoveBack').enabled, 'Seat moves back greyed in Fixed');
+        assert(!row(v, 'autoEeMoveBack').enabled, 'Auto move distance greyed in Fixed');
         v = await post('/pick', { name: 'autoEeMode', row: 1 });
         assert.strictEqual(v.state.easyExit.exitMode, 'automatic');
         assert.strictEqual(row(v, 'autoEeMode').value, 'Automatic', 'the pick stays after the backend\'s push');
-        assert(row(v, 'autoEeMoveBack').enabled, 'Seat moves back usable in Automatic');
+        assert(row(v, 'autoEeMoveBack').enabled, 'Auto move distance usable in Automatic');
         assert(!row(v, 'autoEeSave') && !row(v, 'autoEeSaved') && !row(v, 'autoEeAllAxes'), 'Fixed\'s rows hidden in Automatic');
         assert.strictEqual(v.focus, 'autoEeMode');
 
         v = await post('/patch', { feature: 'easyExit', patch: { status: 'blocked', detail: 'rear passenger' } });
-        assert.strictEqual(row(v, 'autoEeOn').text, 'Easy exit · Blocked: rear passenger', 'a backend change shows on the open page');
+        assert.strictEqual(row(v, 'autoEeOn').text, HALF ? 'Easy exit · Blocked' : 'Easy exit · Blocked: rear passenger', 'a backend change shows on the open page');
+        assert.strictEqual(row(v, 'autoEeMode').pane, HALF ? HELP.mode : undefined, 'a drop-down\'s pane text, for its list');
 
         v = await post('/back');
         assert.strictEqual(v.page.title, 'Automations');
@@ -890,7 +1168,8 @@ async function previewChecks() {
         assert.strictEqual(v.state.rollerRemap.acceleration, 'low');
         assert.strictEqual(row(v, 'autoRollerAccel').value, 'Low');
         v = await post('/patch', { patch: { status: 'no-hook' } });
-        assert.strictEqual(row(v, 'autoRoller').text, 'Roller controls volume · Needs a head-unit restart', 'a roller patch (no feature) shows');
+        assert.strictEqual(row(v, 'autoRoller').text, HALF ? 'Roller for volume · Restart' : 'Roller controls volume · Needs a head-unit restart',
+            'a roller patch (no feature) shows');
 
         v = await post('/key', { key: 'up' });
         assert.strictEqual(v.focus, 'autoRoller', 'up from the drop-down');

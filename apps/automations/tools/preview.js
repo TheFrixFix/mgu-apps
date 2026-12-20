@@ -5,8 +5,9 @@
  * runs against the fake SDK and a fake backend (tools/render.js's session),
  * and each page is drawn by render.js's pageModel and pageHtml.
  *
- *   node apps/automations/tools/preview.js [--state FILE] [--fonts DIR] [--port N]
+ *   node apps/automations/tools/preview.js [--layout half|full] [--state FILE] [--fonts DIR] [--port N]
  *
+ * --layout the UI description, as for render.js: half (default) or full
  * --state  the backend's starting state, as for render.js; default the protocol doc's example
  * --fonts  the head unit's fonts, as for render.js (served at /fonts/, never committed)
  * --port   default 8740; it listens on 127.0.0.1 only, prints its URL and opens nothing
@@ -45,10 +46,10 @@ const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const render = require('./render.js');
+const layouts = require('./layout.js');
 
 const HERE = path.join(__dirname, '..');
 const PKG = path.join(HERE, 'package');
-const UI_DIR = path.join(PKG, 'rhmiData/uiDescriptions/ID7');
 const DEFAULT_PORT = 8740;
 const FONT_FILES = ['BMWTARG.ttf', 'BMWTALG.ttf'];
 
@@ -290,6 +291,7 @@ body{margin:16px;background:#2a2a2e;color:#ddd;font:14px -apple-system,"Helvetic
 #list{position:absolute;display:none;left:600px;top:120px;min-width:500px;background:#111;border:2px solid #e05409;font-size:40px;color:#fff}
 #list div{padding:14px 28px;cursor:pointer}#list div:hover{background:#3d1c0f}
 #list .note{font-size:16px;color:#999;cursor:default;padding:8px 28px}
+#list .help{font-size:32px;color:#c8c8cc;cursor:default;white-space:pre-wrap;max-width:800px;border-top:1px solid #555}
 #bar{margin:8px 0;min-height:20px;color:#f0a070}
 form{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}
 textarea{width:560px;height:150px;font:13px Menlo,monospace;background:#111;color:#ddd;border:1px solid #555}
@@ -398,6 +400,13 @@ function client(first, presets) {
             d.onclick = function () { closeList(); post('/pick', { name: row.name, row: i }); };
             list.appendChild(d);
         });
+        /* half width: the list shows its drop-down's pane text */
+        if (row.pane) {
+            var help = document.createElement('div');
+            help.className = 'help';
+            help.textContent = row.pane;
+            list.appendChild(help);
+        }
         var note = document.createElement('div');
         note.className = 'note';
         note.textContent = 'Not drawn like the car. Esc or the left arrow closes.';
@@ -472,12 +481,13 @@ function start(argv) {
     const fonts = arg(argv, '--fonts');
     const missing = fonts ? FONT_FILES.filter((f) => !fs.existsSync(path.join(fonts, f))) : [];
     if (missing.length) throw new Error(`preview: no ${missing.join(' or ')} in ${fonts}`);
+    const desc = layouts.read(arg(argv, '--layout') || 'half');
     const preview = new Preview({
         state,
         fonts,
-        ui: read(path.join(UI_DIR, 'uiDescription.json')),
+        ui: desc.ui,
         appDesc: read(path.join(PKG, 'rhmiData/application.json')),
-        layout: render.parseLayout(fs.readFileSync(path.join(UI_DIR, 'application.xml'), 'utf8')),
+        layout: render.parseLayout(desc.xml),
         texts: read(path.join(PKG, 'rhmiData/variantGroups/Common/texts/en_GB.json'))
     });
     const server = serve(preview, { fonts });
