@@ -70,20 +70,20 @@ node scripts/test-all.js   # the check: every suite at once on the car's Node 8.
 ```
 
 It runs the core, random, process and app suites at once on the car's Node, each in its own container, and prints a table of suite, result, seconds and log; about 2 minutes.
-Its last line says what passed or which suite failed, and the flags (`--only`, `--serial`, `--mac` for the Mac's Node) are in the script's header.
+Its last line says what passed or which suite failed, and the flags (`--only`, `--serial`) are in the script's header.
 CI (`.github/workflows/test.yml`) runs the same suites on every push, and on a pull request from a fork.
 
-The same files run on any Node alone (`node test/test.js` and the two below), as a quick loop while writing.
+The quick loop while writing is one suite, still on Node 8: `node scripts/test-all.js --only process -- '<test name>'`.
 
 `test/test.js`, the process suite: the real `automations.js` against `test/fake-helper.js` (stands in for the binary) and a fake `/proc` tree, `lib/backend.js` in-process with two fake feature modules, and easy exit's process seam (wiring only) against `test/fake-car-helper.js`.
 It runs its tests in parallel, each in its own worker process with its own tmpdir, socket and backend; `AUTOMATIONS_TEST_JOBS` sets the count (1 is serial), and `AUTOMATIONS_TEST_KEEP=<folder>` keeps what a failed test leaves.
 The app's page tests are `tools/test.js` in `apps/automations/` (its README says how to run them).
 
 ```
-node test/easy-exit/core-test.js    # easy exit's core seam (also run by scripts/test-all.js)
-node test/easy-exit/random-test.js  # its invariants over random sequences (also run by scripts/test-all.js): the gate before a PR
-node test/easy-exit/random-test.js --quick   # 200 runs, coverage reported, not asserted: while a change is in progress
-node test/easy-exit/random-test-test.js      # random-test.js itself: workers, --quick, failures (a few seconds)
+node scripts/test-all.js --only core                  # easy exit's core seam
+node scripts/test-all.js --only random                # its invariants over random sequences: the gate before a PR
+node scripts/test-all.js --only random -- --quick     # 200 runs, coverage reported, not asserted: while a change is in progress
+node tools/automations/test/easy-exit/random-test-test.js   # random-test.js itself: workers, --quick, failures (a few seconds)
 ```
 
 Easy exit's behaviour is tested at its **core seam**: `lib/easy-exit/core.js` driven with helper lines and explicit times against a simulated car (`test/easy-exit/`):
@@ -95,7 +95,7 @@ Easy exit's behaviour is tested at its **core seam**: `lib/easy-exit/core.js` dr
 - `random-test.js`: the safety invariants (`INVARIANTS`: `{ name, step(run, input, before, r), end(run) }`, the header says what `run` holds) over seeded random event sequences.
   2000 runs by default, the seeds split over `child_process.fork` workers with the output of a single process (`AUTOMATIONS_TEST_JOBS`: 1 is serial; else 6 in a container, else this machine's CPUs - 2).
   `--quick` runs 200 and only reports the coverage.
-  A failure prints its lowest failing seed, the script and the core's log; `node test/easy-exit/random-test.js 1 <seed>` replays it.
+  A failure prints its lowest failing seed, the script and the core's log; `node scripts/test-all.js --only random -- 1 <seed>` replays it.
   `random-test-test.js` tests these;
 - `../fake-car-helper.js`: the same `SimCar` in real time behind stdin/stdout, as the process tests' helper; the test changes the car through `FAKE_CAR_CTL` and reads it back from `FAKE_CAR_STATE`.
   `test/test.js` runs it twice as fast as the car (`CAR_SPEED`: the seat rates up, the round trip and the module's reaction down); its header says why and which waits that doesn't shorten.

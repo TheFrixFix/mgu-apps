@@ -2,9 +2,10 @@
 'use strict';
 /**
  * Runs the app's modules against the fake SDK (built from the shipped
- * uiDescription.json) and a fake backend socket. Node 8 or later.
+ * uiDescription.json) and a fake backend socket. Run on the car's Node 8.16.2
+ * from the repo root:
  *
- *   node tools/test.js
+ *   node scripts/test-all.js --only app
  */
 const assert = require('assert');
 const fs = require('fs');
