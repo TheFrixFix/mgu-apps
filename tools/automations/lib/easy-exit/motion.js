@@ -10,8 +10,9 @@
 // it still moves), has a deadline for its motors and one for the whole move (every phase: a request answered
 // "response pending" again and again), and closes the session. A fore-aft axis that stops making progress at its
 // end stop is done; too little progress without standing still, or movement against the drive, is the
-// seat switch (aborted, no further motor job). The car's own seat switch signal (0xb512 0x8017, decoded in
-// signals.js) stops a move through seatSwitch(); the position checks here remain the fallback for the switches,
+// seat switch (aborted, no further motor job); fore-aft driven forward by itself is logged as the module's own move
+// after a front backrest fold (stopMovedByItself), and stops the same way. The car's own seat switch signal
+// (0xb512 0x8017, decoded in signals.js) stops a move through seatSwitch(); the position checks here remain the fallback for the switches,
 // directions and memory buttons never captured and for when the signal is absent.
 // Node 8 compatible. Car numbers: the workspace's car-docs/seat-module.md.
 //
@@ -37,7 +38,7 @@
 //       its values ends the move before any motor runs (result notAt)
 // result: { ok, why, aborted, switched, notAt, held, from: { axis: counts }, pos: { axis: counts }, learned }
 //   from: every target axis as read before the move (none if never read); pos: as read after it. aborted: stopped
-//   on purpose (abort, in any phase; ok as well when the move had already finished its motors); switched: stopped because the seat moved by itself (the seat switch); held: axes left short
+//   on purpose (abort, in any phase; ok as well when the move had already finished its motors); switched: stopped because the seat moved by itself (the seat switch, or a fold: why says which); held: axes left short
 //   because a rearward drive wasn't allowed; notAt: the axis that wasn't where `only` said.
 'use strict';
 
@@ -365,8 +366,10 @@ function confirmPositions(m, link, ctx, positions) {
     if (x.stops < c.maxStops) sendStop(m, link, ctx, a);
     else {
       // the module answered every STOP and the seat still moves: the driver holds the seat switch the way we drove
-      // (it overrides a STOP). Not a failure: a try again would drive the seat back against them.
-      ctx.log('move ' + a + ': still moving at ' + positions[a] + ' after ' + x.stops + ' answered STOPs: the seat switch');
+      // (it overrides a STOP), or the module's own move after a fold. Not a failure: a try again would drive the seat
+      // back against them.
+      ctx.log('move ' + a + ': still moving at ' + positions[a] + ' after ' + x.stops + ' answered STOPs: ' +
+        (m.byItself ? 'the seat moves by itself' : 'the seat switch'));
       x.st = 'done';
       m.switched = true;
       abort(m, link, ctx, 'seat switch');
@@ -474,6 +477,23 @@ function switched(m, positions) {
   })[0] || null;
 }
 
+// An axis switched() found moving by itself: stop as the seat switch. Fore-aft going forward when we don't drive it
+// forward is the module's own move after a front backrest fold (or a forward switch press whose signal wasn't heard):
+// logged as that, with its own why.
+function stopMovedByItself(m, link, ctx, axis, pos) {
+  const x = m.axes[axis];
+  const from = x && x.dir && x.st !== 'wait' ? x.best : m.seen[axis];
+  m.switched = true;
+  if (axis === 'SLV' && pos > from) {
+    m.byItself = true;
+    ctx.log('move: SLV ' + from + ' -> ' + pos + ': the seat moved by itself (a backrest fold?): stop');
+    abort(m, link, ctx, 'the seat moved by itself');
+    return;
+  }
+  ctx.log('move: ' + axis + ' moved by itself (' + m.seen[axis] + ' -> ' + pos + '): the seat switch: stop');
+  abort(m, link, ctx, 'seat switch');
+}
+
 function onPositions(m, ctx, positions) {
   m.order.forEach((a) => {
     if (positions[a] === undefined) return;
@@ -540,9 +560,7 @@ function onAnswer(m, link, ctx, a) {
         onPositions(m, ctx, positions);
         const sw = m.aborted ? null : switched(m, positions);
         if (sw) {
-          ctx.log('move: ' + sw + ' moved by itself (' + m.seen[sw] + ' -> ' + positions[sw] + '): the seat switch: stop');
-          m.switched = true;
-          abort(m, link, ctx, 'seat switch');
+          stopMovedByItself(m, link, ctx, sw, positions[sw]);
           return null;
         }
         running(m).forEach((x) => { if (m.axes[x].st === 'run') stalled(m, link, ctx, x); });
