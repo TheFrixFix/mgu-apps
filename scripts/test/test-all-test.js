@@ -21,7 +21,7 @@ const SUITES = {
   app: 'apps/automations/tools/test.js'
 };
 
-const roots = [];   // the temporary repos, removed at the end
+const roots = [];   // the temporary repos, removed at the end or on an interrupt (cleanUp)
 let passed = 0;
 const failures = [];
 const tests = [];
@@ -32,6 +32,24 @@ function rmrf(p) {
   if (fs.lstatSync(p).isDirectory()) { fs.readdirSync(p).forEach((f) => rmrf(path.join(p, f))); fs.rmdirSync(p); }
   else fs.unlinkSync(p);
 }
+// Removes the temporary repos, first killing any stand-in a 'hang' suite left running (listed in fake/pids).
+function cleanUp() {
+  roots.forEach((r) => {
+    const f = path.join(r, 'fake', 'pids');
+    if (fs.existsSync(f)) {
+      fs.readFileSync(f, 'utf8').split('\n').filter((l) => l).forEach((p) => {
+        try { process.kill(+p, 'SIGKILL'); } catch (e) { /* already gone */ }
+      });
+    }
+    rmrf(r);
+  });
+}
+// An interrupted run cleans up too, so neither the repos nor a hanging stand-in outlive it.
+[['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]].forEach((s) => process.on(s[0], () => {
+  cleanUp();
+  console.log('test-all-test: interrupted (' + s[0] + '); temporary repos removed');
+  process.exit(s[1]);
+}));
 function mkdirp(p) { if (!fs.existsSync(p)) { mkdirp(path.dirname(p)); fs.mkdirSync(p); } }
 function write(file, text, mode) { mkdirp(path.dirname(file)); fs.writeFileSync(file, text); if (mode) fs.chmodSync(file, mode); }
 
@@ -344,7 +362,7 @@ function main() {
         (failures.length > 5 ? ' and ' + (failures.length - 5) + ' more' : '') + tail
       : 'PASSED: ' + passed + ' passed, 0 failed' + tail);
     process.exitCode = failures.length ? 1 : 0;
-    roots.forEach(rmrf);
+    cleanUp();
   });
 }
 main();
