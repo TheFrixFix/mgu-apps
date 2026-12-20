@@ -195,6 +195,21 @@ class SignalTracker {
           : state === false ? 'signal seat switch released' : 'signal seat switch unknown: ' + text;
         add(this.change(passenger ? 'seatPS' : 'seatDR', state + '|' + text, (passenger ? 'passenger: ' : '') + line));
       }
+    } else if (msg.key === P.EV.interlock || msg.key === P.EV.interlockPS) {
+      // the seat module's own fore-aft byte, in hex as the captures show it
+      const passenger = msg.key === P.EV.interlockPS;
+      const v = passenger ? this.car.posPS : this.car.posDR;
+      if (v !== null) {
+        add(this.change(passenger ? 'posPS' : 'posDR', v, 'signal seat module position ' +
+          (passenger ? 'passenger ' : 'driver ') + P.hexN(v, 2)));
+      }
+    }
+    if (msg.key === P.EV.checkControl || msg.key === P.EV.cond) {
+      // the backrests from the Check Control list; a switch-off forgets a fold
+      [['foldDR', 'driver'], ['foldPS', 'passenger']].forEach((x) => {
+        const v = this.car[x[0]];
+        if (v !== null) add(this.change(x[0], v, 'signal backrest ' + x[1] + (v ? ' folded' : ' not folded')));
+      });
     }
     return out;
   }

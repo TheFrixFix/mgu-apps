@@ -409,6 +409,252 @@ function outReady(opts) {
   return h;
 }
 
+// --- a return waits while the seat module moves the seat by itself (a backrest fold and its raise) -------------------
+
+// The front backrest folded at t and raised `raise` ms after the module's forward drive ended (it drives forward
+// ~360 counts, ~8 s, and back exactly): the fold's Check Control ID while folded (the car sends it only while on),
+// the forward drive 1.2 s after the fold and the drive back 0.6 s after the raise, so that the module's first
+// position event (the sim's comes 1 s into a drive) is 2.2 s after the fold and 1.6 s after the raise, as on the car
+// (visit 2: 2.17 s and 1.56 s). -> { t, forwardEnd, raisedAt, backAt, backEnd }, filled in as the run reaches them.
+function foldAndRaise(h, t, raise, seat) {
+  const f = { t: t };
+  const field = seat === 'passenger' ? 'foldPS' : 'foldDR';
+  const set = (v) => { const p = {}; p[field] = v; h.car.set(p, h.t); };
+  h.at(t, () => set(true));
+  h.at(t + 1200, () => {
+    f.from = h.seat(seat).SLV;
+    f.forwardEnd = Math.ceil(h.car.driveTo('SLV', f.from + 360, h.t, seat));
+    f.raisedAt = f.forwardEnd + raise;
+    f.backAt = f.raisedAt + 600;
+    h.at(f.raisedAt, () => set(false));
+    h.at(f.backAt, () => { f.backEnd = Math.ceil(h.car.driveTo('SLV', f.from, h.t, seat)); });
+  });
+  return f;
+}
+
+const MODULE_WAIT = /waits for the seat module/;
+
+test('a driver\'s buckle while the seat module drives the seat back after a backrest raise (car off: its own ' +
+  'position events only) waits until they have been still for 2 s, then returns to where the driver sat; plain ' +
+  'Out meanwhile, logged', () => {
+  const h = outReady();
+  const f = foldAndRaise(h, 22000, 3000);
+  h.run(f.t + 100);
+  h.at(38000, () => h.car.set({ beltDR: 1 }, h.t));   // during the drive back (about 36.4 to 43.4 s)
+  h.run(38100);
+  assert.ok(h.car.c.beltDR === 1 && f.backAt < 38000 && f.backEnd > 39000, 'the buckle came during the drive back: ' +
+    JSON.stringify(f));
+  assert.strictEqual(h.status, 'out', 'plain Out while it waits: ' + h.logs.join('\n'));
+  assert.ok(h.logs.some((l) => MODULE_WAIT.test(l)), h.logs.join('\n'));
+  h.run(60000);
+  const first = jobsSent(h).filter((j) => j.t >= 38000)[0];
+  assert.ok(first && first.t >= f.backEnd + 2000, 'no motor job until 2 s after the module stopped (' + f.backEnd +
+    '): ' + JSON.stringify(first) + '\n' + h.logs.join('\n'));
+  assert.ok(first.t <= f.backEnd + 2000 + 1000 + 800, 'and then at once: ' + first.t);
+  assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+  assert.ok(Math.abs(h.seat().SLV - 33000) <= TOLERANCE, 'returned: ' + h.seat().SLV);
+});
+
+// The passenger Out (car on, the seat 200 back): unbuckled at 1.5 s, the exit done by about 9 s.
+function passengerOut(o) {
+  const h = passengerHarness(o);
+  h.at(1500, () => h.car.set({ beltPS: 0 }, h.t));
+  h.run(11000);
+  assert.strictEqual(h.pstatus, 'out', h.pstatus + '\n' + h.logs.join('\n'));
+  return h;
+}
+
+test('passenger, car on: a buckle after the fold message went away but before the seat module\'s drive back has ' +
+  'sent anything waits too (the 2 s count from the fold going away), until the drive back has been still for 2 s', () => {
+  const h = passengerOut();
+  const f = foldAndRaise(h, 12000, 3000, 'passenger');
+  h.run(f.t + 2100);
+  h.at(f.raisedAt + 700, () => h.car.set({ beltPS: 1 }, h.t));   // the fold gone, the drive back not yet begun
+  h.run(f.raisedAt + 800);
+  assert.ok(h.logs.some((l) => /^\d+ passenger: passenger buckled, door shut: waits for the seat module/.test(l)), h.logs.join('\n'));
+  h.run(f.raisedAt + 30000);
+  const first = jobsSent(h).filter((j) => j.t >= f.raisedAt)[0];
+  assert.ok(first && first.t >= f.backEnd + 2000, 'no motor job until 2 s after the drive back (' + f.backEnd + '): ' +
+    JSON.stringify(first) + '\n' + h.logs.join('\n'));
+  assert.strictEqual(h.pstatus, 'ready', h.logs.join('\n'));
+  assert.ok(Math.abs(h.seat('passenger').SLV - 33000) <= TOLERANCE, 'returned: ' + h.seat('passenger').SLV);
+});
+
+test('a fold heard for a seat during its move (car on) stops it as the seat switch: the passenger\'s exit and ' +
+  'return, the driver\'s return; STOP, Out, the sitting position kept, no Fault count, the other seat untouched', () => {
+  const FOLD_STOP = /the backrest folded: stop/;
+  // the passenger's exit
+  const e = passengerHarness();
+  e.at(1500, () => e.car.set({ beltPS: 0 }, e.t));
+  e.at(2600, () => e.car.set({ foldPS: true }, e.t));
+  e.run(12000);
+  const estop = stopAfter(e, 2600);
+  assert.ok(estop && estop.seat === 'passenger' && estop.t - 2600 <= 300, 'exit: STOP at once: ' + JSON.stringify(estop));
+  assert.ok(jobsSent(e).every((j) => j.t <= estop.t), 'exit: no motor job after the STOP');
+  assert.strictEqual(e.pstatus, 'out', 'exit: ' + e.logs.join('\n'));
+  assert.strictEqual(e.state.passenger.sitting.SLV, 33000, 'exit: the sitting position kept');
+  assert.strictEqual(e.state.passenger.failures, 0, 'exit: no Fault count');
+  assert.ok(e.logs.some((l) => /^\d+ passenger: the backrest folded: stop/.test(l)), 'exit: ' + e.logs.join('\n'));
+  // the passenger's return
+  const r = passengerOut();
+  r.at(12000, () => r.car.set({ beltPS: 1 }, r.t));
+  r.at(13000, () => r.car.set({ foldPS: true }, r.t));
+  r.run(25000);
+  const rstop = stopAfter(r, 13000);
+  assert.ok(rstop && rstop.t - 13000 <= 300, 'return: STOP at once: ' + JSON.stringify(rstop) + '\n' + r.logs.join('\n'));
+  assert.ok(jobsSent(r).some((j) => j.t >= 12000 && j.t < 13000), 'return: it had started');
+  assert.ok(jobsSent(r).every((j) => j.t <= rstop.t), 'return: no motor job after the STOP');
+  assert.strictEqual(r.pstatus, 'out: buckle again', 'return: Out, buckled with the door shut: ' + r.logs.join('\n'));
+  assert.strictEqual(r.state.passenger.sitting.SLV, 33000, 'return: the sitting position kept');
+  assert.strictEqual(r.state.passenger.failures, 0, 'return: no Fault count');
+  assert.ok(r.logs.some((l) => FOLD_STOP.test(l)), 'return: ' + r.logs.join('\n'));
+  // the driver's return after a switch-on
+  const d = outReady();
+  d.at(25000, () => d.car.set({ cond: READY }, d.t));
+  d.at(25900, () => d.car.set({ foldDR: true }, d.t));
+  d.run(40000);
+  const dstop = stopAfter(d, 25900);
+  assert.ok(jobsSent(d).some((j) => j.t >= 25000 && j.t < 25900), 'driver: the return had started');
+  assert.ok(dstop && dstop.t - 25900 <= 300, 'driver: STOP at once: ' + JSON.stringify(dstop) + '\n' + d.logs.join('\n'));
+  assert.strictEqual(d.status, 'out', 'driver: ' + d.logs.join('\n'));
+  assert.strictEqual(d.state.sitting.SLV, 33000, 'driver: the sitting position kept');
+  assert.ok(d.logs.some((l) => /^\d+ the backrest folded: stop/.test(l)), 'driver: ' + d.logs.join('\n'));
+  assert.ok(d.car.jobs.every((j) => j.seat === 'driver'), 'the passenger seat untouched');
+});
+
+test('a return event that has waited 20 s with the seat module still moving the seat is dropped: nothing moves, ' +
+  'the seat stays Out; a new buckle once the module is still returns it', () => {
+  const h = outReady();
+  // the module keeps driving the driver's seat forward from 22 s to 50 s
+  h.at(22000, () => h.car.seatSwitch('SLV', 1, h.t, 28000));
+  h.at(25000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(44900);
+  assert.ok(h.logs.some((l) => MODULE_WAIT.test(l)), h.logs.join('\n'));
+  assert.ok(!h.logs.some((l) => /waited 20 s: no return/.test(l)), 'not before 20 s');
+  h.run(45100);
+  assert.ok(h.logs.some((l) => /^45000 the seat module still moves the seat after the return waited 20 s: no return/.test(l)),
+    h.logs.join('\n'));
+  h.run(70000);
+  assert.deepStrictEqual(jobsSent(h).filter((j) => j.t >= 25000), [], 'nothing moved');
+  assert.strictEqual(h.status, 'out');
+  h.at(71000, () => h.car.set({ beltDR: 0 }, h.t));
+  h.at(72000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(100000);   // back from about 34070, some 21 s
+  assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+  assert.ok(Math.abs(h.seat().SLV - 33000) <= TOLERANCE, 'returned: ' + h.seat().SLV);
+});
+
+test('a return event waiting for the seat module is forgotten as the door wait is: the seat switch, a memory ' +
+  'button, Disabled, a sleep, a profile change, a switch-off (the passenger\'s too); nothing moves once the module ' +
+  'is still', () => {
+  const withProfile = { car: { car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 1, doorDR: 0, profile: 0 } } };
+  [['the seat switch', (h) => { h.car.set({ seatDR: [[1, 1]] }, h.t); h.at(h.t + 200, () => h.car.set({ seatDR: null }, h.t)); }],
+    ['memory 1', (h) => { h.car.set({ seatDR: [[9, 1]] }, h.t); h.at(h.t + 200, () => h.car.set({ seatDR: null }, h.t)); }],
+    ['disabled', (h) => { h.settings({ enabled: false }); h.at(h.t + 500, () => h.settings({ enabled: true })); }],
+    ['woke from a sleep', (h) => h.sleep(h.t, 60000)],
+    ['the profile change', (h) => h.car.set({ profile: 10 }, h.t), withProfile]].forEach((c) => {
+    const h = outReady(c[2]);
+    foldAndRaise(h, 22000, 3000);
+    h.at(38000, () => h.car.set({ beltDR: 1 }, h.t));
+    h.at(39000, () => c[1](h));
+    h.run(60000);
+    assert.ok(h.logs.some((l) => MODULE_WAIT.test(l)), c[0] + ': it waited: ' + h.logs.join('\n'));
+    assert.ok(h.logs.some((l) => l.indexOf(c[0]) >= 0 && /no longer waits for the seat module/.test(l)),
+      c[0] + ': forgotten: ' + h.logs.join('\n'));
+    assert.deepStrictEqual(jobsSent(h).filter((j) => j.t >= 38000), [], c[0] + ': nothing moved');
+  });
+  const p = passengerOut();
+  const f = foldAndRaise(p, 12000, 3000, 'passenger');
+  p.run(f.t + 1300);
+  p.at(f.backAt + 1000, () => p.car.set({ beltPS: 1 }, p.t));
+  p.at(f.backAt + 2000, () => p.car.set({ cond: ENDING }, p.t));
+  p.run(f.backAt + 30000);
+  assert.ok(p.logs.some((l) => /^\d+ passenger: switched off: the return no longer waits for the seat module/.test(l)),
+    'passenger: ' + p.logs.join('\n'));
+  assert.deepStrictEqual(jobsSent(p).filter((j) => j.t >= f.t), [], 'passenger: nothing moved');
+});
+
+test('the Check Control subscription is optional: refused or never answered, easy exit still becomes ready, and a ' +
+  'return still waits for the seat module\'s own position events; a refused seat subscription is logged as losing ' +
+  'both the seat switch and the module\'s positions', () => {
+  [{ what: 'refused', car: { refuseSubs: ['0xb51b'] } }, { what: 'never answered', car: { silentSubs: ['0xb51b'] } }]
+    .forEach((c) => {
+      const h = new Harness({ core: AUTOMATIC, car: Object.assign({ car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 1,
+        doorDR: 0 } }, c.car) });
+      h.run(1000);
+      assert.deepStrictEqual(h.statuses, ['starting', 'ready'], c.what + ': ' + h.logs.join('\n'));
+      if (c.what === 'refused') {
+        assert.ok(h.logs.some((l) => /subscribe checkControl: subscription refused .*\(optional: a backrest fold is not heard/.test(l)),
+          h.logs.join('\n'));
+      }
+      outAndBackIn(h);
+      const f = foldAndRaise(h, 22000, 3000);
+      h.at(38000, () => h.car.set({ beltDR: 1 }, h.t));
+      h.run(60000);
+      const first = jobsSent(h).filter((j) => j.t >= 38000)[0];
+      assert.ok(first && first.t >= f.backEnd + 2000, c.what + ': waited for the positions: ' + JSON.stringify(first));
+      assert.strictEqual(h.status, 'ready', c.what + ': ' + h.logs.join('\n'));
+    });
+  const s = standingInP({ car: { car: { cond: DRIVING, gear: P, speedKmh: 0 }, refuseSubs: ['0xb512'] } });
+  s.run(1000);
+  assert.ok(s.logs.some((l) => /subscribe seat: .*a return does not wait for the seat module's own moves/.test(l)), s.logs.join('\n'));
+});
+
+// A fold fixture (fixtures/visit2-fold.tsv, visit8-fold-off.tsv; their headers have the timelines) replayed with the
+// driver's seat Out (restored, and the seat where the exit left it): the condition, the seat module's own positions
+// and the Check Control list come from the recording; the simulated car adds the rest (standing in P, the doors shut,
+// the driver unbuckled) and its seat moves only with our jobs.
+function replayFold(file) {
+  const rec = loadRecording(path.join(__dirname, 'fixtures', file));
+  const h = new Harness({ wall0: rec.wall0, core: { saved: { automatic: true, sitting: { SLV: 33000 }, out: { SLV: 32800 } } },
+    car: { quiet: ['cond', 'interlock', 'checkControl'], seat: { SLV: 32800 },
+      car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 0, doorDR: 0 } } });
+  h.replay(rec.events);
+  return h;
+}
+
+test('visit 8 F replayed (car off, no fold message): the driver\'s buckle during the module\'s drive back after the ' +
+  'raise (59.8 to 63.8 s) waits until its positions have been still for 2 s, then the seat returns', () => {
+  const h = replayFold('visit8-fold-off.tsv');
+  h.at(61000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(61100);
+  assert.ok(h.logs.some((l) => /^61000 driver buckled, door shut: waits for the seat module .*moved by itself/.test(l)),
+    h.logs.join('\n'));
+  h.run(80000);
+  const first = jobsSent(h).filter((j) => j.t >= 61000)[0];
+  assert.ok(first && first.t >= 63794 + 2000 && first.t <= 63794 + 2000 + 800, 'the return 2 s after the last ' +
+    'position event (63794): ' + JSON.stringify(first));
+  assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+  assert.ok(Math.abs(h.seat().SLV - 33000) <= TOLERANCE, 'returned: ' + h.seat().SLV);
+});
+
+test('visit 2 replayed (car on): a driver\'s buckle after the driver\'s raise (208.4 s) but before the module\'s ' +
+  'first position event (209.2 s) waits, until the drive back (to 218.2 s) has been still for 2 s; the next fold ' +
+  '(222.8 s) stops that return as the seat switch; the passenger\'s drive back does not hold the driver\'s return', () => {
+  const h = replayFold('visit2-fold.tsv');
+  h.at(208800, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(208900);
+  assert.ok(h.logs.some((l) => /^208800 driver buckled, door shut: waits for the seat module/.test(l)), h.logs.join('\n'));
+  h.run(222700);
+  const first = jobsSent(h).filter((j) => j.t >= 208800)[0];
+  assert.ok(first && first.t >= 218153 + 2000 && first.t <= 218153 + 2000 + 800, 'the return 2 s after the last ' +
+    'position event (218153): ' + JSON.stringify(first));
+  assert.strictEqual(h.status, 'returning', h.logs.join('\n'));
+  h.run(240000);
+  const stop = stopAfter(h, 222792);
+  assert.ok(stop && stop.t - 222792 <= 300, 'STOP at the fold: ' + JSON.stringify(stop));
+  assert.ok(jobsSent(h).every((j) => j.t <= stop.t), 'no motor job after it');
+  assert.ok(h.logs.some((l) => /^222792 the backrest folded: stop/.test(l)), h.logs.join('\n'));
+  assert.strictEqual(h.status, 'out: buckle again', 'Out with the sitting position kept: ' + h.logs.join('\n'));
+  assert.strictEqual(h.state.sitting.SLV, 33000);
+
+  const p = replayFold('visit2-fold.tsv');
+  p.at(70000, () => p.car.set({ beltDR: 1 }, p.t));   // the passenger's drive back, 68146 to 75149
+  p.run(80000);
+  const pfirst = jobsSent(p).filter((j) => j.t >= 70000)[0];
+  assert.ok(pfirst && pfirst.t - 70000 <= 800, 'the driver returns at once: ' + JSON.stringify(pfirst) + '\n' + p.logs.join('\n'));
+});
+
 test('interrupted return (the driver\'s door opens): the seat stops at once, Out; shutting the door returns nothing ' +
   '(the door wait does not apply after a door stop); the next buckle returns it to the original sitting position', () => {
   const h = outReady();
@@ -645,6 +891,33 @@ test('a failing exit (the seat module silent mid-move): a switch-on, or the rear
     assert.strictEqual(h.status, c.status, c.what);
     assert.strictEqual(h.persists[h.persists.length - 1].value.sitting.SLV, 33000, c.what + ': the sitting position kept');
   });
+});
+
+test('with one seat on, a move whose overall deadline passes while its session\'s close is still answered "response ' +
+  'pending" sends its try again only once that close has run out, never beside it; the next try then works', () => {
+  const CLOSE = 'f26d10000001000000010100';
+  const OPEN = 'f26d10000001000000010300';
+  const gw = (h) => h.sent.filter((x) => / 0xf8a6 /.test(x.line)).map((x) => ({ t: x.t, hex: x.line.split(/\s+/)[6] }));
+  const plain = standingInP();
+  switchOffAt(plain, 1000);
+  plain.run(20000);
+  const closeAt = gw(plain).filter((c) => c.hex === CLOSE)[0].t;
+  // the same exit, the module answering only "pending" from its close on for 30 s
+  const h = standingInP();
+  switchOffAt(h, 1000);
+  h.at(closeAt - 20, () => { h.car.o.pendingEveryMs = 4000; });
+  h.at(closeAt + 30000, () => { h.car.o.pendingEveryMs = 0; });
+  h.run(80000);
+  const exp = h.logs.filter((l) => /the move's deadline \(close\)/.test(l))[0];
+  assert.ok(exp, 'the move ran out of time while closing: ' + h.logs.slice(-5).join(' | '));
+  const expiredAt = +exp.split(' ')[0];
+  const lastPending = closeAt + h.car.o.udsMs + Math.floor((expiredAt - closeAt - h.car.o.udsMs) / 4000) * 4000;
+  const reopen = gw(h).filter((c) => c.hex === OPEN && c.t >= expiredAt)[0];
+  assert.ok(reopen, 'tried again');
+  // the close stays in the gateway up to 5 s after its last "pending" (the link's pending wait)
+  assert.ok(reopen.t >= lastPending + 5000, 'the try again at ' + reopen.t + ', the close last answered pending at ' +
+    lastPending + ', the move expired at ' + expiredAt);
+  assert.strictEqual(h.status, 'out', h.logs.slice(-3).join(' | '));
 });
 
 // Each move, from opening the extended session to the answer to closing it: [from, to] (the close's answer comes a
@@ -3553,6 +3826,84 @@ test('signals: the driver profile number (0x100b 0x8004) is one byte, init null,
   assert.strictEqual(car.profile, 14);
   ev('');
   assert.strictEqual(car.profile, 14, 'an empty payload changes nothing');
+});
+
+test('signals: the seat module\'s own positions (0xb512 0x800a driver, 0x8007 passenger) are 5 bytes, byte 1 ' +
+  'fore-aft; a change of byte 1 keeps that seat busy for 2 s; unheard, the first value, a repeat or a change of byte 0 ' +
+  'alone does not; a short payload changes nothing; no edges', () => {
+  const car = signals.init();
+  const ev = (key, hex, t) => signals.onEvent(car, { type: 'ev', key: key, hex: hex }, t);
+  const busy = (seat, t) => signals.moduleBusy(car, seat, t);
+  assert.ok(!busy('driver', 0) && !busy('passenger', 0), 'unheard: not busy');
+  assert.strictEqual(signals.moduleIdleAt(car, 'driver'), null, 'unheard: no time');
+  assert.deepStrictEqual(ev('0xb512 0x800a', '393bffffff', 100), []);
+  assert.ok(!busy('driver', 100), 'the first value is no change');
+  ev('0xb512 0x800a', '393bffffff', 1100);
+  ev('0xb512 0x800a', '3a3bffffff', 1200);
+  assert.ok(!busy('driver', 1200), 'a repeat, or byte 0 alone, is no change');
+  assert.deepStrictEqual(ev('0xb512 0x800a', '3944ffffff', 2000), [], 'no edge');
+  assert.ok(busy('driver', 2000) && busy('driver', 3999), 'busy for 2 s after the change');
+  assert.ok(!busy('driver', 4000), 'not 2 s after it');
+  assert.strictEqual(signals.moduleIdleAt(car, 'driver'), 4000);
+  assert.ok(!busy('passenger', 2000), 'the driver\'s change does not make the passenger seat busy');
+  ev('0xb512 0x8007', '3a15ffffff', 2100);
+  ev('0xb512 0x8007', '3a1bffffff', 3000);
+  assert.ok(busy('passenger', 4999) && !busy('passenger', 5000), 'the passenger seat, from its own change');
+  ev('0xb512 0x800a', '39', 4500);
+  assert.strictEqual(signals.moduleIdleAt(car, 'driver'), 4000, 'a short payload changes nothing');
+  ev('0xb512 0x800a', '3944ffffff', 4600);
+  assert.ok(!busy('driver', 4600), 'the short payload was no value: 44 again is no change');
+});
+
+test('signals: the Check Control list (0xb51b 0x801c) is 8 bytes with IDs in bytes 2-3, 4-5 and 6-7: 0117 the ' +
+  'driver\'s backrest folded, 0118 the passenger\'s, in any slot; folded keeps that seat busy, and the 2 s also count ' +
+  'from the fold going away; unheard is not folded; a short payload changes nothing; no edges', () => {
+  const car = signals.init();
+  const ev = (hex, t) => signals.onEvent(car, { type: 'ev', key: '0xb51b 0x801c', hex: hex }, t);
+  const busy = (seat, t) => signals.moduleBusy(car, seat, t);
+  assert.ok(!signals.folded(car, 'driver') && !signals.folded(car, 'passenger'), 'unheard: not folded');
+  assert.deepStrictEqual(ev('00000000fffefffe', 0), []);
+  assert.ok(!signals.folded(car, 'driver') && !busy('driver', 0), 'empty list: not folded, not busy');
+  assert.deepStrictEqual(ev('0000000f0117fffe', 1000), [], 'no edge');
+  assert.ok(signals.folded(car, 'driver') && !signals.folded(car, 'passenger'), 'the driver\'s 0117 in slot 2');
+  assert.ok(busy('driver', 1000) && busy('driver', 600000), 'busy for as long as it is folded');
+  assert.strictEqual(signals.moduleIdleAt(car, 'driver'), Infinity);
+  assert.ok(!busy('passenger', 1000));
+  ev('00000118000efffe', 2000);
+  assert.ok(!signals.folded(car, 'driver') && signals.folded(car, 'passenger'), 'the passenger\'s 0118 in slot 1');
+  assert.ok(busy('driver', 3999) && !busy('driver', 4000), 'the driver\'s busy 2 s after the fold went away');
+  ev('0000000f00420117', 5000);
+  assert.ok(signals.folded(car, 'driver') && !signals.folded(car, 'passenger'), 'the driver\'s 0117 in slot 3');
+  ev('000000', 6000);
+  assert.ok(signals.folded(car, 'driver'), 'a short payload changes nothing');
+  ev('0000000efffefffe', 7000);
+  assert.ok(!signals.folded(car, 'driver') && busy('driver', 8999) && !busy('driver', 9000));
+  ev('0000000efffefffe', 8000);
+  assert.ok(!busy('driver', 9000), 'a repeat of the list without the fold is no new going away');
+});
+
+test('signals: the car stops updating the Check Control list once off, so a switch-off forgets a heard fold as if ' +
+  'it went away then, and a list heard while off is ignored; the module\'s own positions still count', () => {
+  const car = signals.init();
+  const cc = (hex, t) => signals.onEvent(car, { type: 'ev', key: '0xb51b 0x801c', hex: hex }, t);
+  const hex2 = (v) => ('0' + v.toString(16)).slice(-2);
+  const cond = (c, t) => signals.onEvent(car, { type: 'ev', key: '0x1531 0x8002', hex: '0000000000' + hex2(c) + '02' }, t);
+  const pos = (v, t) => signals.onEvent(car, { type: 'ev', key: '0xb512 0x8007', hex: '3a' + hex2(v) + 'ffffff' }, t);
+  cond(DRIVING, 0);
+  cc('00000118fffefffe', 1000);
+  assert.ok(signals.folded(car, 'passenger'), 'folded, car on');
+  cond(ENDING, 5000);
+  assert.ok(!signals.folded(car, 'passenger'), 'forgotten at the switch-off');
+  assert.ok(signals.moduleBusy(car, 'passenger', 6999) && !signals.moduleBusy(car, 'passenger', 7000),
+    'the 2 s from the switch-off');
+  cc('00000118fffefffe', 8000);
+  assert.ok(!signals.folded(car, 'passenger') && !signals.moduleBusy(car, 'passenger', 8000), 'a list heard while off is ignored');
+  pos(0x15, 9000);
+  pos(0x20, 10000);
+  assert.ok(signals.moduleBusy(car, 'passenger', 11999) && !signals.moduleBusy(car, 'passenger', 12000), 'positions count while off');
+  cond(DRIVING, 20000);
+  cc('00000118fffefffe', 20100);
+  assert.ok(signals.folded(car, 'passenger'), 'heard again once on');
 });
 
 test('returned is cleared by a profile change: the same number heard again does not clear it, a change to 10 does', () => {

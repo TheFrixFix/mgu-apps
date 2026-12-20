@@ -45,9 +45,11 @@
 //                                                 rearBlock, rearBlocked, rearBlockedNow, rearCheck
 //   the return                                    onReturnEvent, startReturn (moved while out: MOVED_COUNTS),
 //                                                 doorWaitCheck, forgetDoorWait, resume, cancelResume, mayRearward
+//   a return waiting for the seat module          returnOrWait, moduleWaitCheck (MODULE_WAIT_MS), forgetModuleWait
 //   the passenger's triggers                      onPassengerUnbuckled, onPassengerBuckled, passengerBeltLevel,
 //                                                 passengerCheck, clearPassengerWait
 //   the seat switch and memory buttons            seatSwitchCheck, memoryHeld
+//   a backrest fold during a move                 foldCheck
 //   a driver profile change                       profileCheck
 //   the out position check (driver, back on)      armOutCheck, sendOutCheck, outCheckAnswer, forgetOut
 //   a move's end                                  moveDone (sitting kept across trips: SITTING_TOLERANCE),
@@ -89,6 +91,9 @@ const MOVED_COUNTS = 10;
 // noise only, so the seat is untouched; a larger change is the driver moving the seat.
 const SITTING_TOLERANCE = 2;
 const MAX_FAILURES = 3;   // failed moves in a row before Fault
+// The longest a return event waits for the seat module to stop moving the seat by itself (its drive after a
+// backrest fold or raise takes about 8 s); still moving then, the event is dropped.
+const MODULE_WAIT_MS = 20000;
 const REAR_PASSENGER = 'rear passenger';
 
 function validPosition(p) {
@@ -119,8 +124,10 @@ function freshSeat(sitting, out, rearBelt, profile) {
                           // unbuckling); started only when the belt is heard as exactly 0 and the car stands
     buckleEdge: false,    // passenger: a buckled edge was heard (a new buckle); unbuckled or consumed clears it,
                           // unknown keeps it so a stopped move knows a new buckle came after the unbuckling
-    doorWait: false       // driver: a return event came with the door not shut; returns when it shuts.
+    doorWait: false,      // driver: a return event came with the door not shut; returns when it shuts.
                           // Not persisted
+    moduleWait: null      // { since }: a return event came while the seat module moved this seat by itself; returns
+                          // once it has stopped, given up after MODULE_WAIT_MS. Not persisted
   };
 }
 
@@ -232,7 +239,7 @@ function status(s, seat, now) {
 // condition. Called after the other details are ruled out. A level: it changes only what is published.
 function outHint(s, seat, now) {
   const d = seatOf(s, seat);
-  if (d.phase !== 'out' || d.doorWait || d.blocked || d.resume) return false;
+  if (d.phase !== 'out' || d.doorWait || d.moduleWait || d.blocked || d.resume) return false;
   if (seat === 'driver' && s.outCheck) return false;
   const belt = seat === 'passenger' ? s.car.beltPS : s.car.beltDR;
   if (belt !== 1 || !signals.doorShut(s.car, seat) || !signals.standing(s.car, now, s.automatic)) return false;
@@ -279,7 +286,8 @@ function step(prev, input) {
   const ctx = { now: input.mono, wall: input.wall, out: out, log: (t) => out.log.push(t) };
   ctx.stopSoon = (unit, now) => stopSoonFor(s, unit, now === undefined ? ctx.now : now);
   // both seats share the gateway while the passenger seat is on, or while a passenger move switched off just now
-  // is still ending (one queue until it has ended); with the passenger never on, the driver's link is the old one
+  // is still ending (one queue until it has ended); with the passenger never on, the driver's requests go out in
+  // their own order at once (no pump)
   ctx.shared = passengerEnabled(s) || !!(s.passenger && s.passenger.motion);
   wakeCheck(s, ctx);
   guard(s, ctx);
@@ -295,6 +303,7 @@ function step(prev, input) {
   sendOutCheck(s, ctx);
   SEATS.forEach((seat) => resume(s, seat, ctx));
   doorWaitCheck(s, ctx);
+  SEATS.forEach((seat) => moduleWaitCheck(s, seat, ctx));
   passengerCheck(s, ctx);
   linkLib.pump(s.link, ctx);
 
@@ -311,6 +320,12 @@ function step(prev, input) {
   SEATS.forEach((seat) => {
     const d = seatOf(s, seat);
     if (d.motion) w = Math.min(w, motion.wakeAt(d.motion));
+    if (d.moduleWait) {
+      // when the seat module's quiet time ends, or the wait gives up
+      const idle = signals.moduleIdleAt(s.car, seat);
+      w = Math.min(w, d.moduleWait.since + MODULE_WAIT_MS);
+      if (idle !== null && idle > input.mono) w = Math.min(w, idle);
+    }
   });
   // while a move runs, or the Out hint is shown, a tick when the gear heard last goes stale: standing is lost
   // then without an event
@@ -356,12 +371,70 @@ function doorWaitCheck(s, ctx) {
     return;
   }
   if (signals.seatHeld(s.car, 'driver')) { ctx.log('the driver\'s door shut, the seat switch held: no return'); return; }
-  ctx.log('the driver\'s door shut after the buckle or switch-on: return');
-  startReturn(s, 'driver', ctx);
+  returnOrWait(s, 'driver', ctx, 'the driver\'s door shut after the buckle or switch-on');
 }
 
-// Also drops a return event held for the out position check.
+// A return event whose other conditions hold: the return starts now, or, while the seat module moves this seat by
+// itself (its backrest folded, or its own position changed within its quiet time), it waits (moduleWaitCheck).
+function returnOrWait(s, seat, ctx, what) {
+  const d = seatOf(s, seat);
+  if (signals.moduleBusy(s.car, seat, ctx.now)) {
+    d.moduleWait = { since: ctx.now };
+    logSeat(seat, ctx, what + ': waits for the seat module to stop moving the seat (' +
+      (signals.folded(s.car, seat) ? 'the backrest is folded' : 'it moved by itself') + ')');
+    return;
+  }
+  logSeat(seat, ctx, what + ': return');
+  startReturn(s, seat, ctx);
+}
+
+// A return event waiting for the seat module: once the module has stopped moving the seat, the return starts if the
+// event's conditions still hold as heard now (the driver: no remote start, still buckled or the car on; the
+// passenger: still buckled; that seat's door shut, else the driver's door wait; its switch not held); otherwise, or
+// after MODULE_WAIT_MS, it is dropped and nothing moves. Leaving Out forgets it (forgetModuleWait for the rest).
+function moduleWaitCheck(s, seat, ctx) {
+  const d = seatOf(s, seat);
+  if (!d.moduleWait) return;
+  if (d.phase !== 'out' || d.motion) { d.moduleWait = null; return; }
+  if (signals.moduleBusy(s.car, seat, ctx.now)) {
+    if (ctx.now - d.moduleWait.since < MODULE_WAIT_MS) return;
+    d.moduleWait = null;
+    logSeat(seat, ctx, 'the seat module still moves the seat after the return waited ' + MODULE_WAIT_MS / 1000 + ' s: no return');
+    return;
+  }
+  if (!linkReady(s)) return;
+  d.moduleWait = null;
+  const stopped = 'the seat module has stopped moving the seat';
+  if (seat === 'driver' && s.car.remoteStart === true) { ctx.log(stopped + ' during a remote start: no return'); return; }
+  if (seat === 'driver' && s.car.beltDR !== 1 && !signals.switchedOn(s.car)) {
+    ctx.log(stopped + ', but the driver is no longer buckled and the car is off: no return');
+    return;
+  }
+  if (seat === 'passenger' && !signals.passengerBuckled(s.car)) {
+    logSeat(seat, ctx, stopped + ', but the passenger is no longer buckled: no return');
+    return;
+  }
+  if (signals.seatHeld(s.car, seat)) { logSeat(seat, ctx, stopped + ', the seat switch held: no return'); return; }
+  if (!signals.doorShut(s.car, seat)) {
+    if (seat === 'passenger') { logSeat(seat, ctx, stopped + ', the passenger door not shut: no return'); return; }
+    s.doorWait = true;
+    ctx.log(stopped + ', the driver\'s door not shut: returns when it shuts');
+    return;
+  }
+  logSeat(seat, ctx, stopped + ': return');
+  startReturn(s, seat, ctx);
+}
+
+function forgetModuleWait(s, seat, ctx, why) {
+  const d = seatOf(s, seat);
+  if (!d.moduleWait) return;
+  d.moduleWait = null;
+  logSeat(seat, ctx, why + ': the return no longer waits for the seat module');
+}
+
+// Also drops a return event held for the out position check, and one waiting for the seat module.
 function forgetDoorWait(s, ctx, why) {
+  forgetModuleWait(s, 'driver', ctx, why);
   if (s.outCheckEvent) {
     s.outCheckEvent = null;
     ctx.log(why + ': the return event held for the out position check is dropped');
@@ -408,6 +481,7 @@ function seatSwitchCheck(s, ctx) {
     if (!signals.seatHeld(s.car, seat)) return;
     const d = seatOf(s, seat);
     if (seat === 'driver') forgetDoorWait(s, ctx, signals.memoryPressed(s.car) ? 'memory ' + s.car.seatMemDR : 'the seat switch');
+    else forgetModuleWait(s, 'passenger', ctx, 'the seat switch');
     if (d.motion) {
       if (d.motion.aborted) return;
       logSeat(seat, ctx, 'the seat switch: stop');
@@ -415,6 +489,18 @@ function seatSwitchCheck(s, ctx) {
       return;
     }
     cancelResume(s, seat, ctx);
+  });
+}
+
+// A seat's front backrest heard folded (the Check Control message, sent only while the car is on) during any move
+// of that seat: it stops as the seat switch does (motion.seatSwitch), whatever "Disabled with rear passengers" says,
+// as the seat module then drives the seat itself. The other seat is untouched.
+function foldCheck(s, ctx) {
+  SEATS.forEach((seat) => {
+    const d = seatOf(s, seat);
+    if (!d.motion || d.motion.aborted || !signals.folded(s.car, seat)) return;
+    logSeat(seat, ctx, 'the backrest folded: stop');
+    motion.seatSwitch(d.motion, s.link, seatCtx(s, seat, ctx), 'backrest folded');
   });
 }
 
@@ -526,6 +612,7 @@ function forgetOut(s, ctx, why) {
 // on, but never rearward (motion.js holds the rearward fore-aft drive and STOPs it if it runs).
 function guard(s, ctx) {
   seatSwitchCheck(s, ctx);
+  foldCheck(s, ctx);
   SEATS.forEach((seat) => {
     const d = seatOf(s, seat);
     if (!d.motion || mayRearward(s, ctx, seat)) return;
@@ -569,6 +656,7 @@ function clearPassengerWait(s, ctx, why) {
   p.pendingExit = false;
   p.buckleEdge = false;
   if (had) logSeat('passenger', ctx, why + ': the passenger seat is not waiting to move');
+  forgetModuleWait(s, 'passenger', ctx, why);
 }
 
 function onSettings(s, ctx, input) {
@@ -700,8 +788,12 @@ function answers(s, ctx, list) {
       if (a.ok) {
         if (!optional) s.subsLeft = Math.max(0, s.subsLeft - 1);
       } else if (optional) {
-        ctx.log('subscribe ' + name + ': ' + a.why + (name === 'profile'
-          ? ' (optional: a profile change is not seen)' : ' (optional: the seat switch falls back to the positions)'));
+        const lost = {
+          profile: 'a profile change is not seen',
+          checkControl: 'a backrest fold is not heard; a return still waits for the seat module\'s own moves',
+          seat: 'the seat switch falls back to the positions, and a return does not wait for the seat module\'s own moves'
+        };
+        ctx.log('subscribe ' + name + ': ' + a.why + ' (optional: ' + (lost[name] || lost.seat) + ')');
       } else {
         s.subError = 'subscribe ' + name + ': ' + a.why;
         ctx.log(s.subError);
@@ -732,7 +824,10 @@ function onEdge(s, ctx, e) {
     s.blocked = '';
     if (e.type === 'switched-on') s.passenger.blocked = '';
   }
-  if (e.type === 'switched-off') forgetDoorWait(s, ctx, 'switched off');
+  if (e.type === 'switched-off') {
+    forgetDoorWait(s, ctx, 'switched off');
+    forgetModuleWait(s, 'passenger', ctx, 'switched off');
+  }
   // The rear belt memories clear at a switch-on after the car was off, and at nothing else. A service
   // restart while the car is on hears its first condition as on (no edge), so it is no switch-on. Auto start/stop
   // keeps the condition driving and a remote start keeps it standby (no edge); the driver's switch-on clears them
@@ -992,8 +1087,7 @@ function onReturnEvent(s, ctx, seat, e) {
     return;
   }
   if (signals.seatHeld(s.car, seat)) { logSeat(seat, ctx, what + ', the seat switch held: no return'); return; }
-  logSeat(seat, ctx, what + ', door shut: return');
-  startReturn(s, seat, ctx);
+  returnOrWait(s, seat, ctx, what + ', door shut');
 }
 
 // The return to the sitting position. With "Return even if the seat was moved" off, checked as it is

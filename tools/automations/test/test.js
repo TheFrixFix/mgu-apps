@@ -1976,6 +1976,23 @@ test('easy exit decision log: changes only, never periodic signals; rotation at 
   assert.deepStrictEqual(ps([]), ['passenger: signal seat switch released']);
   assert.deepStrictEqual(ps([[1, 1]]), ['passenger: signal seat switch held: height up']);
   assert.deepStrictEqual(ps([]), ['passenger: signal seat switch released']);
+  // the seat module's own fore-aft byte (each change) and the front backrests from the Check Control list
+  assert.deepStrictEqual(tr.update('ev 0xb512 0x800a 393bffffff'), ['signal seat module position driver 3b']);
+  assert.deepStrictEqual(tr.update('ev 0xb512 0x800a 3a3bffffff'), [], 'byte 0 alone is no change');
+  assert.deepStrictEqual(tr.update('ev 0xb512 0x800a 3944ffffff'), ['signal seat module position driver 44']);
+  assert.deepStrictEqual(tr.update('ev 0xb512 0x8007 3a15ffffff'), ['signal seat module position passenger 15']);
+  // the list counts only while the car is on (it is ending here)
+  assert.deepStrictEqual(tr.update('ev 0xb51b 0x801c 0000000f0117fffe'), [], 'ignored while off');
+  assert.deepStrictEqual(tr.update('ev 0x1531 0x8002 0a0011120a0a02'), ['signal condition 10 (driving)']);
+  assert.deepStrictEqual(tr.update('ev 0xb51b 0x801c 00000000fffefffe'),
+    ['signal backrest driver not folded', 'signal backrest passenger not folded']);
+  assert.deepStrictEqual(tr.update('ev 0xb51b 0x801c 0000000f0117fffe'), ['signal backrest driver folded']);
+  assert.deepStrictEqual(tr.update('ev 0xb51b 0x801c 0000000f0117fffe'), [], 'no change');
+  assert.deepStrictEqual(tr.update('ev 0xb51b 0x801c 00000118000efffe'),
+    ['signal backrest driver not folded', 'signal backrest passenger folded']);
+  // a switch-off forgets the fold (the car no longer updates the list)
+  assert.deepStrictEqual(tr.update('ev 0x1531 0x8002 0c0011120c0c02'),
+    ['signal condition 12 (ending)', 'signal backrest passenger not folded']);
   // periodic gear/belt repeats in the process test: an idle standing car appends nothing to the log
   await t.b.start();
   const c = t.client();
