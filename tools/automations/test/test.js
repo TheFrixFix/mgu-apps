@@ -23,12 +23,17 @@ const TIMING = JSON.stringify({ backoffMinMs: 100, backoffMaxMs: 400, stableMs: 
 // The fake car runs CAR_SPEED times faster than the real one: these tests check easy exit's wiring, and its behaviour
 // at the car's own speeds is the core seam's (test/easy-exit/). The round trip and the module's reaction shrink with
 // it (actMs stays half of udsMs), so the backend's first STOP, planned at the real speeds until it has measured the
-// seat's, still lands within 10 counts (at 3 it doesn't: a return on a fresh helper ends 12-14 counts past). Kept:
+// seat's, still lands within 10 counts on an idle machine (at 3 it doesn't: a return on a fresh helper ends 12-14
+// counts past); a test checks where a real move ended only within MOVE_END_SLACK. Kept:
 // watchdogMs (motion.js plans its resends on the module's 3 s stop), and shadow mode's virtual car (shadow.js's own
 // defaults), and the signals' repeat periods (a repeat changes nothing). What a faster car doesn't shorten, because
 // the backend times it: motion.js's settleMs 300 + confirmMs 200 after each STOP, startGraceMs 400 + speedWindowMs 300
 // before a live speed, staggerMs 600; the Comfort and hook polls (100 ms here) and the 100 ms broadcast coalescing.
 const CAR_SPEED = 2;
+// counts: how far from its target a real move of the fake seat may end. Under load a STOP lands late and the seat
+// runs on past the 10 counts it ends within when idle. A quarter of the 200-count exit, so a move that
+// went nowhere or the wrong way still fails.
+const MOVE_END_SLACK = 50;
 const SIM_DEFAULTS = require('./easy-exit/sim-car').DEFAULTS;
 // FAKE_CAR_OPTS for the fast car; extra goes over it as given (not scaled), its rates axis by axis.
 function carOpts(extra) {
@@ -694,7 +699,7 @@ test('easy exit: switched on from the app, the car switches off in P, the fake s
   await waitFor(() => c.last().easyExit.status === 'out', 'out', 10000);
   await t.b.stopped('the seat stopped');
   const car = t.b.car();
-  assert.ok(Math.abs(car.seat.SLV - (before - 200)) <= 10, 'fore-aft ' + before + ' -> ' + car.seat.SLV);
+  assert.ok(Math.abs(car.seat.SLV - (before - 200)) <= MOVE_END_SLACK, 'fore-aft ' + before + ' -> ' + car.seat.SLV);
   assert.strictEqual(car.jobs[car.jobs.length - 1].dir, 0, 'the last job is a STOP');
   assert.deepStrictEqual(car.motors, [], 'no motor runs');
   // (starting may be coalesced away: broadcasts are at most every 100 ms)
@@ -838,7 +843,7 @@ test('easy exit: out, the backend restarts: Out restored, nothing moves; the nex
   await waitFor(() => c.states().some((s) => s.easyExit.status === 'returning'), 'returning', 5000);
   await waitFor(() => c.last().easyExit.status === 'ready', 'ready again', 10000);
   await t.b.stopped('the seat stopped');
-  assert.ok(Math.abs(t.b.car().seat.SLV - sat) <= 10, 'back: ' + sat + ' -> ' + t.b.car().seat.SLV);
+  assert.ok(Math.abs(t.b.car().seat.SLV - sat) <= MOVE_END_SLACK, 'back: ' + sat + ' -> ' + t.b.car().seat.SLV);
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(t.b.eeState, 'utf8')), { automatic: true }, 'the positions cleared');
 });
 
@@ -946,7 +951,7 @@ test('easy exit passenger: enabled alone runs the helper, unbuckling while occup
   await waitFor(() => c.last().easyExit.passenger.status === 'out', 'passenger out', 10000);
   await t.b.stopped('the passenger seat stopped');
   const out = t.b.car().passengerSeat.SLV;
-  assert.ok(Math.abs(out - (psBefore - 200)) <= 10, 'passenger fore-aft ' + psBefore + ' -> ' + out);
+  assert.ok(Math.abs(out - (psBefore - 200)) <= MOVE_END_SLACK, 'passenger fore-aft ' + psBefore + ' -> ' + out);
   assert.strictEqual(t.b.car().seat.SLV, driverBefore, 'the driver seat did not move');
   assert.strictEqual(c.last().easyExit.status, 'off');
   const st = JSON.parse(fs.readFileSync(t.b.eeState, 'utf8'));
@@ -969,7 +974,7 @@ test('easy exit passenger: enabled alone runs the helper, unbuckling while occup
   await waitFor(() => c.states().some((s) => s.easyExit.passenger.status === 'returning'), 'passenger returning', 5000);
   await waitFor(() => c.last().easyExit.passenger.status === 'ready', 'passenger ready again', 10000);
   await t.b.stopped('the passenger seat stopped');
-  assert.ok(Math.abs(t.b.car().passengerSeat.SLV - psBefore) <= 10, 'passenger back: ' + psBefore + ' -> ' + t.b.car().passengerSeat.SLV);
+  assert.ok(Math.abs(t.b.car().passengerSeat.SLV - psBefore) <= MOVE_END_SLACK, 'passenger back: ' + psBefore + ' -> ' + t.b.car().passengerSeat.SLV);
   // nothing at all was sent to the driver's seat module 0x6D
   const reqs = t.b.requests();
   assert.ok(reqs.some((l) => / f26e/.test(l) || / f26e/.test(l.toLowerCase())), 'passenger gateway calls seen');
@@ -1283,7 +1288,7 @@ test('easy exit: Comfort\'s easy exit switched on while ours moves the seat: it 
   t.b.setCar({ beltDR: 1 });
   await waitFor(() => c.last().easyExit.status === 'ready', 'returned', 10000);
   await t.b.stopped('the seat stopped');
-  assert.ok(Math.abs(t.b.car().seat.SLV - sat) <= 10, 'back where the driver sat: ' + sat + ' -> ' + t.b.car().seat.SLV);
+  assert.ok(Math.abs(t.b.car().seat.SLV - sat) <= MOVE_END_SLACK, 'back where the driver sat: ' + sat + ' -> ' + t.b.car().seat.SLV);
 });
 
 test('easy exit: the master switch off while the seat moves stops it at once (master-off); on again, out with the ' +
