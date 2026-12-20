@@ -6,7 +6,10 @@
  * src/ modules, the package/ tree) that the catalog publishes with
  * "build": "unit": the head unit links it against its own oap-sdk.
  *
- *   node tools/build.js [--sdk <donor .tgz|.js>]     (or MGU_SDK_DONOR)
+ *   node tools/build.js [--layout half|full] [--sdk <donor .tgz|.js>]     (or MGU_SDK_DONOR)
+ *
+ * --layout the pages' layout (tools/layout.js): half, the shipped description (default), or full, the
+ *          full-width pages derived from it; the app finds its layout from the description it is built with
  *
  * With a donor (a browserify bundle carrying oap-sdk, from the unit) it also
  * builds the OAP tgz luca_automations@<version>.tgz as the unit would.
@@ -15,6 +18,7 @@
 const fs = require('fs');
 const path = require('path');
 const link = require('./vendor/oap_link.js');
+const layouts = require('./layout.js');
 
 const HERE = path.join(__dirname, '..');
 
@@ -27,19 +31,34 @@ function donorArg(argv) {
     return process.env.MGU_SDK_DONOR ? path.resolve(process.env.MGU_SDK_DONOR) : null;
 }
 
+function layoutArg(argv) {
+    const i = argv.indexOf('--layout');
+    const l = i >= 0 ? argv[i + 1] : 'half';
+    if (layouts.LAYOUTS.indexOf(l) < 0) throw new Error(`--layout must be one of ${layouts.LAYOUTS.join(', ')}`);
+    return l;
+}
+
 function main() {
-    const donor = donorArg(process.argv.slice(2));
-    const m = link.readManifest(HERE);
-    const out = path.join(HERE, 'dist');
-    if (!fs.existsSync(out)) fs.mkdirSync(out);
-    const src = path.join(out, `${m.id}@${m.version}.src.tgz`);
-    const res = { source: path.relative(HERE, src), members: link.packSource(HERE, src) };
-    if (donor) {
-        const r = link.build(HERE, path.join(out, `${m.id}@${m.version}.tgz`),
-            { donors: [donor], epoch: process.env.SOURCE_DATE_EPOCH });
-        Object.assign(res, { tgz: path.relative(HERE, r.file), entry: r.entry, bundleBytes: r.bytes });
+    const argv = process.argv.slice(2);
+    const donor = donorArg(argv);
+    const layout = layoutArg(argv);
+    /* the full-width build packs a staged copy of the app whose description is the derived one */
+    const from = layout === 'half' ? HERE : layouts.stage(layout);
+    try {
+        const m = link.readManifest(from);
+        const out = path.join(HERE, 'dist');
+        if (!fs.existsSync(out)) fs.mkdirSync(out);
+        const src = path.join(out, `${m.id}@${m.version}.src.tgz`);
+        const res = { layout, source: path.relative(HERE, src), members: link.packSource(from, src) };
+        if (donor) {
+            const r = link.build(from, path.join(out, `${m.id}@${m.version}.tgz`),
+                { donors: [donor], epoch: process.env.SOURCE_DATE_EPOCH });
+            Object.assign(res, { tgz: path.relative(HERE, r.file), entry: r.entry, bundleBytes: r.bytes });
+        }
+        console.log(JSON.stringify(res, null, 2));
+    } finally {
+        if (from !== HERE) layouts.unstage(from);
     }
-    console.log(JSON.stringify(res, null, 2));
 }
 
 try {

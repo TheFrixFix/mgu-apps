@@ -200,8 +200,10 @@ class FakeComponent extends EventEmitter {
         this.cells.SelectedItem = row;
         this.emit('action', { row });
     }
-    /* a drop-down as it shows: its header and its chosen item */
-    shown() { return `${this.cells.HeaderText}: ${this.rows[this.cells.SelectedItem].ItemText}`; }
+    /* a drop-down as it shows: its header and its chosen item ("Name: item"; a half-width header carries the colon itself) */
+    shown() { return `${this.cells.HeaderText.replace(/:$/, '')}: ${this.rows[this.cells.SelectedItem].ItemText}`; }
+    /* a preview's text (the pane of the row that names it) */
+    description() { return this.rows[0] && this.rows[0].Description; }
     /* As oap-sdk 4.20.2: a state's updateResources is what sends its components' rows and fixed texts to the
      * HMI; a page opened without it is blank (seen on the car, visit 6). A value written before it is lost
      * under the starting values: kept in early. */

@@ -3,14 +3,15 @@
 The detail behind [`apps/automations/README.md`](../apps/automations/README.md); file paths below are inside `apps/automations/` unless they start at the repo root.
 
 The app is native BMW list pages (title bar, section headers, checkbox, button and drop-down rows), drawn by the HMI from an RHMI UI description, in the style of "Maps on cluster".
-They are arranged by place in the car (0.4.0): a main page, and under it one page for each seat and one for the steering wheel, each a full-width list.
+They are arranged by place in the car (0.4.0): a main page, and under it one page for each seat and one for the steering wheel.
+Each is a half-width list with a help pane on the right, like the car's own settings pages (0.4.1); a build option makes them the full-width lists of 0.4.0 again (below, "Half width and full width").
 
 - **Main page:** "Automations on", the master switch.
   Off stops every automation at once, without uninstalling (the loaded HMI hook then passes everything on, so the car is stock right away; removing the hook in the Store takes it out of the HMI); the features keep their own settings.
   Under it, one row per page: "Driver seat", "Passenger seat", "Steering wheel".
 - **Driver seat** and **Passenger seat**, under an *Easy exit* header (0.2.0 with service 0.2.0; the passenger seat 0.3.0 with service 0.3.0): the driver's seat moves back when the car is switched off and returns when the driver is back, and the passenger seat (off by default) moves back when the passenger unbuckles while standing and returns on a new buckle with the passenger door shut.
-  Each page has that seat's "Easy exit" on/off row with its status in the row, its exit position (Fixed or Automatic), "Disabled with rear passengers" and "Return even if the seat was moved"; nothing is shared between the two pages (each seat's own rear block and return-if-moved need service 0.4.0).
-- **Steering wheel**, under a *Roller* header: "Roller controls volume" turns the roller-to-volume remap on or off; "Volume acceleration" is a drop-down, Off / Low / Medium (default): how much a fast roller spin multiplies the volume steps (a slow click is always one step).
+  Each page has that seat's "Easy exit" on/off row with its status in the row, its exit position (Fixed or Automatic), "Not with rear passengers" and "Return even if moved"; nothing is shared between the two pages (each seat's own rear block and return-if-moved need service 0.4.0).
+- **Steering wheel**, under a *Roller remap* header: "Roller for volume" turns the roller-to-volume remap on or off; "Volume acceleration" is a drop-down, Off / Low / Medium (default): how much a fast roller spin multiplies the volume steps (a slow click is always one step).
   Medium is the level picked on the car at visit 5 (then called Low); Low is gentler.
   There is no High (0.1.6, with service 0.1.2).
 
@@ -23,19 +24,45 @@ The work is done by the backend tool `automations` (`tools/automations/`), reach
 |---|---|
 | `mgu-app.json` | source-package manifest: id `luca_automations`, the modules (entry first), the oap-sdk names the unit's link resolves. The Store's listing (`build: unit`, `requires: { automations }`, ID7 only) is this app's entry in the repo's `mgu-repo.json` |
 | `package/` | the OAP package tree: `package.json`, `manifest.json` (SOME/IP proxies), `permissions.json` (joynr ACL), `rhmiData/` |
-| `package/rhmiData/uiDescriptions/ID7/` | `application.xml` (layout, widgets, focus) and `uiDescription.json` (names, texts, initial values) of the four pages: the main page (container 1, `ST_OnlineApps_Automations`), and with parent 1 the Driver seat (2, `…AutomationsDriver`), Passenger seat (3, `…AutomationsPassenger`) and Steering wheel (4, `…AutomationsWheel`) pages; the titles are `SID_AUTO_*` texts in `rhmiData/variantGroups/Common/texts/` |
+| `package/rhmiData/uiDescriptions/ID7/` | `application.xml` (layout, widgets, focus) and `uiDescription.json` (names, texts, initial values) of the four pages, half width: the main page (container 1, `ST_OnlineApps_Automations`), and with parent 1 the Driver seat (2, `…AutomationsDriver`), Passenger seat (3, `…AutomationsPassenger`) and Steering wheel (4, `…AutomationsWheel`) pages, each with its pane of previews; the titles are `SID_AUTO_*` texts in `rhmiData/variantGroups/Common/texts/` |
 | `src/main.js` | entry: installs the file log, then starts the app |
 | `src/filelog.js` | the log readable on the car (below) |
 | `src/app.js` | OnlineApp glue: finds the widgets, maps the entry point, an entry row → its page (`ENTRIES`), checkbox press → `set` (the passenger seat's rows nest `passenger`; both seats' rows in one table, `SEATS`), drop-down item → `set …`, state → widgets |
 | `src/backend_client.js` | socket client, newline JSON, reconnect every 2 s |
-| `src/view.js` | state → `{available, checked, status}` for the master switch, the roller, easy exit and the passenger seat (`passengerEasyExitView`), `{available, selected}` for the acceleration drop-down, and the per-seat exit position rows (`exitPositionView(state, saveError, seat)`), each seat's rear block and return-if-moved (`rearBlockView`, `returnIfMovedView`), and a status row's text (`withStatus`) (pure) |
-| `tools/build.js` | packs `dist/luca_automations@<v>.src.tgz`; with `--sdk <donor>` also the linked OAP tgz |
+| `src/view.js` | state → `{available, checked, status, short, live}` for the master switch, the roller, easy exit and the passenger seat (`passengerEasyExitView`), `{available, selected}` for the acceleration drop-down, and the per-seat exit position rows (`exitPositionView(state, saveError, seat)`), each seat's rear block and return-if-moved (`rearBlockView`, `returnIfMovedView`), a status row's text (`withStatus`) and a pane's text (`paneText`); each row's help (`HELP`) and the full-width labels (`LONG_LABELS`) (pure) |
+| `tools/build.js` | packs `dist/luca_automations@<v>.src.tgz`; with `--sdk <donor>` also the linked OAP tgz; with `--layout full` the full-width pages |
+| `tools/layout.js` | the full-width description made from the half-width one (`fullWidth`), for the build, the test, `render.js` and `preview.js` |
 | `tools/vendor/` | `oap_link.js`, `oap_pack.js` vendored unchanged from robertnisipeanu/idrive-apps (GPL-3.0-or-later) |
 | `tools/fakes.js` | fake backend socket and fake oap-sdk/RHMI built from the shipped uiDescription |
-| `tools/test.js` | the bench test |
+| `tools/test.js` | the bench test, once per layout |
 | `tools/make_icon.js` | writes the 140×140 entry icon |
 | `tools/render.js` | draws each page as the car's screen shows it (below) |
 | `tools/preview.js` | serves the running app in a browser, drawn by `render.js`, to click through (below) |
+
+## Half width and full width
+
+The shipped UI description is half width, the list state the car's own settings pages use:
+- Each page is `LT_State_Regular_ContentHidden`: the list on the left half, and a `ContentPreview` layout group on the right (the pane) holding one `LT_PreviewTable_1Text` preview per focusable row.
+  A row names its preview by property 4 (`Preview` in `uiDescription.json`), and the HMI shows that preview while the row has focus; previews are named after their row (`autoEeOnPane` for `autoEeOn`).
+  Headers and the hidden lines under rows take no focus and name none.
+- The main page's entry rows ("Driver seat", "Passenger seat", "Steering wheel") have no preview of their own: their property 4 names the page they open (2, 3 and 4), so while one has focus the pane shows that page, as BMW's own apps do (the HMI's state preview).
+  A previewed page must be a child of the page that shows it, as these are (property 9).
+  Not yet seen on the car: how the HMI draws it there (dimmed, whole or cut, with live values).
+- The rows have short labels: "Save as exit position", "Not with rear passengers", "Return even if moved", "Roller for volume".
+  A drop-down is `LT_DropDownMenu_2Row`, its value under its name, which ends in a colon ("Exit position:").
+  Entry rows show no ›.
+- A status row shows a short word after its "·" ("Easy exit · Out", "Roller for volume · Restart"); the pane says what it means and what to do.
+- Each pane shows the row's live text, if it has one, above the row's fixed help (`HELP` in `src/view.js`), one text with a line per `\n`.
+  A live text that reports a problem starts with an exclamation mark and a space, and a help line starting with a bullet and a space is a list item.
+  The HMI draws both marks as plain text.
+- The lines under "Automations on" and under "Save as exit position" stay hidden: their texts are in the pane of the row above them.
+- The app writes a pane's text with `setValue(0, 'Description', text, 'Text')` on the preview.
+
+`node tools/build.js --layout full` builds the full-width pages instead, as a way back if the car can't draw the half-width ones.
+`tools/layout.js` makes them from the half-width description, so they have no rows of their own: each state becomes `LT_State_Wide`, the pane and every row's preview go, a drop-down becomes `LT_DropDownMenu_1Row_2Col3070` without the colon, and the long labels of 0.4.0 come back ("Save current position as exit position", "Disabled with rear passengers", "Return even if the seat was moved", "Roller controls volume").
+There a status row shows the long status in the row ("Easy exit · Out, returns when the door shuts"), the lines under rows show, and there is no help.
+The app finds its layout at the start by whether the description has the panes (`autoMasterPane`).
+`tools/test.js` runs every check against each layout, the full width in a second process.
 
 ## Drawing the pages like the car
 
@@ -47,14 +74,17 @@ So an image can't drift from the app: a changed row, text or rule shows up in th
 node apps/automations/tools/render.js --png --out /tmp/render                  # the protocol doc's example state, a system font
 node apps/automations/tools/render.js --png --out /tmp/render --fonts <dir>    # the head unit's own font
 node apps/automations/tools/render.js --png --tall --state state.json          # the whole list in one image, a state of your own
+node apps/automations/tools/render.js --png --layout full --out /tmp/render-full  # the full-width pages
 ```
 
-- `--state` takes a state as `docs/automations-protocol.md` has it (`{"state":{...}}` or the inner object); `--focus <component name>` picks the focused row.
+- `--state` takes a state as `docs/automations-protocol.md` has it (`{"state":{...}}` or the inner object); `--focus <component name>` picks the focused row, and at half width the pane shows that row's text, or for an entry row the rows of the page it opens, dimmed and cut at the screen's foot (a guess until the car is seen).
+- `--layout full` draws the full-width build's pages; the default is the shipped half width.
 - `--fonts <dir>` names a folder holding the head unit's `BMWTARG.ttf` and `BMWTALG.ttf`, from `/data/hmi/common/font/` on its system image.
   They are BMW's: use them only to draw locally, and never commit them.
   Without them a system sans font stands in.
 - Row height, colours, the focus highlight, separators and text sizes were measured on the head unit's own HMI running in an emulator (its stock list pages), and match within a few pixels with its font.
-  Not measured, because no stock page uses them: the full-width page (`LT_State_Wide`, assumed to run to the title line's end), the one-row drop-down (`LT_DropDownMenu_1Row_2Col3070`, its value drawn at 30 % of the width, so a label longer than that would run into it).
+  The pane is placed as on those pages (from x 963); its text size (40 px, 52 px lines) is an estimate, about 35 characters a line.
+  Not measured, because no stock page uses them: the full-width page (`LT_State_Wide`, assumed to run to the title line's end), the one-row drop-down (`LT_DropDownMenu_1Row_2Col3070`, its value drawn at 30 % of the width, so a label longer than that would run into it), and the two-row drop-down's height (146 px, the prototype's).
 - Header rows keep the text's own case: the stock header "iDRIVE SETTINGS" has a lowercase i, so its capitals are in the text, not added by the HMI.
 - A published image says what it is in its caption or alt text, for example "Rendered from the app's UI description, not a photo of the car".
 - The README's `apps/automations/docs/preview.png` is the main page in the default state with the head unit's fonts: `node apps/automations/tools/render.js --png --fonts <dir> --out <tmp>`, then copy `<tmp>/page1.png` over it.
@@ -70,9 +100,9 @@ node apps/automations/tools/preview.js --fonts <dir> --state state.json --port 8
 ```
 
 - It listens on `127.0.0.1` only, prints its URL and opens nothing; Ctrl-C stops it.
-  `--state` and `--fonts` are `render.js`'s.
+  `--state`, `--fonts` and `--layout` are `render.js`'s.
 - Click a row to press it, and the chevron (or the strip it sits in, left of the list) to go back; the up and down arrows move the focus over the enabled rows, Enter presses, the right arrow opens what the focused row opens (its page, or a drop-down's list) but leaves a checkbox alone, as the controller pushed right does, and Esc or the left arrow goes back.
-  A drop-down opens a plain list of its items, not drawn like the car.
+  A drop-down opens a plain list of its items, not drawn like the car; at half width the list shows the drop-down's help under its items.
 - The rows scroll below the title line, as on the car: the focus moved by a key stays in view, and a drag with the mouse (or the wheel) scrolls the list without pressing a row.
   Each page keeps its scroll while it is open and when Back returns to it.
 - Each load of the page starts the app afresh from `--state`, on the main page: a reload is the reset, and a tab left open from before says it is stale.
@@ -85,20 +115,22 @@ node apps/automations/tools/preview.js --fonts <dir> --state state.json --port 8
 
 ## What the pages show
 
-A row with a status shows it after a "·" in the row itself: "Easy exit · Ready", "Roller controls volume · Needs a head-unit restart"; with no status the row shows its label alone.
-The tables below give the text after the "·".
+A row with a status shows it after a "·" in the row itself: at half width a short word ("Easy exit · Ready", "Roller for volume · Restart"), at full width the long status ("Roller controls volume · Needs a head-unit restart"); with no status the row shows its label alone.
+The tables below give the text after the "·" in each layout, and the live text the half-width pane shows above the row's help (none: the pane shows only the help).
+A live text marked with "!" below starts with an exclamation mark and a space in the pane.
 
 ### Main page
 
-Master switch (first row; the line under it shows only while there is no service or `master.restartNeeded`):
+The master switch is the first row.
+At full width the line under it shows only while there is no service or `master.restartNeeded`; at half width that line stays hidden, and the pane says it instead, above the row's help (`HELP.master`):
 
-| Backend | "Automations on" | Line under it |
-|---|---|---|
-| no connection / no state | greyed, unticked | "Automations service not running" |
-| on, hook loaded | ticked | (hidden) |
-| on, hook not loaded | ticked | "Takes effect after the next head-unit restart" |
-| off, hook still loaded | unticked | (hidden): the hook passes everything on, so the car is stock already. An older backend that still sends `restartNeeded` here gets "Fully off after the next head-unit restart" |
-| off, hook not loaded | unticked | (hidden) |
+| Backend | "Automations on" | Full width: line under it | Half width: pane's live text |
+|---|---|---|---|
+| no connection / no state | greyed, unticked | "Automations service not running" | ! "The Automations service isn't running. Install it from the Store, then restart." |
+| on, hook loaded | ticked | (hidden) | none |
+| on, hook not loaded | ticked | "Takes effect after the next head-unit restart" | "The roller remap starts after the next head-unit restart." |
+| off, hook still loaded | unticked | (hidden): the hook passes everything on, so the car is stock already. An older backend that still sends `restartNeeded` here gets "Fully off after the next head-unit restart" | none; with `restartNeeded`, "The roller remap stops fully after the next head-unit restart." |
+| off, hook not loaded | unticked | (hidden) | none |
 
 Under it, three button rows open their pages (`openState`): "Driver seat", "Passenger seat", "Steering wheel".
 They show no status.
@@ -111,27 +143,29 @@ No row of one page changes the other seat.
 
 The "Easy exit" checkbox switches that seat's easy exit (`{"cmd":"set","id":n,"feature":"easyExit","enabled":…}`, the passenger's `"passenger":{"enabled":…}`), and its row says what easy exit is doing for that seat (`easyExit.status` / `detail`, or `easyExit.passenger.status` / `detail`):
 
-| Backend (that seat's status) | "Easy exit" | After "Easy exit · " |
-|---|---|---|
-| no connection / no state | greyed, unticked | "Automations service not running" |
-| a backend without `easyExit` (older), or for the passenger without `easyExit.passenger` | greyed, unticked | "Needs a newer Automations service" |
-| `off` | unticked | (nothing) |
-| `starting` | ticked | "Starting…" |
-| `ready` | ticked | "Ready" |
-| `exiting` | ticked | "Moving out" |
-| `blocked` (`detail` `rear passenger`) | ticked | "Blocked: rear passenger" |
-| `out` | ticked | "Out"; "Out, stopped: rear passenger" with `detail` `rear passenger`; "Out, returns at the next standstill" with that `detail`; "Out, returns when the door shuts" with that `detail` (the driver buckled or switched on with the door open; the seat returns when the door shuts); "Out: unbuckle and buckle to return" with `detail` `buckle again` (nothing new will return the seat; an older app shows "Out") |
-| `returning` | ticked | "Returning" |
-| `fault` | ticked | "Fault: " and the backend's reason (`detail`), "Fault" without one |
-| `error` | ticked | "Not working" |
-| `comfort` (Comfort's easy exit is on), ours on | ticked | "Disabled: Comfort's easy exit is on" |
-| `comfort`, ours off | unticked | "Comfort's easy exit is on" (switching it on is refused) |
-| master off (`master-off`) | greyed, showing the kept setting | "Automations are off" |
+"Easy exit" has no help: its pane shows only the live text.
 
-Under it, the seat's exit position rows: "Exit position" (a drop-down: Fixed, Automatic) picks `exitMode`; "Save current position as exit position" (a button) sends `{"cmd":"saveExitPosition","id":n,"seat":"driver"|"passenger"}`, and the line under it says "No exit position saved", "Exit position saved: fore-aft and height" / "…: all axes", or "Not saved: <why>" after a refused save (each seat its own); "Save all axes" (a checkbox) sends `saveAllAxes`; "Seat moves back" (a drop-down: A little, Medium, Max) picks `moveBack`.
-Fixed's three rows are hidden while the drop-down shows Automatic; the oap-sdk's drop-down can't be hidden, so "Seat moves back" is greyed under Fixed instead:
+| Backend (that seat's status) | "Easy exit" | Full width: after "Easy exit · " | Half width: after "·" | Half width: pane |
+|---|---|---|---|---|
+| no connection / no state | greyed, unticked | "Automations service not running" | "No service" | ! "The Automations service isn't running. Install it from the Store, then restart." |
+| a backend without `easyExit` (older), or for the passenger without `easyExit.passenger` | greyed, unticked | "Needs a newer Automations service" | (nothing) | ! "Needs a newer Automations service." |
+| `off` | unticked | (nothing) | "Off" | "Tick to enable easy exit on this seat." |
+| `starting` | ticked | "Starting…" | "Starting…" | none |
+| `ready` | ticked | "Ready" | "Ready" | the driver: "• Moves back when you switch off. • Returns when you buckle up or switch on."; the passenger: "• Moves back when the passenger unbuckles at a standstill. • Returns when they buckle up with the door shut." |
+| `exiting` | ticked | "Moving out" | "Moving out" | "The seat switch stops it." |
+| `blocked` (`detail` `rear passenger`) | ticked | "Blocked: rear passenger" | "Blocked" | ! "Rear passenger detected. Untick "Not with rear passengers" to move anyway." |
+| `out` | ticked | "Out"; "Out, stopped: rear passenger" with `detail` `rear passenger`; "Out, returns at the next standstill" with that `detail`; "Out, returns when the door shuts" with that `detail` (the driver buckled or switched on with the door open; the seat returns when the door shuts); "Out: unbuckle and buckle to return" with `detail` `buckle again` (nothing new will return the seat; an older app shows "Out") | "Out" | none; by `detail`: "Stopped: a rear passenger was detected. Returns when you buckle up or switch on." (the passenger: "… Returns when the passenger buckles up."), "Returns at the next standstill.", "Returns when the door shuts.", "Unbuckle and buckle again to return." |
+| `returning` | ticked | "Returning" | "Returning" | "The seat switch or opening the door stops it." |
+| `fault` | ticked | "Fault: " and the backend's reason (`detail`), "Fault" without one | "Fault" | ! "The seat failed to move three times. Clears at the next switch-on." |
+| `error` | ticked | "Not working" | "Not working" | ! "The service reported an error. A head-unit restart may help." |
+| `comfort` (Comfort's easy exit is on), ours on | ticked | "Disabled: IterioDev Comfort's easy exit is on" | "Disabled" | ! "IterioDev Comfort's easy exit (Seats app) is on. Switch it off there." |
+| `comfort`, ours off | unticked | "IterioDev Comfort's easy exit is on" (switching it on is refused) | "Off" | the same |
+| master off (`master-off`) | greyed, showing the kept setting | "Automations are off" | "Off" | "Automations are off." |
 
-| Backend (for that seat) | Exit position | Save current position, its line, Save all axes | Seat moves back |
+Under it, the seat's exit position rows: "Exit position" (a drop-down: Fixed, Automatic) picks `exitMode`; "Save as exit position" (a button; "Save current position as exit position" at full width) sends `{"cmd":"saveExitPosition","id":n,"seat":"driver"|"passenger"}`, and what is saved shows while the seat's rows are usable under Fixed (each seat its own): at full width the line under it says "No exit position saved", "Exit position saved: fore-aft and height" / "…: all axes", or "Not saved: <why>" after a refused save; at half width its pane says "Nothing saved yet: save a position to use Fixed.", "Saved: fore-aft and height." / "Saved: all axes.", or "Not saved: <why>.", above its help; "Save all axes" (a checkbox) sends `saveAllAxes`; "Auto move distance" (a drop-down: A little, Medium, Max) picks `moveBack`.
+Fixed's three rows are hidden while the drop-down shows Automatic; the oap-sdk's drop-down can't be hidden, so "Auto move distance" is greyed under Fixed instead:
+
+| Backend (for that seat) | Exit position | Save current position, its line, Save all axes | Auto move distance |
 |---|---|---|---|
 | no state, or a backend without that seat's `exitMode` (older) | greyed, Automatic shown | hidden | greyed |
 | that seat's "Easy exit" greyed (master off, or the passenger on a backend without `easyExit.passenger`) | greyed | Fixed: greyed, line hidden; Automatic: hidden | greyed |
@@ -140,7 +174,7 @@ Fixed's three rows are hidden while the drop-down shows Automatic; the oap-sdk's
 
 Picks and presses send `{"cmd":"set","id":n,"feature":"easyExit","exitMode"|"moveBack"|"saveAllAxes":…}` for the driver and the same fields nested in `"passenger": {…}` for the passenger; a pick on a greyed drop-down sends nothing and the backend's value is written back.
 
-Last, "Disabled with rear passengers" (`rearBlock`: rear-left blocks the driver, rear-right the passenger) and "Return even if the seat was moved" (`returnIfMoved`), two checkboxes, each that seat's own: a press sends `{"cmd":"set","id":n,"feature":"easyExit","rearBlock"|"returnIfMoved":<the opposite>}` for the driver, nested as `"passenger":{"rearBlock"|"returnIfMoved":…}` for the passenger.
+Last, "Not with rear passengers" (`rearBlock`: rear-left blocks the driver, rear-right the passenger; "Disabled with rear passengers" at full width) and "Return even if moved" (`returnIfMoved`; "Return even if the seat was moved"), two checkboxes, each that seat's own (the passenger's "Return even if moved" has its own help): a press sends `{"cmd":"set","id":n,"feature":"easyExit","rearBlock"|"returnIfMoved":<the opposite>}` for the driver, nested as `"passenger":{"rearBlock"|"returnIfMoved":…}` for the passenger.
 
 | Backend (for that seat) | Each of the two rows |
 |---|---|
@@ -151,19 +185,19 @@ Last, "Disabled with rear passengers" (`rearBlock`: rear-left blocks the driver,
 
 ### Steering wheel page
 
-Under a *Roller* header, "Roller controls volume" (a checkbox) switches `rollerRemap`; its row says:
+Under a *Roller remap* header, "Roller for volume" ("Roller controls volume" at full width; a checkbox) switches `rollerRemap`; its row says:
 
-| Backend | Checkbox | After "Roller controls volume · " |
-|---|---|---|
-| no connection / no state | greyed, unticked | "Automations service not running" |
-| `off` | unticked | (nothing) |
-| `starting` | ticked | "Starting…" |
-| `active` | ticked | (nothing) |
-| `no-hook` | ticked | "Needs a head-unit restart" |
-| `error` | ticked | "Not working" (`detail` goes to the log only) |
-| master off (`master-off`) | greyed, showing the kept setting | "Automations are off" |
+| Backend | Checkbox | Full width: after "Roller controls volume · " | Half width: after "·" | Half width: pane's live text |
+|---|---|---|---|---|
+| no connection / no state | greyed, unticked | "Automations service not running" | "No service" | ! "The Automations service isn't running. Install it from the Store, then restart." |
+| `off` | unticked | (nothing) | (nothing) | none |
+| `starting` | ticked | "Starting…" | "Starting…" | none |
+| `active` | ticked | (nothing) | "On" | none |
+| `no-hook` | ticked | "Needs a head-unit restart" | "Restart" | ! "Restart the head unit to start the roller remap." |
+| `error` | ticked | "Not working" (`detail` goes to the log only) | "Not working" | ! "The roller helper failed. A head-unit restart may help." |
+| master off (`master-off`) | greyed, showing the kept setting | "Automations are off" | "Off" | "Automations are off." |
 
-Volume acceleration (a native drop-down, `LT_DropDownMenu_1Row_2Col3070` as in Waze on cluster; items Off, Low, Medium):
+Volume acceleration (a native drop-down, `LT_DropDownMenu_2Row` at half width, `LT_DropDownMenu_1Row_2Col3070` at full width as in Waze on cluster; items Off, Low, Medium):
 
 | Backend | Drop-down |
 |---|---|
@@ -200,7 +234,8 @@ Every page's rows are sent to the HMI at the start (`updateResources` per state)
 ## Packing
 
 The commands are in the README.
-The bench test takes about 3 s and stops at its first failure; its last line says how far it got.
+The bench test runs once per layout, about 5 s each, and stops at its first failure; its last line says how far it got, and in which layout.
+`node tools/build.js --layout full` packs the full-width pages under the same name and version.
 
 The Store installs the app from the repo tree (`mgu-repo.json`, `"build": "unit"`): the updater packs this folder itself, and the head unit's deploy tool links it against its own oap-sdk, as for Maps on cluster.
 `tools/build.js` makes the same source package for the bench and for a check by hand.
@@ -212,9 +247,13 @@ The Store installs the app from the repo tree (`mgu-repo.json`, `"build": "unit"
 - A tile tap that starts the app opens the page (the foreground start).
 - `setEnabled(false)` really greys an `LT_CheckBox_1Row`, and a press on a greyed row sends no event.
 - The checkbox press arrives as `action` (or `userEvent`), and writing `eParam_RowSelected` fixes the tick.
+- The half-width state (`LT_State_Regular_ContentHidden`) draws the list on the left and the pane on the right, the unit's `ts_diagnostic_service@4.20.2` SDK takes the preview components, and the pane shows the focused row's preview.
+- Writing a preview's `Description` while its row has focus redraws the pane, and a text of four lines wraps there as `tools/render.js` draws it.
+- A drop-down's list (opened from an `LT_DropDownMenu_2Row` row) keeps the drop-down's pane, and the two-row drop-down shows its value under its name.
+- An entry row's pane shows the page it opens, and how: dimmed or not, whole or cut, and whether a status written while it shows (the seat's "Easy exit · …") redraws there.
 - `setVisible` on the master's line and the save line hides them without a gap.
-- `setVisible` on "Save current position as exit position" (a button) and "Save all axes" (a checkbox) hides them without a gap and skips them with the controller, and picking Fixed brings them back in place.
-- Writing a checkbox row's `Text` (the status after "·") redraws the row, and a long one ("Easy exit · Out, returns when the door shuts") fits the full-width row.
+- `setVisible` on "Save as exit position" (a button) and "Save all axes" (a checkbox) hides them without a gap and skips them with the controller, and picking Fixed brings them back in place.
+- Writing a checkbox row's `Text` (the status after "·") redraws the row, and in the full-width build a long one ("Easy exit · Out, returns when the door shuts") fits the row.
 - Each entry row's `openState` opens its page filled in, and Back returns to the main page with that entry row focused.
 - The acceleration drop-down: `Enabled` (setProperty) greys it, the pick arrives as `action` with `row` = the item, and `setValue('SelectedItem', n, 'UInt')` moves it (the pattern Waze on cluster uses for its "Show on" drop-down).
 - The app's OAP uid can connect to the backend's `0666` socket under `/run/automations/` (directory must be searchable for that uid; sandbox may block `/run`).
