@@ -4,14 +4,15 @@ The detail behind [`apps/automations/README.md`](../apps/automations/README.md);
 
 The app is native BMW list pages (title bar, section headers, checkbox, button and drop-down rows), drawn by the HMI from an RHMI UI description, in the style of "Maps on cluster".
 They are arranged by place in the car (0.4.0): a main page, and under it one page for each seat and one for the steering wheel.
-Each is a half-width list with a help pane on the right, like the car's own settings pages (0.4.1); a build option makes them the full-width lists of 0.4.0 again (below, "Half width and full width").
+Each is a full-width list (0.4.2, as in 0.4.0).
+The source also describes them as half-width lists with a help pane on the right, like the car's own settings pages; 0.4.1 shipped those, and the car refused them (below, "Half width and full width").
 
 - **Main page:** "Automations on", the master switch.
   Off stops every automation at once, without uninstalling (the loaded HMI hook then passes everything on, so the car is stock right away; removing the hook in the Store takes it out of the HMI); the features keep their own settings.
   Under it, one row per page: "Driver seat", "Passenger seat", "Steering wheel".
 - **Driver seat** and **Passenger seat**, under an *Easy exit* header (0.2.0 with service 0.2.0; the passenger seat 0.3.0 with service 0.3.0): the driver's seat moves back when the car is switched off and returns when the driver is back, and the passenger seat (off by default) moves back when the passenger unbuckles while standing and returns on a new buckle with the passenger door shut.
-  Each page has that seat's "Easy exit" on/off row with its status in the row, its exit position (Fixed or Automatic), "Not with rear passengers" and "Return even if moved"; nothing is shared between the two pages (each seat's own rear block and return-if-moved need service 0.4.0).
-- **Steering wheel**, under a *Roller remap* header: "Roller for volume" turns the roller-to-volume remap on or off; "Volume acceleration" is a drop-down, Off / Low / Medium (default): how much a fast roller spin multiplies the volume steps (a slow click is always one step).
+  Each page has that seat's "Easy exit" on/off row with its status in the row, its exit position (Fixed or Automatic), "Disabled with rear passengers" and "Return even if the seat was moved"; nothing is shared between the two pages (each seat's own rear block and return-if-moved need service 0.4.0).
+- **Steering wheel**, under a *Roller remap* header: "Roller controls volume" turns the roller-to-volume remap on or off; "Volume acceleration" is a drop-down, Off / Low / Medium (default): how much a fast roller spin multiplies the volume steps (a slow click is always one step).
   Medium is the level picked on the car at visit 5 (then called Low); Low is gentler.
   There is no High (0.1.6, with service 0.1.2).
 
@@ -24,24 +25,28 @@ The work is done by the backend tool `automations` (`tools/automations/`), reach
 |---|---|
 | `mgu-app.json` | source-package manifest: id `luca_automations`, the modules (entry first), the oap-sdk names the unit's link resolves. The Store's listing (`build: unit`, `requires: { automations }`, ID7 only) is this app's entry in the repo's `mgu-repo.json` |
 | `package/` | the OAP package tree: `package.json`, `manifest.json` (SOME/IP proxies), `permissions.json` (joynr ACL), `rhmiData/` |
-| `package/rhmiData/uiDescriptions/ID7/` | `application.xml` (layout, widgets, focus) and `uiDescription.json` (names, texts, initial values) of the four pages, half width: the main page (container 1, `ST_OnlineApps_Automations`), and with parent 1 the Driver seat (2, `…AutomationsDriver`), Passenger seat (3, `…AutomationsPassenger`) and Steering wheel (4, `…AutomationsWheel`) pages, each with its pane of previews; the titles are `SID_AUTO_*` texts in `rhmiData/variantGroups/Common/texts/` |
+| `package/rhmiData/uiDescriptions/ID7/` | the shipped description, full width, written by `node tools/layout.js --write` from `ui/half/`: never edited by hand |
+| `ui/half/` | the source description: `application.xml` (layout, widgets, focus) and `uiDescription.json` (names, texts, initial values) of the four pages, half width: the main page (container 1, `ST_OnlineApps_Automations`), and with parent 1 the Driver seat (2, `…AutomationsDriver`), Passenger seat (3, `…AutomationsPassenger`) and Steering wheel (4, `…AutomationsWheel`) pages, each with its pane of previews; the titles are `SID_AUTO_*` texts in `rhmiData/variantGroups/Common/texts/` |
 | `src/main.js` | entry: installs the file log, then starts the app |
 | `src/filelog.js` | the log readable on the car (below) |
 | `src/app.js` | OnlineApp glue: finds the widgets, maps the entry point, an entry row → its page (`ENTRIES`), checkbox press → `set` (the passenger seat's rows nest `passenger`; both seats' rows in one table, `SEATS`), drop-down item → `set …`, state → widgets |
 | `src/backend_client.js` | socket client, newline JSON, reconnect every 2 s |
 | `src/view.js` | state → `{available, checked, status, short, live}` for the master switch, the roller, easy exit and the passenger seat (`passengerEasyExitView`), `{available, selected}` for the acceleration drop-down, and the per-seat exit position rows (`exitPositionView(state, saveError, seat)`), each seat's rear block and return-if-moved (`rearBlockView`, `returnIfMovedView`), a status row's text (`withStatus`) and a pane's text (`paneText`); each row's help (`HELP`) and the full-width labels (`LONG_LABELS`) (pure) |
-| `tools/build.js` | packs `dist/luca_automations@<v>.src.tgz`; with `--sdk <donor>` also the linked OAP tgz; with `--layout full` the full-width pages |
-| `tools/layout.js` | the full-width description made from the half-width one (`fullWidth`), for the build, the test, `render.js` and `preview.js` |
+| `tools/build.js` | packs `dist/luca_automations@<v>.src.tgz`; with `--sdk <donor>` also the linked OAP tgz; with `--layout half` the half-width pages |
+| `tools/layout.js` | the full-width description made from the half-width one (`fullWidth`), for the package (`--write`; `--check` compares), the build, the test, `render.js` and `preview.js`; `SHIPPED` names the layout the package holds |
 | `tools/vendor/` | `oap_link.js`, `oap_pack.js` vendored unchanged from robertnisipeanu/idrive-apps (GPL-3.0-or-later) |
-| `tools/fakes.js` | fake backend socket and fake oap-sdk/RHMI built from the shipped uiDescription |
-| `tools/test.js` | the bench test, once per layout |
+| `tools/fakes.js` | fake backend socket and fake oap-sdk/RHMI built from a layout's uiDescription |
+| `tools/test.js` | the bench test, once per layout; it also checks that the package holds the shipped layout as `tools/layout.js` makes it |
 | `tools/make_icon.js` | writes the 140×140 entry icon |
 | `tools/render.js` | draws each page as the car's screen shows it (below) |
 | `tools/preview.js` | serves the running app in a browser, drawn by `render.js`, to click through (below) |
 
 ## Half width and full width
 
-The shipped UI description is half width, the list state the car's own settings pages use:
+The source UI description (`ui/half/`) is half width, the list state the car's own settings pages use.
+The package ships the full-width pages made from it (below): 0.4.1 shipped the half-width ones, and the HMI refused them when the app started (`RhmiApplication::init()` failed with `INVALID_PARAMETER`), so the app didn't open.
+Which part it refuses isn't known yet.
+The half-width description:
 - Each page is `LT_State_Regular_ContentHidden`: the list on the left half, and a `ContentPreview` layout group on the right (the pane) holding one `LT_PreviewTable_1Text` preview per focusable row.
   A row names its preview by property 4 (`Preview` in `uiDescription.json`), and the HMI shows that preview while the row has focus; previews are named after their row (`autoEeOnPane` for `autoEeOn`).
   Headers and the hidden lines under rows take no focus and name none.
@@ -58,10 +63,11 @@ The shipped UI description is half width, the list state the car's own settings 
 - The lines under "Automations on" and under "Save as exit position" stay hidden: their texts are in the pane of the row above them.
 - The app writes a pane's text with `setValue(0, 'Description', text, 'Text')` on the preview.
 
-`node tools/build.js --layout full` builds the full-width pages instead, as a way back if the car can't draw the half-width ones.
-`tools/layout.js` makes them from the half-width description, so they have no rows of their own: each state becomes `LT_State_Wide`, the pane and every row's preview go, a drop-down becomes `LT_DropDownMenu_1Row_2Col3070` without the colon, and the long labels of 0.4.0 come back ("Save current position as exit position", "Disabled with rear passengers", "Return even if the seat was moved", "Roller controls volume").
+The full-width pages are the shipped ones; `node tools/build.js --layout half` builds the half-width pages instead, to try them.
+`tools/layout.js` makes the full-width pages from the half-width description, so they have no rows of their own: each state becomes `LT_State_Wide`, the pane and every row's preview go, a drop-down becomes `LT_DropDownMenu_1Row_2Col3070` without the colon, and the long labels of 0.4.0 come back ("Save current position as exit position", "Disabled with rear passengers", "Return even if the seat was moved", "Roller controls volume").
 There a status row shows the long status in the row ("Easy exit · Out, returns when the door shuts"), the lines under rows show, and there is no help.
 The app finds its layout at the start by whether the description has the panes (`autoMasterPane`).
+`node tools/layout.js --write` writes them into the package after a change to `ui/half/`; `tools/test.js` fails while the package differs.
 `tools/test.js` runs every check against each layout, the full width in a second process.
 
 ## Drawing the pages like the car
@@ -74,11 +80,11 @@ So an image can't drift from the app: a changed row, text or rule shows up in th
 node apps/automations/tools/render.js --png --out /tmp/render                  # the protocol doc's example state, a system font
 node apps/automations/tools/render.js --png --out /tmp/render --fonts <dir>    # the head unit's own font
 node apps/automations/tools/render.js --png --tall --state state.json          # the whole list in one image, a state of your own
-node apps/automations/tools/render.js --png --layout full --out /tmp/render-full  # the full-width pages
+node apps/automations/tools/render.js --png --layout half --out /tmp/render-half  # the half-width pages
 ```
 
 - `--state` takes a state as `docs/automations-protocol.md` has it (`{"state":{...}}` or the inner object); `--focus <component name>` picks the focused row, and at half width the pane shows that row's text, or for an entry row the rows of the page it opens, dimmed and cut at the screen's foot (a guess until the car is seen).
-- `--layout full` draws the full-width build's pages; the default is the shipped half width.
+- `--layout half` draws the half-width build's pages; the default is the shipped full width.
 - `--fonts <dir>` names a folder holding the head unit's `BMWTARG.ttf` and `BMWTALG.ttf`, from `/data/hmi/common/font/` on its system image.
   They are BMW's: use them only to draw locally, and never commit them.
   Without them a system sans font stands in.
@@ -235,7 +241,7 @@ Every page's rows are sent to the HMI at the start (`updateResources` per state)
 
 The commands are in the README.
 The bench test runs once per layout, about 5 s each, and stops at its first failure; its last line says how far it got, and in which layout.
-`node tools/build.js --layout full` packs the full-width pages under the same name and version.
+`node tools/build.js --layout half` packs the half-width pages under the same name and version.
 
 The Store installs the app from the repo tree (`mgu-repo.json`, `"build": "unit"`): the updater packs this folder itself, and the head unit's deploy tool links it against its own oap-sdk, as for Maps on cluster.
 `tools/build.js` makes the same source package for the bench and for a check by hand.
@@ -247,7 +253,8 @@ The Store installs the app from the repo tree (`mgu-repo.json`, `"build": "unit"
 - A tile tap that starts the app opens the page (the foreground start).
 - `setEnabled(false)` really greys an `LT_CheckBox_1Row`, and a press on a greyed row sends no event.
 - The checkbox press arrives as `action` (or `userEvent`), and writing `eParam_RowSelected` fixes the tick.
-- The half-width state (`LT_State_Regular_ContentHidden`) draws the list on the left and the pane on the right, the unit's `ts_diagnostic_service@4.20.2` SDK takes the preview components, and the pane shows the focused row's preview.
+- The four full-width pages (`LT_State_Wide`, nested by property 9) pass the HMI's `init()`, so the app opens (0.4.0's description never met the car; 0.4.1's half-width one failed there with `INVALID_PARAMETER`).
+- For the half-width build, once the part the HMI refused is found and fixed: the half-width state (`LT_State_Regular_ContentHidden`) draws the list on the left and the pane on the right, the unit's `ts_diagnostic_service@4.20.2` SDK takes the preview components, and the pane shows the focused row's preview.
 - Writing a preview's `Description` while its row has focus redraws the pane, and a text of four lines wraps there as `tools/render.js` draws it.
 - A drop-down's list (opened from an `LT_DropDownMenu_2Row` row) keeps the drop-down's pane, and the two-row drop-down shows its value under its name.
 - An entry row's pane shows the page it opens, and how: dimmed or not, whole or cut, and whether a status written while it shows (the seat's "Easy exit · …") redraws there.

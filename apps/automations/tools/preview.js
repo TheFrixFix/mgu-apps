@@ -7,7 +7,7 @@
  *
  *   node apps/automations/tools/preview.js [--layout half|full] [--state FILE] [--fonts DIR] [--port N]
  *
- * --layout the UI description, as for render.js: half (default) or full
+ * --layout the UI description, as for render.js: full, the shipped one (default), or half
  * --state  the backend's starting state, as for render.js; default the protocol doc's example
  * --fonts  the head unit's fonts, as for render.js (served at /fonts/, never committed)
  * --port   default 8740; it listens on 127.0.0.1 only, prints its URL and opens nothing
@@ -481,7 +481,7 @@ function start(argv) {
     const fonts = arg(argv, '--fonts');
     const missing = fonts ? FONT_FILES.filter((f) => !fs.existsSync(path.join(fonts, f))) : [];
     if (missing.length) throw new Error(`preview: no ${missing.join(' or ')} in ${fonts}`);
-    const desc = layouts.read(arg(argv, '--layout') || 'half');
+    const desc = layouts.read(arg(argv, '--layout') || layouts.SHIPPED);
     const preview = new Preview({
         state,
         fonts,

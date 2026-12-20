@@ -1,10 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Automations: the main page, and under it (property 9 = the parent state) the Driver seat, Passenger seat and Steering wheel pages.
-     Each page is the half-width list with a pane on the right (ContentPreview); a row's property 4 names the preview shown while it
-     has focus; an entry row's names the page it opens, which the pane then shows (the HMI's state preview).
-     property 2 = visible, property 3 = focus (0 skipped, 3 stops). tools/layout.js derives the full-width pages from this. -->
+<!-- Automations: the main page, and under it (property 9 = the parent state) the Driver seat, Passenger seat and Steering wheel pages,
+     full width (made by tools/layout.js). property 2 = visible, property 3 = focus (0 skipped, 3 stops). -->
 <application>
-    <container id="1" type="state" widget="LT_State_Regular_ContentHidden">
+    <container id="1" type="state" widget="LT_State_Wide">
         <layoutGroup id="100" name="Titlebar">
             <component id="10" type="title">
                 <property id="2" value="1"/>
@@ -15,7 +13,6 @@
             <component id="11" type="checkBox" widget="LT_CheckBox_1Row">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
-                <property id="4" value="16"/>
             </component>
             <component id="12" type="label" widget="LT_Label_1Row">
                 <property id="2" value="0"/>
@@ -24,24 +21,18 @@
             <component id="13" type="button" widget="LT_Button_1Row">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
-                <property id="4" value="2"/>
             </component>
             <component id="14" type="button" widget="LT_Button_1Row">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
-                <property id="4" value="3"/>
             </component>
             <component id="15" type="button" widget="LT_Button_1Row">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
-                <property id="4" value="4"/>
             </component>
         </layoutGroup>
-        <layoutGroup id="150" name="ContentPreview">
-            <component id="16" type="preview" widget="LT_PreviewTable_1Text"/>
-        </layoutGroup>
     </container>
-    <container id="2" type="state" widget="LT_State_Regular_ContentHidden">
+    <container id="2" type="state" widget="LT_State_Wide">
         <property id="9" value="1"/>
         <layoutGroup id="300" name="Titlebar">
             <component id="30" type="title">
@@ -57,17 +48,14 @@
             <component id="32" type="checkBox" widget="LT_CheckBox_1Row">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
-                <property id="4" value="40"/>
             </component>
-            <component id="33" type="dropDownMenu" widget="LT_DropDownMenu_2Row">
+            <component id="33" type="dropDownMenu" widget="LT_DropDownMenu_1Row_2Col3070">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
-                <property id="4" value="41"/>
             </component>
             <component id="34" type="button" widget="LT_Button_1Row">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
-                <property id="4" value="42"/>
             </component>
             <component id="35" type="label" widget="LT_Label_1Row">
                 <property id="2" value="0"/>
@@ -76,35 +64,22 @@
             <component id="36" type="checkBox" widget="LT_CheckBox_1Row">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
-                <property id="4" value="43"/>
             </component>
-            <component id="37" type="dropDownMenu" widget="LT_DropDownMenu_2Row">
+            <component id="37" type="dropDownMenu" widget="LT_DropDownMenu_1Row_2Col3070">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
-                <property id="4" value="44"/>
             </component>
             <component id="38" type="checkBox" widget="LT_CheckBox_1Row">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
-                <property id="4" value="45"/>
             </component>
             <component id="39" type="checkBox" widget="LT_CheckBox_1Row">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
-                <property id="4" value="46"/>
             </component>
         </layoutGroup>
-        <layoutGroup id="350" name="ContentPreview">
-            <component id="40" type="preview" widget="LT_PreviewTable_1Text"/>
-            <component id="41" type="preview" widget="LT_PreviewTable_1Text"/>
-            <component id="42" type="preview" widget="LT_PreviewTable_1Text"/>
-            <component id="43" type="preview" widget="LT_PreviewTable_1Text"/>
-            <component id="44" type="preview" widget="LT_PreviewTable_1Text"/>
-            <component id="45" type="preview" widget="LT_PreviewTable_1Text"/>
-            <component id="46" type="preview" widget="LT_PreviewTable_1Text"/>
-        </layoutGroup>
     </container>
-    <container id="3" type="state" widget="LT_State_Regular_ContentHidden">
+    <container id="3" type="state" widget="LT_State_Wide">
         <property id="9" value="1"/>
         <layoutGroup id="500" name="Titlebar">
             <component id="50" type="title">
@@ -120,17 +95,14 @@
             <component id="52" type="checkBox" widget="LT_CheckBox_1Row">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
-                <property id="4" value="60"/>
             </component>
-            <component id="53" type="dropDownMenu" widget="LT_DropDownMenu_2Row">
+            <component id="53" type="dropDownMenu" widget="LT_DropDownMenu_1Row_2Col3070">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
-                <property id="4" value="61"/>
             </component>
             <component id="54" type="button" widget="LT_Button_1Row">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
-                <property id="4" value="62"/>
             </component>
             <component id="55" type="label" widget="LT_Label_1Row">
                 <property id="2" value="0"/>
@@ -139,35 +111,22 @@
             <component id="56" type="checkBox" widget="LT_CheckBox_1Row">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
-                <property id="4" value="63"/>
             </component>
-            <component id="57" type="dropDownMenu" widget="LT_DropDownMenu_2Row">
+            <component id="57" type="dropDownMenu" widget="LT_DropDownMenu_1Row_2Col3070">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
-                <property id="4" value="64"/>
             </component>
             <component id="58" type="checkBox" widget="LT_CheckBox_1Row">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
-                <property id="4" value="65"/>
             </component>
             <component id="59" type="checkBox" widget="LT_CheckBox_1Row">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
-                <property id="4" value="66"/>
             </component>
         </layoutGroup>
-        <layoutGroup id="550" name="ContentPreview">
-            <component id="60" type="preview" widget="LT_PreviewTable_1Text"/>
-            <component id="61" type="preview" widget="LT_PreviewTable_1Text"/>
-            <component id="62" type="preview" widget="LT_PreviewTable_1Text"/>
-            <component id="63" type="preview" widget="LT_PreviewTable_1Text"/>
-            <component id="64" type="preview" widget="LT_PreviewTable_1Text"/>
-            <component id="65" type="preview" widget="LT_PreviewTable_1Text"/>
-            <component id="66" type="preview" widget="LT_PreviewTable_1Text"/>
-        </layoutGroup>
     </container>
-    <container id="4" type="state" widget="LT_State_Regular_ContentHidden">
+    <container id="4" type="state" widget="LT_State_Wide">
         <property id="9" value="1"/>
         <layoutGroup id="700" name="Titlebar">
             <component id="70" type="title">
@@ -183,17 +142,11 @@
             <component id="72" type="checkBox" widget="LT_CheckBox_1Row">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
-                <property id="4" value="74"/>
             </component>
-            <component id="73" type="dropDownMenu" widget="LT_DropDownMenu_2Row">
+            <component id="73" type="dropDownMenu" widget="LT_DropDownMenu_1Row_2Col3070">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
-                <property id="4" value="75"/>
             </component>
-        </layoutGroup>
-        <layoutGroup id="750" name="ContentPreview">
-            <component id="74" type="preview" widget="LT_PreviewTable_1Text"/>
-            <component id="75" type="preview" widget="LT_PreviewTable_1Text"/>
         </layoutGroup>
     </container>
 </application>
