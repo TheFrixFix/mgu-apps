@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 'use strict';
 /**
- * Runs the app's modules against the fake SDK (built from the shipped
+ * Runs the app's modules against the fake SDK (built from a layout's
  * uiDescription.json) and a fake backend socket, once per layout: the
- * shipped half-width description, then (in a second process, --layout full)
- * the full-width one tools/layout.js derives from it. Run on the car's
+ * half-width source (ui/half), then (in a second process, --layout full)
+ * the full-width one tools/layout.js derives from it, which the package
+ * ships. Run on the car's
  * Node 8.16.2 from the repo root:
  *
  *   node scripts/test-all.js --only app
@@ -429,6 +430,7 @@ function sdkNameCheck(sdk) {
 async function main() {
     staticChecks();
     if (HALF) helpLineChecks(35, 6);
+    if (LAYOUT === layout.SHIPPED) packageChecks();
     else stageChecks();
     const sdk = fakeSdk(UI, APPDESC);
     const load = Module._load;
@@ -1072,20 +1074,31 @@ async function renderChecks() {
         'no font without --fonts; the scrolling list');
 }
 
-/* tools/build.js's full-width build: the app folder it packs holds the derived description, and is removed after */
+/* The package, which the Store installs, holds the shipped layout's description as tools/layout.js --write makes it */
+function packageChecks() {
+    const have = layout.packaged();
+    const want = layout.files(LAYOUT);
+    Object.keys(want).forEach((n) => assert.strictEqual(have[n], want[n], `package's ${n}: not the ${LAYOUT}-width description ` +
+        '(node tools/layout.js --write)'));
+    assert.strictEqual(have['application.xml'], XML);
+    assert.deepStrictEqual(JSON.parse(have['uiDescription.json']), UI);
+    ok(`the package holds the shipped ${LAYOUT}-width description, as tools/layout.js --write makes it`);
+}
+
+/* tools/build.js's build of the other layout: the app folder it packs holds that description, and is removed after */
 function stageChecks() {
-    const dir = layout.stage('full');
+    const dir = layout.stage(LAYOUT);
     try {
-        const rel = 'package/rhmiData/uiDescriptions/ID7';
-        assert.strictEqual(fs.readFileSync(path.join(dir, rel, 'application.xml'), 'utf8'), XML);
-        assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(dir, rel, 'uiDescription.json'), 'utf8')), UI);
+        const got = layout.packaged(dir);
+        assert.strictEqual(got['application.xml'], XML);
+        assert.deepStrictEqual(JSON.parse(got['uiDescription.json']), UI);
         assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'src')).sort(), fs.readdirSync(path.join(HERE, 'src')).sort());
         assert(fs.existsSync(path.join(dir, 'mgu-app.json')));
     } finally {
         layout.unstage(dir);
     }
     assert(!fs.existsSync(dir), 'unstaged');
-    ok('build.js --layout full: packs a copy of the app holding the full-width description, removed afterwards');
+    ok(`build.js --layout ${LAYOUT}: packs a copy of the app holding the ${LAYOUT}-width description, removed afterwards`);
 }
 
 /* tools/preview.js: one session driven through its HTTP endpoints, as the browser drives it */

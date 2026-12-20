@@ -10,7 +10,7 @@
  *
  *   node apps/automations/tools/render.js [--layout half|full] [--state FILE] [--out DIR] [--fonts DIR] [--png] [--tall] [--focus NAME]
  *
- * --layout the UI description to run with (tools/layout.js): half, the shipped one (default), or full
+ * --layout the UI description to run with (tools/layout.js): full, the shipped one (default), or half
  * --state  a backend state as docs/automations-protocol.md has it ({"state":{...}} or the inner object);
  *          default: that doc's example
  * --out    where page<id>.html (and .png) go; default <tmpdir>/automations-render
@@ -341,7 +341,7 @@ function arg(argv, name) {
 }
 
 async function main(argv) {
-    const desc = layouts.read(arg(argv, '--layout') || 'half');
+    const desc = layouts.read(arg(argv, '--layout') || layouts.SHIPPED);
     const ui = desc.ui;
     const layout = parseLayout(desc.xml);
     const appDesc = JSON.parse(fs.readFileSync(path.join(PKG, 'rhmiData/application.json'), 'utf8'));

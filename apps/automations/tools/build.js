@@ -8,8 +8,8 @@
  *
  *   node tools/build.js [--layout half|full] [--sdk <donor .tgz|.js>]     (or MGU_SDK_DONOR)
  *
- * --layout the pages' layout (tools/layout.js): half, the shipped description (default), or full, the
- *          full-width pages derived from it; the app finds its layout from the description it is built with
+ * --layout the pages' layout (tools/layout.js): full, the shipped description (default), or half, the
+ *          source it is derived from; the app finds its layout from the description it is built with
  *
  * With a donor (a browserify bundle carrying oap-sdk, from the unit) it also
  * builds the OAP tgz luca_automations@<version>.tgz as the unit would.
@@ -33,7 +33,7 @@ function donorArg(argv) {
 
 function layoutArg(argv) {
     const i = argv.indexOf('--layout');
-    const l = i >= 0 ? argv[i + 1] : 'half';
+    const l = i >= 0 ? argv[i + 1] : layouts.SHIPPED;
     if (layouts.LAYOUTS.indexOf(l) < 0) throw new Error(`--layout must be one of ${layouts.LAYOUTS.join(', ')}`);
     return l;
 }
@@ -42,8 +42,8 @@ function main() {
     const argv = process.argv.slice(2);
     const donor = donorArg(argv);
     const layout = layoutArg(argv);
-    /* the full-width build packs a staged copy of the app whose description is the derived one */
-    const from = layout === 'half' ? HERE : layouts.stage(layout);
+    /* a layout other than the package's packs a staged copy of the app holding that layout */
+    const from = layout === layouts.SHIPPED ? HERE : layouts.stage(layout);
     try {
         const m = link.readManifest(from);
         const out = path.join(HERE, 'dist');

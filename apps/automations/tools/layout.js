@@ -1,19 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 'use strict';
 /**
- * The pages' two layouts from one UI description. The package's
- * (package/rhmiData/uiDescriptions/ID7) is half width: each page a narrow
- * list with a pane on the right, a preview per focusable row, the short
- * labels, a drop-down's value under its "Name:". fullWidth derives the
- * full-width pages from it: the wide list state, no pane or previews, the
- * long labels (LONG_LABELS in src/view.js), a drop-down's value beside its
- * name. The app finds its layout from the description it runs with.
+ * The pages' two layouts from one UI description. The source (ui/half) is
+ * half width: each page a narrow list with a pane on the right, a preview
+ * per focusable row, the short labels, a drop-down's value under its
+ * "Name:". fullWidth derives the full-width pages from it: the wide list
+ * state, no pane or previews, the long labels (LONG_LABELS in src/view.js),
+ * a drop-down's value beside its name. The package
+ * (package/rhmiData/uiDescriptions/ID7), which the Store installs, holds the
+ * SHIPPED layout, written by --write. The app finds its layout from the
+ * description it runs with.
  *
  *   const { read } = require('./layout.js'); read('full') -> { xml, ui }
+ *   node tools/layout.js --write     writes the SHIPPED layout into the package
+ *   node tools/layout.js --check     fails if the package's isn't the SHIPPED layout
  *
- * Parts: LAYOUTS, fullWidth (the transform), read (the package's, in a layout),
- * stage and unstage (an app folder whose package holds a layout, for
- * tools/build.js).
+ * Parts: LAYOUTS, SHIPPED, fullWidth (the transform), read (the source, in a
+ * layout), files (a layout as the package's two files), stage and unstage (an
+ * app folder whose package holds a layout, for tools/build.js), packaged (the
+ * package's files as they are).
  */
 const fs = require('fs');
 const os = require('os');
@@ -21,8 +26,11 @@ const path = require('path');
 const { LONG_LABELS } = require('../src/view.js');
 
 const HERE = path.join(__dirname, '..');
+const SOURCE_REL = 'ui/half';
 const UI_REL = 'package/rhmiData/uiDescriptions/ID7';
 const LAYOUTS = ['half', 'full'];
+/* The layout the package holds, and so the one the Store installs. */
+const SHIPPED = 'full';
 
 const FULL_COMMENT = '<!-- Automations: the main page, and under it (property 9 = the parent state) the Driver seat, Passenger seat and ' +
     'Steering wheel pages,\n     full width (made by tools/layout.js). property 2 = visible, property 3 = focus (0 skipped, 3 stops). -->';
@@ -54,21 +62,41 @@ function fullWidth(desc) {
     return { xml, ui };
 }
 
-/* The package's UI description in a layout ('half', the default, or 'full'): { xml, ui }. */
+/* The source's UI description in a layout ('half', the default, or 'full'): { xml, ui }. */
 function read(layout) {
     if (layout && LAYOUTS.indexOf(layout) < 0) throw new Error(`layout must be one of ${LAYOUTS.join(', ')}: ${layout}`);
-    const dir = path.join(HERE, UI_REL);
-    const half = {
-        xml: fs.readFileSync(path.join(dir, 'application.xml'), 'utf8'),
-        ui: JSON.parse(fs.readFileSync(path.join(dir, 'uiDescription.json'), 'utf8'))
-    };
-    return layout === 'full' ? fullWidth(half) : half;
+    const half = sourceFiles();
+    const desc = { xml: half['application.xml'], ui: JSON.parse(half['uiDescription.json']) };
+    return layout === 'full' ? fullWidth(desc) : desc;
+}
+
+function sourceFiles() {
+    const dir = path.join(HERE, SOURCE_REL);
+    const f = (n) => fs.readFileSync(path.join(dir, n), 'utf8');
+    return { 'application.xml': f('application.xml'), 'uiDescription.json': f('uiDescription.json') };
+}
+
+/* A layout as the package's two files, by name: the source's own text at half width. */
+function files(layout) {
+    if (layout !== 'full') {
+        read(layout);
+        return sourceFiles();
+    }
+    const desc = read(layout);
+    return { 'application.xml': desc.xml, 'uiDescription.json': JSON.stringify(desc.ui, null, 2) + '\n' };
+}
+
+/* The package's two files as they are, by name. */
+function packaged(dir) {
+    const d = path.join(dir || HERE, UI_REL);
+    const f = (n) => fs.readFileSync(path.join(d, n), 'utf8');
+    return { 'application.xml': f('application.xml'), 'uiDescription.json': f('uiDescription.json') };
 }
 
 /* A copy of the app folder (its manifest, src/ and package/) whose UI description is in `layout`, under
  * a new temporary folder: -> its path. The caller removes it. */
 function stage(layout) {
-    const desc = read(layout);
+    const want = files(layout);
     const to = fs.mkdtempSync(path.join(os.tmpdir(), 'automations-layout-'));
     const copy = (rel) => {
         const from = path.join(HERE, rel);
@@ -80,8 +108,7 @@ function stage(layout) {
         }
     };
     ['mgu-app.json', 'src', 'package'].forEach(copy);
-    fs.writeFileSync(path.join(to, UI_REL, 'application.xml'), desc.xml);
-    fs.writeFileSync(path.join(to, UI_REL, 'uiDescription.json'), JSON.stringify(desc.ui, null, 2) + '\n');
+    Object.keys(want).forEach((n) => fs.writeFileSync(path.join(to, UI_REL, n), want[n]));
     return to;
 }
 
@@ -95,4 +122,34 @@ function unstage(dir) {
     fs.rmdirSync(dir);
 }
 
-module.exports = { LAYOUTS, fullWidth, read, stage, unstage };
+/* --write: the SHIPPED layout into the package; --check: exit 1 if the package holds anything else. */
+function main(argv) {
+    const want = files(SHIPPED);
+    if (argv.indexOf('--write') >= 0) {
+        const dir = path.join(HERE, UI_REL);
+        if (!fs.existsSync(dir)) fs.mkdirSync(dir);
+        Object.keys(want).forEach((n) => fs.writeFileSync(path.join(dir, n), want[n]));
+        console.log(`layout: wrote the ${SHIPPED}-width description into ${UI_REL}`);
+    } else if (argv.indexOf('--check') >= 0) {
+        let have = null;
+        try {
+            have = packaged();
+        } catch (e) {
+            have = {};
+        }
+        const off = Object.keys(want).filter((n) => have[n] !== want[n]);
+        if (off.length) {
+            console.error(`layout: ${off.join(' and ')} in ${UI_REL} not the ${SHIPPED}-width description: run node tools/layout.js --write`);
+            process.exitCode = 1;
+        } else {
+            console.log(`layout: ${UI_REL} holds the ${SHIPPED}-width description`);
+        }
+    } else {
+        console.error('usage: node tools/layout.js --write | --check');
+        process.exitCode = 2;
+    }
+}
+
+if (require.main === module) main(process.argv.slice(2));
+
+module.exports = { LAYOUTS, SHIPPED, fullWidth, read, files, packaged, stage, unstage };
