@@ -1,7 +1,7 @@
 {
   "id": "automations",
   "kind": "tool",
-  "version": "0.3.6",
+  "version": "0.4.0",
   "title": "Automations service",
   "description": "The service behind the Automations app. The steering-wheel roller steps the volume like the center-console knob, with volume acceleration; this needs the roller hook (Automations: roller hook), loaded at the next head-unit start. Easy exit (off until switched on) moves the driver's seat back when the car is switched off and returns it when the driver is back; the front passenger's seat (its own switch, off by default) moves back when the passenger unbuckles and returns when they buckle up again.",
   "optional": true,

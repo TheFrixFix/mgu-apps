@@ -27,6 +27,7 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
   It carries out what the core says: lines to the helper (through `sendLine`, where shadow mode cuts them off), the saved state, each seat's status, log lines and the next tick.
   It reports `comfort`, `off` and `error` itself, over the core's status; it answers `saveExitPosition`; and it writes the decision log (`lib/easy-exit/decision-log.js`).
   Its settings, files and environment variables: the protocol doc's "How the backend carries out `easyExit`".
+  Each seat has its own settings: the driver's at the top level of the section, the passenger's in `passenger`, `rearBlock` and `returnIfMoved` included; a passenger part loaded without those two takes the top-level values; only `shadow` is shared.
 - **Comfort's easy exit** (`lib/easy-exit.js`): Comfort (`iteriodev-comfort`, the Seats app's tool) may stay installed, but its easy exit and ours must not both run.
   The backend reads Comfort's setting from its data file (`AUTOMATIONS_COMFORT_DATA`, default `/var/opt/iteriodev-comfort/data.json`) every 2 s (`AUTOMATIONS_COMFORT_POLL_MS`) while the master switch is on.
   Where Comfort keeps it:
@@ -166,5 +167,5 @@ Streamed over SSH, nothing copied to the unit first.
 Hand-installed once for the first car test (visit 4, 2026-12-13) and removed the same day.
 Installed from the Store at visit 5 (2026-12-14, the roller remap).
 Easy exit (0.2.0) decided right in shadow mode on the car and moved the seat there and back, but stops on purpose came about 3 s late; 0.2.1 fixes that and passed the parked motion test on the car (visit 7, 2026-12-15).
-0.2.2 (the belt memory) and 0.3.0 (the seat switch signal, the memory 1 fix, the passenger seat), 0.3.1 (both seats' switch signals acting per seat, memory 2), 0.3.2 (the return after a missed event: a switch-on after a sleep, the door shut last, a belt through unknown), 0.3.3 (a driver-profile change cancels the return), 0.3.4 (the "buckle again" hint while Out) and 0.3.6 (the driver's Out kept after easy exit was off, or over a service start, only while the seat is still at its out position) are tested off the car only.
+0.2.2 (the belt memory) and 0.3.0 (the seat switch signal, the memory 1 fix, the passenger seat), 0.3.1 (both seats' switch signals acting per seat, memory 2), 0.3.2 (the return after a missed event: a switch-on after a sleep, the door shut last, a belt through unknown), 0.3.3 (a driver-profile change cancels the return), 0.3.4 (the "buckle again" hint while Out), 0.3.6 (the driver's Out kept after easy exit was off, or over a service start, only while the seat is still at its out position) and 0.4.0 (each seat's own rear block and return-if-moved) are tested off the car only.
 Shadow mode is still the default on a fresh install: real seat motion needs `easyExit.shadow` set to `false`; an update keeps the setting.

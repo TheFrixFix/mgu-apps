@@ -10,8 +10,8 @@
 // ours is Disabled, its car helper stopped, and switching ours on is refused.
 //
 // Two seats: the driver's settings stay at the top level of the section; the passenger's are nested
-// in `passenger` (enabled off by default, exitMode, moveBack, saveAllAxes, exitPosition); rearBlock, returnIfMoved
-// and shadow stay shared. Either seat can be on alone; the helper runs while either is on. The state for the app
+// in `passenger` (enabled off by default, exitMode, moveBack, saveAllAxes, exitPosition, rearBlock, returnIfMoved);
+// shadow stays shared. A passenger part loaded without its own rearBlock or returnIfMoved takes the top-level value. Either seat can be on alone; the helper runs while either is on. The state for the app
 // carries both seats' settings, status and detail; saveExitPosition takes a seat ("driver" by default, or
 // "passenger"). State files from the current version load as the driver's with the passenger off; an invalid
 // passenger part falls back safely to off. Writes never happen during a move of either seat.
@@ -54,11 +54,12 @@ const COMFORT_ON = 'Comfort\'s easy exit is on';
 //   moveBack      'little' | 'medium' (default) | 'max': 100, 200, 250 counts (lib/easy-exit/core.js MOVE_BACK)
 //   saveAllAxes   bool, default off: "save current position" stores fore-aft and height, or all four axes
 //   exitPosition  { SLV, SHV[, LNV, SNV] } (hall counts) | null: set only by saveExitPosition, from the seat
-//   passenger     { enabled (default off), exitMode, moveBack, saveAllAxes, exitPosition } (the same for the
-//                 passenger seat; its enabled also requires the file's version to be 3 or newer)
-//   rearBlock     bool, default on: "Disabled with rear passengers": the rear belt behind a seat
-//                 buckled skips that seat's exit, and a buckle during it stops it
-//   returnIfMoved bool, default on: "Return even if the seat was moved": off, a seat moved while
+//   passenger     { enabled (default off), exitMode, moveBack, saveAllAxes, exitPosition, rearBlock, returnIfMoved }
+//                 (the same for the passenger seat; its enabled also requires the file's version to be 3 or newer;
+//                 its rearBlock and returnIfMoved, when missing, start from the top-level values as loaded)
+//   rearBlock     bool, default on: the driver's "Disabled with rear passengers": the rear-left belt
+//                 buckled skips the driver's exit, and a buckle during it stops it
+//   returnIfMoved bool, default on: the driver's "Return even if the seat was moved": off, the seat moved while
 //                 out (or by the seat switch during the return) stays where it was put; the driver's seat switch is
 //                 the car's own 0xb512 0x8017 signal or the position fallback (lib/easy-exit/signals.js, motion.js)
 //   shadow        bool, default ON: true keeps every motor command away from the real car and logs what easy exit
@@ -75,22 +76,26 @@ function validPosition(p) {
 }
 
 // The passenger's part: valid fields only; any invalid value falls back safely to the whole part off (the
-// defaults), so a broken passenger part never turns the seat on.
-function loadPassenger(raw, fileVersion) {
-  const off = { enabled: false, exitMode: 'automatic', moveBack: core.DEFAULT_MOVE_BACK, saveAllAxes: false, exitPosition: null };
+// defaults), so a broken passenger part never turns the seat on. A missing rearBlock or returnIfMoved (and the
+// fallback) takes top's, the section's top-level values as loaded.
+function loadPassenger(raw, fileVersion, top) {
+  const off = { enabled: false, exitMode: 'automatic', moveBack: core.DEFAULT_MOVE_BACK, saveAllAxes: false, exitPosition: null,
+    rearBlock: top.rearBlock !== false, returnIfMoved: top.returnIfMoved !== false };
   if (raw === undefined) return off;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return off;
   if (raw.enabled !== undefined && typeof raw.enabled !== 'boolean') return off;
   if (raw.exitMode !== undefined && EXIT_MODES.indexOf(raw.exitMode) < 0) return off;
   if (raw.moveBack !== undefined && MOVE_BACKS.indexOf(raw.moveBack) < 0) return off;
-  if (raw.saveAllAxes !== undefined && typeof raw.saveAllAxes !== 'boolean') return off;
+  if (['saveAllAxes', 'rearBlock', 'returnIfMoved'].some((k) => raw[k] !== undefined && typeof raw[k] !== 'boolean')) return off;
   if (raw.exitPosition !== undefined && raw.exitPosition !== null && !validPosition(raw.exitPosition)) return off;
   return {
     enabled: fileVersion >= SINCE && raw.enabled === true,
     exitMode: raw.exitMode !== undefined ? raw.exitMode : 'automatic',
     moveBack: raw.moveBack !== undefined ? raw.moveBack : core.DEFAULT_MOVE_BACK,
     saveAllAxes: raw.saveAllAxes === true,
-    exitPosition: raw.exitPosition ? raw.exitPosition : null
+    exitPosition: raw.exitPosition ? raw.exitPosition : null,
+    rearBlock: raw.rearBlock !== undefined ? raw.rearBlock : off.rearBlock,
+    returnIfMoved: raw.returnIfMoved !== undefined ? raw.returnIfMoved : off.returnIfMoved
   };
 }
 
@@ -104,12 +109,13 @@ function loadSettings(raw, fileVersion) {
   r.returnIfMoved = r.returnIfMoved !== false;
   r.shadow = r.shadow !== false;
   if (!validPosition(r.exitPosition)) r.exitPosition = null;
-  r.passenger = loadPassenger(r.passenger, fileVersion);
+  r.passenger = loadPassenger(r.passenger, fileVersion, r);
   return r;
 }
 
 const BOOLEANS = ['saveAllAxes', 'rearBlock', 'returnIfMoved', 'shadow'];
-const PASSENGER_KEYS = ['enabled', 'exitMode', 'moveBack', 'saveAllAxes', 'exitPosition'];
+const PASSENGER_KEYS = ['enabled', 'exitMode', 'moveBack', 'saveAllAxes', 'rearBlock', 'returnIfMoved', 'exitPosition'];
+const PASSENGER_BOOLEANS = ['enabled', 'saveAllAxes', 'rearBlock', 'returnIfMoved'];
 
 function passengerEnabled(sec) { return !!(sec && sec.passenger && sec.passenger.enabled === true); }
 
@@ -127,13 +133,12 @@ function parseSet(msg, current) {
     if (unknown.length) return { error: 'passenger takes only ' + PASSENGER_KEYS.filter((k) => k !== 'exitPosition').join(', ') + ' (not ' + unknown.join(', ') + ')' };
     if (p.exitPosition !== undefined) return { error: 'passenger.exitPosition is saved from the seat (saveExitPosition), not set' };
     const pwhy = settingsLib.notBoolean(p, 'enabled') || settingsLib.notOneOf(p, 'exitMode', EXIT_MODES) ||
-      settingsLib.notOneOf(p, 'moveBack', MOVE_BACKS) || settingsLib.notBoolean(p, 'saveAllAxes');
-    if (pwhy) return { error: pwhy.indexOf('enabled') === 0 ? 'passenger.' + pwhy : pwhy.indexOf('exitMode') === 0 ? 'passenger.' + pwhy :
-      pwhy.indexOf('moveBack') === 0 ? 'passenger.' + pwhy : 'passenger.' + pwhy };
+      settingsLib.notOneOf(p, 'moveBack', MOVE_BACKS) || PASSENGER_BOOLEANS.map((k) => settingsLib.notBoolean(p, k)).filter(Boolean)[0];
+    if (pwhy) return { error: 'passenger.' + pwhy };
     const pPatch = {};
-    ['enabled', 'exitMode', 'moveBack', 'saveAllAxes'].forEach((k) => { if (p[k] !== undefined) pPatch[k] = p[k]; });
+    ['exitMode', 'moveBack'].concat(PASSENGER_BOOLEANS).forEach((k) => { if (p[k] !== undefined) pPatch[k] = p[k]; });
     if (Object.keys(pPatch).length) {
-      const cur = current && current.passenger ? current.passenger : loadPassenger(undefined, SINCE);
+      const cur = current && current.passenger ? current.passenger : loadPassenger(undefined, SINCE, current || {});
       patch.passenger = Object.assign({}, cur, pPatch);
     }
   }
@@ -727,7 +732,9 @@ function createEasyExit(opts) {
       returnIfMoved: sec.returnIfMoved, shadow: sec.shadow !== false,
       passenger: { enabled: psec.enabled === true, status: ps.status, detail: ps.detail,
         exitMode: psec.exitMode || 'automatic', moveBack: psec.moveBack || core.DEFAULT_MOVE_BACK,
-        saveAllAxes: psec.saveAllAxes === true, exitPosition: psec.exitPosition || null } };
+        saveAllAxes: psec.saveAllAxes === true, exitPosition: psec.exitPosition || null,
+        rearBlock: (typeof psec.rearBlock === 'boolean' ? psec.rearBlock : sec.rearBlock) !== false,
+        returnIfMoved: (typeof psec.returnIfMoved === 'boolean' ? psec.returnIfMoved : sec.returnIfMoved) !== false } };
   };
   // "Save current position as exit position" (lib/backend.js commands): reads the seat (msg.seat: driver, the
   // default, or passenger), then cb(null, patch) with fore-aft and height, or all four axes with that seat's
