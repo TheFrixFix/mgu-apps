@@ -94,6 +94,8 @@ The workspace's bench has two more (its car and its fake helper); its `AGENTS.md
   `tools/test.js` shortens the press dedupe and the reconnect retry (`AUTOMATIONS_PRESS_DEDUPE_MS`, `AUTOMATIONS_RECONNECT_MS`, set near its top), and a new test runs under them too.
   One check alone starts the app without them: it times the real 400 ms dedupe and checks that the retry is 2 s.
   Neither variable is set on the car.
+- `tools/render.js` draws the pages like the car from the running app (`docs/automations-app.md`, "Drawing the pages like the car"); `tools/test.js` checks its rows.
+  The head unit's fonts it can use are BMW's: never commit them.
 - `docs/preview.png` is drawn from `docs/preview.svg`; after a change to the UI description, regenerate it: `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --hide-scrollbars --force-device-scale-factor=2 --window-size=960,460 --screenshot="$PWD/docs/preview.png" "file://$PWD/docs/preview.svg"`.
 
 ## Native (`native/automations/`)
