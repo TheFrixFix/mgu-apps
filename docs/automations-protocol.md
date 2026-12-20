@@ -2,7 +2,7 @@
 
 The contract between the **Automations app** (`apps/automations/`, the iDrive UI) and the **Automations backend** (`tools/automations/`, a root service).
 Both sides code against this file.
-Change it only together with both sides and their tests (the lists that repeat its values, and the stand-ins for the car: `tools/automations/README.md`, "Kept in step by hand").
+Change it only together with both sides and their tests (the lists that repeat its values, and the stand-ins for the car: `AGENTS.md`, "Kept in step by hand").
 
 ## Transport
 
@@ -221,7 +221,7 @@ A client needs the settings and statuses above; this section adds the facts a se
   Whenever the poll starts again, and after a re-initialisation, it reads the file afresh and feeds the value to the core.
   It is on unless exactly `false`: a missing or unreadable file, or one that isn't JSON, is on; with no `/var/opt/iteriodev-comfort` folder Comfort isn't installed, and it is off.
   Comfort may stay installed; only its easy exit has to be off (Seats app).
-  Details: `tools/automations/README.md`, "Comfort's easy exit".
+  Details: `docs/automations-backend.md`, "Comfort's easy exit".
 - **Settings:** `easyExit: { "enabled": bool, "exitMode", "moveBack", "saveAllAxes", "exitPosition", "passenger": { "enabled": bool, "exitMode", "moveBack", "saveAllAxes", "exitPosition" }, "rearBlock", "returnIfMoved", "shadow" }` in `settings.json`, settings version 3.
   A missing or unknown value reads as its default; `shadow` is on unless exactly `false`; `passenger.enabled` defaults to off; an invalid passenger part falls back to the whole passenger part off with defaults.
   `rearBlock`, `returnIfMoved` and `shadow` are shared by both seats.
