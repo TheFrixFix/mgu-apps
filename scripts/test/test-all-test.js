@@ -152,9 +152,9 @@ function row(r, suite) {
 
 // --- tests ---
 
-test('--mac: all four suites pass: exit 0, a row each with its log, and a last line that names them', () => {
+test('all four suites pass: exit 0, a row each with its log, and a last line that names them', () => {
   const root = repo();
-  return run(root, ['--mac']).then((r) => {
+  return run(root, []).then((r) => {
     assert.strictEqual(r.code, 0, r.out);
     Object.keys(SUITES).forEach((s) => {
       const x = row(r, s);
@@ -162,13 +162,12 @@ test('--mac: all four suites pass: exit 0, a row each with its log, and a last l
       assert.ok(/PASSED: 3 passed/.test(fs.readFileSync(x.log, 'utf8')), 'log of ' + s);
     });
     assert.ok(/^test-all: PASSED: core, random, process, app \(node v\d+\.\d+\.\d+, \w+, at once, [\d.]+ s\)$/.test(last(r)), last(r));
-    assert.strictEqual(dockerCalls(root).length, 0, '--mac must not call docker');
   });
 });
 
 test('a failing suite: the others still run, exit 1, and the last line names it with its FAILED line', () => {
   const root = repo();
-  return run(root, ['--mac'], { FAKE_PROCESS: 'fail' }).then((r) => {
+  return run(root, [], { FAKE_PROCESS: 'fail' }).then((r) => {
     assert.strictEqual(r.code, 1, r.out);
     assert.strictEqual(row(r, 'process').result, 'FAILED');
     ['core', 'random', 'app'].forEach((s) => assert.strictEqual(row(r, s).result, 'passed'));
@@ -186,13 +185,13 @@ test('the suites run at once; --serial runs them one after another, the process 
     return any;
   };
   const a = repo();
-  return run(a, ['--mac'], env).then((r) => {
+  return run(a, [], env).then((r) => {
     assert.strictEqual(r.code, 0, r.out);
     const ev = events(a);
     assert.strictEqual(Object.keys(ev).length, 4);
     assert.ok(overlaps(ev), 'at once, yet no two suites overlapped: ' + JSON.stringify(ev));
     const b = repo();
-    return run(b, ['--mac', '--serial'], env).then((s) => {
+    return run(b, ['--serial'], env).then((s) => {
       assert.strictEqual(s.code, 0, s.out);
       assert.ok(!overlaps(events(b)), '--serial, yet suites overlapped: ' + JSON.stringify(events(b)));
       assert.ok(/serial/.test(last(s)), last(s));
@@ -203,19 +202,9 @@ test('the suites run at once; --serial runs them one after another, the process 
   });
 });
 
-test('--mac: AUTOMATIONS_TEST_JOBS and AUTOMATIONS_TEST_KEEP reach the process suite only', () => {
-  const root = repo();
-  return run(root, ['--mac'], { AUTOMATIONS_TEST_JOBS: '1', AUTOMATIONS_TEST_KEEP: path.join(root, 'keep') }).then((r) => {
-    assert.strictEqual(r.code, 0, r.out);
-    const jobs = (suite) => /^jobs: (.*)$/m.exec(fs.readFileSync(row(r, suite).log, 'utf8'))[1];
-    assert.strictEqual(jobs('process'), '1');
-    ['core', 'random', 'app'].forEach((s) => assert.strictEqual(jobs(s), '-', s));
-  });
-});
-
 test('a suite past its cap: TIMED OUT with its last line, killed with its children, the others reported', () => {
   const root = repo();
-  return run(root, ['--mac'], { FAKE_APP: 'hang', AUTOMATIONS_TEST_CAP_APP: '1' }).then((r) => {
+  return run(root, [], { FAKE_APP: 'hang', AUTOMATIONS_TEST_CAP_APP: '1' }).then((r) => {
     assert.strictEqual(r.code, 1, r.out);
     assert.strictEqual(row(r, 'app').result, 'TIMED OUT');
     assert.strictEqual(row(r, 'core').result, 'passed');
@@ -232,24 +221,24 @@ test('a suite past its cap: TIMED OUT with its last line, killed with its childr
 
 test('--only runs the suites it names; arguments after -- go to the one suite and stream here', () => {
   const root = repo();
-  return run(root, ['--mac', '--only', 'process', '--', 'easy exit']).then((r) => {
+  return run(root, ['--only', 'process', '--', 'easy exit']).then((r) => {
     assert.strictEqual(r.code, 0, r.out);
     assert.deepStrictEqual(Object.keys(events(root)), ['process']);
     assert.ok(r.out.indexOf('args: ["easy exit"]') >= 0, 'the argument reached the suite and its output streamed:\n' + r.out);
     assert.ok(/^test-all: PASSED: process \(/.test(last(r)), last(r));
-    return run(repo(), ['--mac', '--only', 'core,app']).then((t) => {
+    return run(repo(), ['--only', 'core,app']).then((t) => {
       assert.strictEqual(t.code, 0, t.out);
       assert.ok(/^test-all: PASSED: core, app \(/.test(last(t)), last(t));
     });
   });
 });
 
-test('bad arguments: exit 2 and a usage line, no suite run', () => {
+test('bad arguments: exit 2 and a usage line, no suite run (--mac too: the suites run only on Node 8)', () => {
   const cases = [['--only', 'nope'], ['--', 'x'], ['--only', 'core,app', '--', 'x'], ['--fast'],
-    ['--only']];
+    ['--only'], ['--mac']];
   return cases.reduce((p, args) => p.then(() => {
     const root = repo();
-    return run(root, ['--mac'].concat(args)).then((r) => {
+    return run(root, args).then((r) => {
       assert.strictEqual(r.code, 2, args.join(' ') + ':\n' + r.out);
       assert.ok(/usage: node scripts\/test-all\.js/.test(r.out), r.out);
       assert.deepStrictEqual(events(root), {}, args.join(' ') + ' ran a suite');
@@ -290,14 +279,6 @@ test('Docker: a suite killed well before its cap (exit 137, as out of memory) is
   return run(root, ['--only', 'core'], { FAKE_CORE: 'killed' }).then((r) => {
     assert.strictEqual(r.code, 1, r.out);
     assert.ok(/^test-all: FAILED: core failed \(exit 137\): ok {3}the last test before the kill/.test(last(r)), last(r));
-  });
-});
-
-test('Docker: a suite past its cap is TIMED OUT', () => {
-  const root = repo();
-  return run(root, ['--only', 'random'], { FAKE_RANDOM: 'hang', AUTOMATIONS_TEST_CAP_RANDOM: '1' }).then((r) => {
-    assert.strictEqual(r.code, 1, r.out);
-    assert.ok(/^test-all: FAILED: random TIMED OUT after 1 s/.test(last(r)), last(r));
   });
 });
 

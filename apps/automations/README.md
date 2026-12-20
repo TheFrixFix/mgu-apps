@@ -14,8 +14,9 @@ The Store installs it as **Automations** (`luca_automations`) and builds it on t
 
 ## Build and test
 
+**Test:** `node scripts/test-all.js --only app` from the repo root (the bench test, on Node 8.16.2 in Docker).
+
 ```sh
-node tools/test.js                                   # the bench test, on any Node (the repo's scripts/test-all.js runs it on Node 8.16.2)
 node tools/build.js                                  # dist/luca_automations@0.3.2.src.tgz
 node tools/build.js --sdk <donor.tgz>                # also the OAP tgz (donor from the unit)
 ```

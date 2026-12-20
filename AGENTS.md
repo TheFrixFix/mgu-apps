@@ -27,7 +27,8 @@ If `../AGENTS.md` exists, you are inside the research workspace this repo is dev
 **Node 8 is the check.**
 A ticket's results are `node scripts/test-all.js` from the repo root: every suite (core, random, process, app) at once on the car's Node 8.16.2 in Docker, one container each with its own cap.
 Start it in the background and claim nothing green before it has finished.
-A run on the Mac's Node (`--mac`, or a suite's file run by `node`) is a quick loop while writing, never a result.
+The suites run on Node 8 only, the quick loop too: `--only <suite>` runs one suite, and `-- <arguments>` after it pass a test name or random's `--quick` and seed.
+A suite's file run by a newer `node` is no result.
 The flags, caps and environment variables are in the script's header.
 
 **Read the last line.**
