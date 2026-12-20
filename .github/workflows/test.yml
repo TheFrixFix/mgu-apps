@@ -1,15 +1,23 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Every suite on the car's Node (8.16.2) for each push, the markdown check (scripts/md-lines.js: one sentence per
-# line), the tests of scripts/test-all.js, and on a pull request a check that each part it changes has a version
-# above main's (docs/releasing.md).
+# line) and the tests of scripts/test-all.js. The version check of a pull request is in versions.yml.
 # One job per suite, each with its own cap (about 3x its time on Node 8), so a red run names its suite.
 #
 # The suites run in `docker run node:8.16.2-slim` rather than as a container job: the actions' own Node 20 doesn't
 # run on that image's glibc (Debian stretch), so actions/checkout runs on the runner and only the tests in the image.
 # The runners are x86_64, as the car is (a Mac's colima runs the image as arm64).
 #
-# A branch in this repo runs the suites on push, and its pull request shows those results; the pull_request event
-# adds the version check, and the suites only for a pull request from a fork (which has no push run here).
+# A branch in this repo runs these on push, and its pull request shows those results; the pull_request event runs
+# them only for a pull request from a fork (which has no push run here).
+#
+# Each check name must show up once on a commit, or a required check could pass on a skipped twin. A job skipped by
+# its `if:` still reports a check run under its name, so a same-repo PR's run would add a skipped twin of every job
+# here. Both jobs, `suite` and `scripts`, therefore take their name from their matrix: skipped, a matrix job isn't
+# expanded and reports its name unexpanded (as `${{ matrix.suite }} (Node 8.16.2)` and `matrix.check`), which no
+# required check uses, while a fork's PR reports the same names as a push run, so it can meet the required checks too.
+# (Giving the fork run its own names would avoid relying on that, but a fork's PR could then never meet them.)
+# The version check runs on pull_request only, so it has its own workflow rather than a job skipped on push.
+# The check names are the ruleset's required checks on main: renaming one means changing the ruleset too.
 name: test
 
 on:
@@ -56,38 +64,28 @@ jobs:
           docker run --rm --init -v "$PWD/${{ matrix.dir }}":/work:ro -w /work node:8.16.2-slim
           node ${{ matrix.run }}
 
-  markdown:
-    name: markdown one sentence per line
+  # Repo scripts, on the runner's Node: each entry runs its script's tests, then the script itself if it has a check.
+  scripts:
+    name: ${{ matrix.check }}
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - check: markdown one sentence per line
+            tests: scripts/test/md-lines-test.js
+            about: md-lines.js tests
+            run: node scripts/md-lines.js
+          - check: test-all.js tests
+            tests: scripts/test/test-all-test.js
+            about: test-all.js tests (stand-in suites and a fake docker)
+            run: ''
     steps:
       - uses: actions/checkout@v4
-      - name: md-lines.js tests
-        run: node scripts/test/md-lines-test.js
-      - name: md-lines.js check
-        run: node scripts/md-lines.js
-
-  test-all:
-    name: test-all.js tests
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-      - name: test-all.js tests (stand-in suites and a fake docker)
-        run: node scripts/test/test-all-test.js
-
-  versions:
-    name: versions ahead of main
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: bump.js tests
-        run: node scripts/test/bump-test.js
-      - name: bump.js --check
-        run: node scripts/bump.js --check
+      - name: ${{ matrix.about }}
+        run: node ${{ matrix.tests }}
+      - name: ${{ matrix.run }}
+        if: matrix.run != ''
+        run: ${{ matrix.run }}
