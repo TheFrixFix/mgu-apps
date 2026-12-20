@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Easy exit's safety invariants over random event sequences. Each run is a seeded random car (an automatic or a manual) and a random script of what the car and the driver
 // and passenger do: switch on and off, gears, speeds, parking brake, all belts and passenger occupancy, doors, remote
-// starts, signals going silent, head-unit sleeps, easy exit switched off and on (per seat), the master switch and
+// starts, signals going silent, head-unit sleeps, steps of the wall clock with no sleep, easy exit switched off and on (per seat), the master switch and
 // Comfort's easy exit, and a driver profile recall seen by nobody (the seat moves by itself). It runs against the
 // pure core in virtual time (harness.js, sim-car.js), both seats sharing one
 // gateway, and every invariant is checked after every core step and at the end of the run. A failure prints its seed,
@@ -556,6 +556,9 @@ const INVARIANTS = [
         }
       }
       const bp = seatState(before, 'passenger'), ap = seatState(r.state, 'passenger');
+      // a return waiting for the seat module began with a heard buckle; when the wait ends the belt is judged as
+      // heard then (exactly 1), whatever it did in between
+      if (!bp.moduleWait && ap.moduleWait) run.psWaitBuckle = run.psBuckle;
       if (bp.phase !== ap.phase && MOVING.indexOf(ap.phase) >= 0) {
         if (ap.phase === 'exiting') {
           assert.ok(run.psUnbuckle, 'passenger exit without a heard unbuckling since its last move');
@@ -563,7 +566,8 @@ const INVARIANTS = [
           run.psBuckle = false;
           run.psExits++;
         } else if (ap.phase === 'returning') {
-          assert.ok(run.psBuckle, 'passenger return without a new heard buckle since its last move');
+          const afterWait = !!bp.moduleWait && run.psWaitBuckle === true && r.state.car.beltPS === 1;
+          assert.ok(run.psBuckle || afterWait, 'passenger return without a new heard buckle since its last move');
           run.psBuckle = false;
           run.psUnbuckle = false;
           run.psReturns++;
@@ -814,6 +818,33 @@ const INVARIANTS = [
       }
     },
   },
+  {
+    // only a sleep (the boot clock jumping) is a wake; a step of the wall clock alone (the car setting it, at any
+    // time, also right after a wake) keeps every reading. A switch-off parked in P (stepOff: speed 0, P, a step,
+    // then the switch-off, nothing else in between) is never "not standing" while the car stands, if the core had
+    // heard the speed when the clock stepped
+    name: 'a step of the wall clock alone never makes the readings stale',
+    step(run, input, before, r) {
+      const woke = r.out.log.some((l) => /^woke from a sleep of/.test(l));
+      assert.strictEqual(woke, run.slept, run.slept ? 'a sleep with no wake logged' :
+        'a wake logged with no sleep (the wall clock ' + (run.stepped ? 'stepped' : 'unchanged') + ')');
+      if (run.slept) run.lastWake = run.h.t;
+      if (run.stepped && !run.slept) {
+        run.steps++;
+        if (run.lastWake !== undefined && run.h.t - run.lastWake <= 10000) run.stepsNearWake++;
+      }
+      const t = run.h.t;
+      const off = run.stepOffs.filter((o) => o.heard && t >= o.at && t <= o.at + 300)[0];
+      if (off !== undefined && r.out.log.some((l) => /^switched off, not standing/.test(l))) {
+        assert.ok(!run.truth().standing, 'a switch-off parked in P after a step of the wall clock was not standing: ' +
+          JSON.stringify(r.state.car));
+      }
+      const b = seatState(before, 'driver'), a = seatState(r.state, 'driver');
+      if (b.phase !== 'exiting' && a.phase === 'exiting' && run.stepOffs.some((o) => t >= o.at && t <= o.at + 1500)) {
+        run.stepExits++;
+      }
+    },
+  },
 ];
 const REAR_GRACE_MS = 500;
 const STOP_MS = 1000;
@@ -822,8 +853,6 @@ const DISABLED_GRACE_MS = 500;
 // From a fold's first forward count to our last rearward job: the forward drive must pass the position check's
 // switchCounts and be read (a read after each job, both seats sharing the gateway).
 const FOLD_GRACE_MS = 1500;
-const WAKE_SETTLE_MS = 5000;        // core.js: a wall-clock jump this soon after a wake ...
-const CORRECTION_MAX_MS = 60000;    // ... and at most this long is the clock being corrected, not a sleep
 
 function crc3530(b) {
   let c = 0;
@@ -904,6 +933,7 @@ function makeRun(seed) {
   const rand = rng(seed);
   const pick = (list) => list[Math.floor(rand() * list.length)];
   const between = (a, b) => a + rand() * (b - a);
+  const clockStepMs = () => Math.round(between(1001, 10000)) * pick([1, -1]);   // the car steps the wall clock 1-10 s
   const auto = rand() < 0.75;
   // an automatic is known (saved), or starts in P so its first gear is P; a manual may have a stale "automatic" on
   // disk (safe: it then never counts as standing)
@@ -939,6 +969,7 @@ function makeRun(seed) {
   const silent = [];   // when the seat module doesn't answer: [from, to]
   const folds = [];    // a front backrest fold's forward drive: { seat, t, end }
   const quiet = { gear: false, speed: false };
+  const stepOffs = [];   // the switch-offs of stepOff
   let t = 0;
   const count = 20 + Math.floor(rand() * 25);
   for (let i = 0; i < count; i++) {
@@ -947,7 +978,7 @@ function makeRun(seed) {
     const kind = pick(['switchOff', 'switchOff', 'switchOn', 'switchOn', 'park', 'park', 'gear', 'speed', 'speed',
       'brake', 'belt', 'belt', 'psBelt', 'psBelt', 'psBelt', 'psBelt', 'psBelt', 'psBeltBurst', 'psBeltBurst', 'occPS',
       'door', 'door', 'doorPS', 'psSetting', 'psSetting',
-      'remote', 'standby', 'quiet', 'sleep', 'wakeOff', 'settings', 'rear', 'rearRR', 'offRear',
+      'remote', 'standby', 'quiet', 'sleep', 'wakeOff', 'clockStep', 'wakeStep', 'stepOff', 'stepOff', 'settings', 'rear', 'rearRR', 'offRear',
       'rearMemory', 'rearRRMemory', 'seatSwitch', 'seatSignal', 'seatSignal', 'psSeatSwitch', 'fold', 'foldExit', 'foldExit',
       'foldReturn', 'foldReturn', 'failing', 'rearReturn', 'master', 'comfort',
       'failStop', 'failStop', 'doorIn', 'doorIn', 'beltGap', 'beltGap', 'profile', 'profile', 'profileRecall', 'profileRecall']);
@@ -1071,6 +1102,33 @@ function makeRun(seed) {
       h.at(at + 1250, (hh) => hh.car.set({ cond: RESIDING }, hh.t));
       t += 1250;
       continue;
+    } else if (kind === 'clockStep' || kind === 'wakeStep') {
+      // the car steps the wall clock by 1-10 s either way, with no sleep: at any time, or 0.2-8 s after a wake
+      let stepAt = at;
+      if (kind === 'wakeStep') {
+        const ms = Math.round(pick([between(2000, 60000), between(60000, 36e6)]));
+        script.push({ t: at, what: 'sleep ' + ms + ' ms' });
+        h.sleep(at, ms);
+        stepAt = at + 1000 + Math.round(between(200, 8000));
+      }
+      const step = clockStepMs();
+      script.push({ t: stepAt, what: 'the wall clock steps ' + step + ' ms' });
+      h.at(stepAt, (hh) => { hh.wallShift += step; });
+      t = stepAt;
+      continue;
+    } else if (kind === 'stepOff') {
+      // parked in P (the brake on, on a manual), the wall clock steps 1-10 s either way, then the switch-off
+      if (quiet.speed || quiet.gear) continue;
+      const step = clockStepMs();
+      const offAt = 600 + Math.round(between(200, 3000));
+      script.push({ t: at + 500, what: 'the wall clock steps ' + step + ' ms' });
+      const stepOff = { at: at + offAt, heard: false };
+      // the car sends a speed of 0 only when it changes: whether the core had one when the clock stepped
+      h.at(at + 500, (hh) => { stepOff.heard = hh.state.car.speedKmh !== null; hh.wallShift += step; });
+      stepOffs.push(stepOff);
+      ev = [[0, { speedKmh: 0 }], [300, auto ? { gear: GEAR.P } : { brake: 1 }], [offAt, { cond: ENDING }],
+        [offAt + 240, { cond: RESIDING }]];
+      t += offAt + 240;
     } else if (kind === 'seatSwitch') {
       // the driver holds the seat switch: any axis, either way
       const axis = pick(P.AXES);
@@ -1202,7 +1260,8 @@ function makeRun(seed) {
     psPrevBelt: null, psWallShift: 0, psUnbuckle: false, psBuckle: false, psExits: 0, psReturns: 0,
     waitingExits: 0, buckleDuringExit: 0, unbuckleDuringReturn: 0, bothMoving: 0, psUnknownBelts: 0, quickStoppingBelts: 0,
     doorWaits: 0, doorReturns: 0, zeroAt: null, lateBuckles: 0, buckleAgainDR: 0, buckleAgainPS: 0,
-    wallSeen: 0, wokeAt: null, wakes: 0, profileHeard: null, profileWallShift: 0, exitProfile: null, profileBlocked: false, profileDrops: 0, unknownProfilesOut: 0 };
+    wallSeen: 0, bootSeen: 0, slept: false, stepped: false, wakes: 0, steps: 0, stepsNearWake: 0, stepOffs: stepOffs, stepExits: 0,
+    profileHeard: null, profileWallShift: 0, exitProfile: null, profileBlocked: false, profileDrops: 0, unknownProfilesOut: 0 };
   run.truth = () => {
     const c = h.car.c;
     // the manual-car rule: a car the backend has never seen in P stands on the speed alone
@@ -1210,17 +1269,13 @@ function makeRun(seed) {
     return { standing: standing, remoteStart: c.remoteStart, cond: c.cond, gear: c.gear, speedKmh: c.speedKmh, brake: c.brake };
   };
   h.observe((hh, input, before, r) => {
-    // a head-unit sleep makes every reading stale (run.wakes counts them): the wall clock jumped against the
-    // monotonic one, unless the jump is at most CORRECTION_MAX_MS within WAKE_SETTLE_MS of the last wake, which the
-    // core takes for the clock being corrected and keeps its readings (core.js)
-    if (hh.wallShift !== run.wallSeen) {
-      const jump = hh.wallShift - run.wallSeen;
-      run.wallSeen = hh.wallShift;
-      if (run.wokeAt === null || hh.t - run.wokeAt > WAKE_SETTLE_MS || jump > CORRECTION_MAX_MS) {
-        run.wakes++;
-        run.wokeAt = hh.t;
-      }
-    }
+    // a head-unit sleep makes every reading stale (run.wakes counts them): the boot clock jumped against the
+    // monotonic one; a step of the wall clock alone is no sleep (core.js)
+    run.slept = hh.bootShift !== run.bootSeen;
+    run.stepped = hh.wallShift - run.wallSeen !== hh.bootShift - run.bootSeen;
+    if (run.slept) run.wakes++;
+    run.bootSeen = hh.bootShift;
+    run.wallSeen = hh.wallShift;
     SEATS.forEach((seat) => {
       const b = seatState(before, seat), a = seatState(r.state, seat);
       if (MOVING.indexOf(b.phase) < 0 && MOVING.indexOf(a.phase) >= 0) {
@@ -1262,7 +1317,8 @@ const CHUNK = 10;   // seeds handed to a worker at a time
 const COUNTERS = ['exits', 'returns', 'rearStops', 'blocked', 'faults', 'rearReturns', 'disabledMoves', 'failingStops',
   'rearMemoryBlocks', 'seatPresses', 'bothMoving', 'waitingExits', 'buckleDuringExit', 'unbuckleDuringReturn', 'psExits',
   'psReturns', 'psUnknownBelts', 'quickStoppingBelts', 'doorWaits', 'doorReturns', 'lateBuckles', 'buckleAgainDR',
-  'buckleAgainPS', 'profileDrops', 'unknownProfilesOut', 'foldStops', 'moduleWaits', 'moduleReturns', 'foldHeardStops'];
+  'buckleAgainPS', 'profileDrops', 'unknownProfilesOut', 'foldStops', 'moduleWaits', 'moduleReturns', 'foldHeardStops',
+  'steps', 'stepsNearWake', 'stepExits'];
 
 function zero() { const t = {}; COUNTERS.forEach((k) => { t[k] = 0; }); return t; }
 function add(t, more) { COUNTERS.forEach((k) => { t[k] += more[k]; }); return t; }
@@ -1276,7 +1332,7 @@ function tally(t, run) {
   ['faults', 'rearReturns', 'disabledMoves', 'failingStops', 'seatPresses', 'bothMoving', 'waitingExits', 'buckleDuringExit',
     'unbuckleDuringReturn', 'psExits', 'psReturns', 'psUnknownBelts', 'quickStoppingBelts', 'doorWaits', 'doorReturns',
     'lateBuckles', 'buckleAgainDR', 'buckleAgainPS', 'profileDrops', 'unknownProfilesOut', 'foldStops', 'moduleWaits',
-    'moduleReturns', 'foldHeardStops'].forEach((k) => { t[k] += run[k]; });
+    'moduleReturns', 'foldHeardStops', 'steps', 'stepsNearWake', 'stepExits'].forEach((k) => { t[k] += run[k]; });
 }
 
 // The runs must reach the cases that matter, or they prove little: what falls short of that, for this many runs.
@@ -1309,6 +1365,8 @@ function coverage(t, runs) {
     [t.moduleWaits > runs / 50 && t.moduleReturns > runs / 100, 'too few returns waiting for the seat module: ' +
       t.moduleWaits + ' waited, ' + t.moduleReturns + ' returned after it'],
     [t.foldHeardStops > runs / 200, 'too few moves stopped by a heard fold: ' + t.foldHeardStops],
+    [t.steps > runs / 2 && t.stepsNearWake > runs / 20 && t.stepExits > runs / 50, 'too few wall-clock steps: ' +
+      t.steps + ' (' + t.stepsNearWake + ' near a wake), ' + t.stepExits + ' exits after one'],
   ].filter((c) => !c[0]).map((c) => c[1]);
 }
 
@@ -1326,6 +1384,7 @@ function summary(t, runs, first) {
     ' passenger buckle-again hint steps, ' + t.profileDrops + ' profile changes while Out (' + t.unknownProfilesOut +
     ' not known), ' + t.foldStops + ' exits met by a fold, ' + t.moduleWaits + ' return events waiting for the seat ' +
     'module (' + t.moduleReturns + ' returned after it), ' + t.foldHeardStops + ' moves stopped by a heard fold, ' +
+    t.steps + ' wall-clock steps (' + t.stepsNearWake + ' near a wake, ' + t.stepExits + ' exits after one), ' +
     t.faults + ' faults';
 }
 

@@ -1427,29 +1427,71 @@ test('a 0 heard before a sleep gives no buckle through unknown after the wake', 
   assert.ok(h.car.jobs.every((j) => j.t < 9000), 'nothing moves');
 });
 
-test('a wall clock correction right after a wake (-1.5 s, 0.34 s later) is not a second sleep: the values ' +
-  'heard since the wake are kept, so a belt heard 0 then silent still makes the buckle; a jump a minute later, or ' +
-  'one of over 60 s right after the wake (another sleep), is a sleep', () => {
-  const run = (jumpAfter, jump) => {
+test('a step of the wall clock with no sleep (the car setting it) keeps every reading, right after a wake (0.34 s, ' +
+  '6.4 s) or a minute after it, either way, of 1.3 s to 61 s: it is logged as a step, and a belt heard 0 then ' +
+  'silent still makes the buckle; a second sleep right after the wake is a sleep, and the belt is stale', () => {
+  const run = (after, ms, sleep) => {
     const h = standingInPBuckled();
     outAndBackIn(h);
-    h.sleep(25000, 3600000);                         // wakes at 26 s; the belts are sent again at 26.2 s (0)
-    h.at(26250, () => h.car.quiet(['belt'], true));
-    h.at(26000 + jumpAfter, () => { h.wallShift += jump === undefined ? -1500 : jump; });
-    h.at(26000 + jumpAfter + 3000, () => { h.car.quiet(['belt'], false); h.car.set({ beltDR: 1 }, h.t); });
-    h.run(26000 + jumpAfter + 20000);
+    h.sleep(25000, 3600000);                         // wakes at 26 s; the belts are sent again (0)
+    h.at(26000 + after - 100, () => h.car.quiet(['belt'], true));
+    h.at(26000 + after, () => { if (sleep) h.slept(ms); else h.wallShift += ms; });
+    h.at(26000 + after + 3000, () => { h.car.quiet(['belt'], false); h.car.set({ beltDR: 1 }, h.t); });
+    h.run(26000 + after + 20000);
     return h;
   };
-  const near = run(340);
-  assert.strictEqual(near.logs.filter((l) => /woke from a sleep/.test(l)).length, 1, near.logs.join('\n'));
-  assert.ok(near.logs.some((l) => /right after the wake/.test(l)), 'the correction is logged');
-  assert.ok(firstJobAfter(near, 29340), 'the buckle returns the seat');
-  const far = run(60000);
-  assert.strictEqual(far.logs.filter((l) => /woke from a sleep/.test(l)).length, 2, 'a later jump is a sleep');
-  assert.ok(!firstJobAfter(far, 89000), 'the belt heard before it is stale: no buckle');
-  const long = run(340, 61000);
-  assert.strictEqual(long.logs.filter((l) => /woke from a sleep/.test(l)).length, 2, 'a 61 s jump right after the wake is a sleep');
-  assert.ok(!firstJobAfter(long, 29340), 'the belt heard before it is stale: no buckle');
+  const woke = (h) => h.logs.filter((l) => /woke from a sleep of/.test(l));
+  [[340, -1500], [6400, 1300], [6400, -1300], [60000, -9100], [60000, 8200], [340, 61000]].forEach((c) => {
+    const label = c[1] + ' ms, ' + c[0] + ' ms after the wake';
+    const h = run(c[0], c[1]);
+    assert.deepStrictEqual(woke(h).map((l) => l.replace(/^\d+ /, '')), ['woke from a sleep of 3600 s: every reading is stale'],
+      label + ': ' + h.logs.join('\n'));
+    const stepped = 'the wall clock stepped ' + Math.round(c[1] / 1000) + ' s (no sleep): the readings are kept';
+    assert.ok(h.logs.some((l) => l.indexOf(stepped) >= 0), label + ': ' + h.logs.join('\n'));
+    assert.ok(firstJobAfter(h, 26000 + c[0] + 3000), label + ': the buckle returns the seat');
+  });
+  const again = run(340, 61000, true);
+  assert.strictEqual(woke(again).length, 2, again.logs.join('\n'));
+  assert.ok(/woke from a sleep of 61 s/.test(woke(again)[1]), woke(again)[1]);
+  assert.ok(!again.logs.some((l) => /stepped/.test(l)), 'a sleep is no step: ' + again.logs.join('\n'));
+  assert.ok(!firstJobAfter(again, 29340), 'the belt heard before it is stale: no buckle');
+});
+
+test('a step of the wall clock with no sleep keeps the speed, which the car sends only when it changes: a ' +
+  'switch-off in P after a step of -9 s, +8 s or ±1.3 s exits; a step of 1 s or less is not logged', () => {
+  [-9100, 8200, 1300, -1300, 1000, -400].forEach((ms) => {
+    const h = standingInPBuckled();
+    h.at(3000, () => { h.wallShift += ms; });
+    switchOffAt(h, 5000);
+    h.run(8000);
+    assert.ok(firstJobAfter(h, 5000), ms + ' ms: the exit at the switch-off: ' + h.logs.join('\n'));
+    assert.ok(!h.logs.some((l) => /woke from a sleep/.test(l)), ms + ' ms: ' + h.logs.join('\n'));
+    assert.strictEqual(h.logs.filter((l) => /the wall clock stepped/.test(l)).length, Math.abs(ms) > 1000 ? 1 : 0,
+      ms + ' ms: ' + h.logs.join('\n'));
+  });
+});
+
+test('with no boot clock (/proc/uptime unreadable) the wall clock against the monotonic one tells a sleep: a real ' +
+  'sleep makes every reading stale, and so does a step of more than 1 s either way, also right after a wake (the ' +
+  'safe side)', () => {
+  const h = standingInPBuckled({ bootless: true });
+  outAndBackIn(h);
+  h.at(24000, () => h.car.quiet(['belt'], true));    // the last 0 heard before the sleep
+  h.sleep(25000, 120000);                            // wakes at 26 s, the belts stay silent
+  h.at(28000, () => { h.car.quiet(['belt'], false); h.car.set({ beltDR: 3 }, h.t); });
+  h.at(28200, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(50000);
+  assert.ok(h.car.jobs.every((j) => j.t < 9000), 'nothing moves');
+  assert.ok(h.logs.some((l) => /woke from a sleep of 120 s: every reading is stale/.test(l)), h.logs.join('\n'));
+  [-9100, 1300].forEach((ms) => {
+    const s = standingInPBuckled({ bootless: true });
+    s.sleep(1000, 60000);                            // wakes at 2 s
+    s.at(3000, () => { s.wallShift += ms; });
+    switchOffAt(s, 5000);
+    s.run(8000);
+    assert.strictEqual(s.logs.filter((l) => /woke from a sleep of/.test(l)).length, 2, ms + ' ms: ' + s.logs.join('\n'));
+    assert.ok(!firstJobAfter(s, 5000), ms + ' ms: the readings are stale, no exit');
+  });
 });
 
 test('the head unit wakes after the driver has buckled and switched on with the door ' +
@@ -1496,7 +1538,7 @@ function replayVisit4() {
   const h = new Harness({ wall0: rec.wall0,
     car: { quiet: ['cond', 'gear', 'brake', 'belt', 'door', 'remote'], car: { speedKmh: 0 } } });
   h.replay(rec.events);
-  h.at(VISIT4.sleep, () => { h.wallShift += VISIT4.sleptMs; });
+  h.at(VISIT4.sleep, () => h.slept(VISIT4.sleptMs));
   return h;
 }
 
@@ -1539,8 +1581,9 @@ test('flash wear: over the replayed exit and return, the state is written exactl
 // sleep of the head unit; the car's own condition, gear, speed, parking brake, belts, doors, profile and seat
 // switches replayed; the simulated car adds the seat and the remote-start value, sent once on subscribe (off) and not
 // again after the wake, as the car did. The wall clock as the service saw it (the header): +53 s at its first event
-// after the wake, -1 s (-1.1 s in the capture) 0.34 s later. Service 0.3.0 returned nothing here (neither a buckle
-// through unknown belts nor a switch-on alone returned it).
+// after the wake (a sleep: the boot clock jumps too), -1 s (-1.1 s in the capture) 0.34 s later (a step of the wall
+// clock alone). Service 0.3.0 returned nothing here (neither a buckle through unknown belts nor a switch-on alone
+// returned it).
 const VISIT8R = { switchOff: 36019, asleep: 156000, wake: 157404, doorOpen: 190128, doorShut: 208362,
   beltsUnknown: 241602, buckled: 241805, switchOn: 242507, end: 249799 };
 function replayVisit8R(keep) {
@@ -1548,13 +1591,13 @@ function replayVisit8R(keep) {
   const h = new Harness({ wall0: rec.wall0,
     car: { quiet: ['cond', 'gear', 'speed', 'brake', 'belt', 'door', 'profile', 'seat'], car: { speedKmh: 0 } } });
   h.replay(rec.events.filter(keep || (() => true)));
-  h.at(VISIT8R.asleep, () => { h.wallShift += 53000; });
+  h.at(VISIT8R.asleep, () => h.slept(53000));
   h.at(VISIT8R.wake + 340, () => { h.wallShift -= 1100; });   // the capture measured the step as -1.1 s
   return h;
 }
 
 test('visit 8 R replayed: out at the switch-off; after the lock, the sleep and the ' +
-  'unlock, the buckle heard through the belts\' unknown (3) returns the seat; one wake, the -1 s is a correction, ' +
+  'unlock, the buckle heard through the belts\' unknown (3) returns the seat; one wake, the -1 s is a step of the wall clock, ' +
   'the switch-on is no remote start, and the same profile across the sleep cancels nothing', () => {
   const h = replayVisit8R();
   h.run(VISIT8R.switchOff - 1);
@@ -1571,7 +1614,7 @@ test('visit 8 R replayed: out at the switch-off; after the lock, the sleep and t
   assert.ok(Math.abs(h.seat().SLV - sat.SLV) <= TOLERANCE, 'back to ' + sat.SLV + ': ' + h.seat().SLV);
   assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
   assert.strictEqual(h.logs.filter((l) => /woke from a sleep/.test(l)).length, 1, h.logs.join('\n'));
-  assert.ok(h.logs.some((l) => /right after the wake/.test(l)), 'the -1 s is a correction: ' + h.logs.join('\n'));
+  assert.ok(h.logs.some((l) => /the wall clock stepped -1 s \(no sleep\)/.test(l)), 'the -1 s is a step: ' + h.logs.join('\n'));
   assert.ok(!h.logs.some((l) => /remote start/.test(l)), h.logs.join('\n'));
   assert.ok(!h.logs.some((l) => /profile changed/.test(l)), h.logs.join('\n'));
   assertMotorsStopped(h);
@@ -1596,9 +1639,13 @@ test('visit 8 R replayed without the belts after the wake (the driver does not b
 // in P. The car's own condition, gear, parking brake, belts, doors and park functions replayed; the simulated car adds
 // the seat and the speed (0 on subscribe and again at the wake, as the car sent it, and never while it stands). The
 // wall clock as the service saw it (the header): -9 s and +8 s just before the sleep, +40 s at the wake, +0.4 s and
-// +1.3 s after it. After the capture the simulated car plays the rest from the service's log.
+// +1.3 s after it. Only the +40 s is a sleep (the boot clock moves with it, SLEEP_MS); the others are steps of the wall
+// clock alone. After the capture the simulated car plays the rest from the service's log.
 const VISIT9 = { switchOff: 41628, asleep: 112490, wake: 139190, secondStep: 145880, remoteStart: 143924,
   switchOn: 285140, captureEnd: 485589, buckled: 570229, unbuckled: 707176, switchOffInP: 730322, end: 740000 };
+// The sleep: the wall clock at the first event after the wake (+38.8 s against the monotonic one) less where the
+// steps before it had left it (-0.9 s).
+const VISIT9_SLEEP_MS = 38813 + 900;
 function replayVisit9() {
   const rec = loadRecording(path.join(__dirname, 'fixtures', 'visit9-remote-start-clock.tsv'));
   const replayed = ['cond', 'gear', 'brake', 'belt', 'door', 'remote'];
@@ -1607,7 +1654,7 @@ function replayVisit9() {
   h.replay(rec.events);
   h.at(105040, () => { h.wallShift = -9100; });   // seen at the doors' 105045 (on the car ~0.1 s later)
   h.at(105205, () => { h.wallShift = -900; });
-  h.at(VISIT9.asleep, () => { h.car.sleep(h.t); h.wallShift = 38813; });
+  h.at(VISIT9.asleep, () => { h.car.sleep(h.t); h.slept(VISIT9_SLEEP_MS); });   // the wall clock at +38813
   h.at(VISIT9.wake, () => h.car.wake(h.t));
   h.at(142000, () => { h.wallShift = 39230; });
   h.at(VISIT9.secondStep, () => { h.wallShift = 40519; });
@@ -1623,9 +1670,9 @@ function replayVisit9() {
 }
 
 test('visit 9 E2 replayed: out at the switch-off; through the sleep and the remote start nothing moves; the ' +
-  'switch-on during the remote start is no return; the buckle later returns the seat. The +1.3 s step 6 s after ' +
-  'the wake counts as a second sleep and drops the speed heard at the wake, and the car never sends it again while ' +
-  'it stands, so the switch-off in P that follows does not exit (as on the car; the fix turns this into an exit)', () => {
+  'switch-on during the remote start is no return; the buckle later returns the seat. One wake (the real sleep); ' +
+  'the wall clock\'s steps, the +1.3 s 6 s after the wake too, keep the speed heard at the wake, which the car never ' +
+  'sends again while it stands, so the switch-off in P that follows exits (on the car, with service 0.4.2, it did not)', () => {
   const h = replayVisit9();
   h.run(VISIT9.switchOff - 1);
   const sat = h.seat();
@@ -1635,18 +1682,22 @@ test('visit 9 E2 replayed: out at the switch-off; through the sleep and the remo
   assert.ok(exit.every((j) => j.t < VISIT9.switchOff + 8000), 'nothing moves after the exit until the buckle');
   assert.strictEqual(h.status, 'out', h.logs.join('\n'));
   assert.ok(h.logs.some((l) => /switched on during a remote start: no return/.test(l)), h.logs.join('\n'));
-  const woke = h.logs.filter((l) => /woke from a sleep/.test(l));
-  assert.deepStrictEqual(woke.map((l) => /jumped (-?\d+) s/.exec(l)[1]), ['-9', '40', '1'], h.logs.join('\n'));
-  assert.ok(h.logs.some((l) => /jumped 8 s right after the wake/.test(l)), h.logs.join('\n'));
+  const woke = h.logs.filter((l) => /woke from a sleep of/.test(l));
+  assert.deepStrictEqual(woke.map((l) => /of (\d+) s/.exec(l)[1]), ['40'], h.logs.join('\n'));
+  const stepped = h.logs.filter((l) => /the wall clock stepped/.test(l));
+  assert.deepStrictEqual(stepped.map((l) => /stepped (-?\d+) s/.exec(l)[1]), ['-9', '8', '1'], h.logs.join('\n'));
   h.run(VISIT9.switchOffInP - 1);
   const back = h.car.jobs.filter((j) => j.t >= VISIT9.buckled);
   assert.ok(back.length && back[0].t - VISIT9.buckled < 800, 'the return at the buckle: ' + h.logs.join('\n'));
   assert.ok(Math.abs(h.seat().SLV - sat.SLV) <= TOLERANCE, 'back to ' + sat.SLV + ': ' + h.seat().SLV);
   assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
-  assert.strictEqual(h.state.car.speedKmh, null, 'the speed unheard since the second step');
+  assert.strictEqual(h.state.car.speedKmh, 0, 'the speed heard at the wake is kept');
   h.run(VISIT9.end);
-  assert.ok(h.logs.some((l) => /switched off, not standing: no exit/.test(l)), h.logs.join('\n'));
-  assert.ok(h.car.jobs.every((j) => j.t < VISIT9.switchOffInP), 'nothing moves at the switch-off in P');
+  assert.ok(!h.logs.some((l) => /not standing/.test(l)), h.logs.join('\n'));
+  const exitInP = h.car.jobs.filter((j) => j.t >= VISIT9.switchOffInP);
+  assert.ok(exitInP.length && exitInP[0].t - VISIT9.switchOffInP < 800, 'the exit at the switch-off in P: ' +
+    h.logs.slice(-10).join('\n'));
+  assert.strictEqual(h.status, 'out', h.logs.slice(-10).join('\n'));
   assertMotorsStopped(h);
 });
 

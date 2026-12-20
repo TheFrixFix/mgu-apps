@@ -12,7 +12,8 @@
 // The driver's seat state stays at the top level of `state`; the passenger's is `state.passenger`. The saved state
 // keeps the driver's keys at the top level and the passenger's in a nested `passenger` object.
 //
-// input: { kind, wall, mono, ... }  (wall: ms since the epoch; mono: monotonic ms, pauses while the unit sleeps)
+// input: { kind, wall, mono, boot, ... }  (wall: ms since the epoch; mono: monotonic ms, pauses while the unit
+//   sleeps; boot: ms since boot, counting sleeps (/proc/uptime), or undefined where it can't be read)
 //   { kind: 'helper', up: true | false }      the helper process started / is gone
 //   { kind: 'line', line }                    a line the helper wrote (lib/easy-exit/protocol.js)
 //   { kind: 'settings', settings, master }    the feature's settings section and the master switch
@@ -37,7 +38,7 @@
 // States, per seat: disabled, idle, exiting, out, returning, fault.
 //
 // Where each part is:
-//   step, the order of checks in one step         step; guard (each step), wakeCheck (sleep and clock correction)
+//   step, the order of checks in one step         step; guard (each step), wakeCheck (sleep and wall-clock step)
 //   inputs                                        onHelper, onLine, onSettings, onComfort, onTick, onSavePosition
 //   car events (signals.js edges)                 onEdge: switch-off exit, switch-on stops, faults cleared,
 //                                                 rear belt memories cleared
@@ -71,15 +72,12 @@ const SEATS = ['driver', 'passenger'];
 // is minus). Fixed: the saved position (settings.exitPosition), fore-aft never forward.
 const MOVE_BACK = { little: 100, medium: 200, max: 250 };
 const DEFAULT_MOVE_BACK = 'medium';
-// A wake from a sleep: the wall clock moved this much further than the monotonic one, which pauses while the head
-// unit sleeps (workspace car-docs/head-unit.md, "Clocks across a sleep"). A wall clock set by hand or by the car
-// looks the same; it only makes the readings stale, the safe side.
+// A wake from a sleep: the boot clock (/proc/uptime, which counts the sleep) moved this much further than the
+// monotonic one, which pauses while the head unit sleeps (workspace car-docs/head-unit.md, "Clocks across a sleep").
+// The car steps the wall clock by whole seconds, also with no sleep, so a step of the wall clock alone is no sleep.
+// Without the boot clock, the wall clock against the monotonic one tells a sleep (a step then drops the readings too,
+// the safe side). A step of the wall clock this large is logged.
 const WAKE_JUMP_MS = 1000;
-// A jump this soon (monotonic ms) after a wake is the clock being corrected (seen 0.34 s and 2.3 s after it,
-// visit 8), not another sleep: the readings heard since the wake are kept. Only a jump of at most
-// CORRECTION_MAX_MS either way (the car's were about 1 s): a longer one is a sleep however soon it comes.
-const WAKE_SETTLE_MS = 5000;
-const CORRECTION_MAX_MS = 60000;
 const DOOR_WAIT = 'returns when the door shuts';
 const BUCKLE_AGAIN = 'buckle again';   // Out, and unbuckling and buckling is the way back
 // An axis further than this from both where the exit left it and where the driver sat has been moved while out:
@@ -197,8 +195,8 @@ function init(opts) {
     subsLeft: null,       // subscriptions not yet answered; null before the helper is up
     subError: '',
     car: signals.init(),
-    clockGap: null,       // wall - mono at the last input: a jump in it is a sleep
-    wokeAt: null,         // mono of the last wake
+    clockGap: null,       // wall - mono at the last input: a step of the wall clock (a sleep without bootGap)
+    bootGap: null,        // boot - mono at the last input (null: no boot clock): a gain in it is a sleep
     automatic: saved.automatic,       // gear P has ever been seen: an automatic
     automaticSaved: saved.automatic,  // ... and that is on disk
     lastProfile: null,                // the last known driver profile number heard; not persisted
@@ -283,7 +281,7 @@ function stopSoonFor(s, unit, now) {
 function step(prev, input) {
   const s = JSON.parse(JSON.stringify(prev));
   const out = { helper: [], persist: undefined, status: null, passengerStatus: null, log: [], wakeAt: null, saved: [] };
-  const ctx = { now: input.mono, wall: input.wall, out: out, log: (t) => out.log.push(t) };
+  const ctx = { now: input.mono, wall: input.wall, boot: input.boot, out: out, log: (t) => out.log.push(t) };
   ctx.stopSoon = (unit, now) => stopSoonFor(s, unit, now === undefined ? ctx.now : now);
   // both seats share the gateway while the passenger seat is on, or while a passenger move switched off just now
   // is still ending (one queue until it has ended); with the passenger never on, the driver's requests go out in
@@ -627,27 +625,34 @@ function guard(s, ctx) {
 }
 
 // After a sleep every reading is stale until it is heard again; the monotonic clock paused across it, so a gear
-// P from before a long sleep would otherwise look fresh.
+// P from before a long sleep would otherwise look fresh. A sleep: the boot clock gained more than WAKE_JUMP_MS on the
+// monotonic one since the last input; without a boot clock (on this input or the last), the wall clock gained or
+// lost that much. A step of the wall clock alone is only logged.
 // The remote-start value is kept (the car sends it only on subscribe and on change; a remote start that wakes
-// the unit is a change). A jump within WAKE_SETTLE_MS of a wake is the clock being corrected: the readings heard
-// since the wake are kept. A wake forgets the driver's remembered return trigger.
+// the unit is a change). A wake forgets the driver's remembered return trigger.
 function wakeCheck(s, ctx) {
   const gap = ctx.wall - ctx.now;
-  if (s.clockGap !== null && Math.abs(gap - s.clockGap) > WAKE_JUMP_MS) {
-    const jump = Math.round((gap - s.clockGap) / 1000);
-    if (s.wokeAt !== null && ctx.now - s.wokeAt <= WAKE_SETTLE_MS && Math.abs(gap - s.clockGap) <= CORRECTION_MAX_MS) {
-      ctx.log('the wall clock jumped ' + jump + ' s right after the wake (corrected): the readings are kept');
-    } else {
-      ctx.log('woke from a sleep (the wall clock jumped ' + jump + ' s): every reading is stale');
-      const remote = s.car.remoteStart;
-      s.car = signals.init();
-      s.car.remoteStart = remote;
-      s.wokeAt = ctx.now;
-      clearPassengerWait(s, ctx, 'woke from a sleep');
-      forgetDoorWait(s, ctx, 'woke from a sleep');
+  const bootGap = typeof ctx.boot === 'number' && isFinite(ctx.boot) ? ctx.boot - ctx.now : null;
+  const wallMoved = s.clockGap === null ? 0 : gap - s.clockGap;
+  let slept = 0;
+  if (bootGap !== null && s.bootGap !== null) {
+    if (bootGap - s.bootGap > WAKE_JUMP_MS) slept = bootGap - s.bootGap;
+    else if (Math.abs(wallMoved) > WAKE_JUMP_MS) {
+      ctx.log('the wall clock stepped ' + Math.round(wallMoved / 1000) + ' s (no sleep): the readings are kept');
     }
+  } else if (Math.abs(wallMoved) > WAKE_JUMP_MS) {
+    slept = wallMoved;
+  }
+  if (slept !== 0) {
+    ctx.log('woke from a sleep of ' + Math.round(slept / 1000) + ' s: every reading is stale');
+    const remote = s.car.remoteStart;
+    s.car = signals.init();
+    s.car.remoteStart = remote;
+    clearPassengerWait(s, ctx, 'woke from a sleep');
+    forgetDoorWait(s, ctx, 'woke from a sleep');
   }
   s.clockGap = gap;
+  s.bootGap = bootGap;
 }
 
 function clearPassengerWait(s, ctx, why) {
