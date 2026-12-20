@@ -57,7 +57,7 @@ On connect, and to every client after any change (coalesced, at most every 100 m
 
 `easyExit.status` values (the core's states; the Disabled state has three reasons: `off`, `master-off`, `comfort`):
 
-| Value | Meaning | App shows (Easy exit page, status line) |
+| Value | Meaning | App shows (the seat page's "Easy exit" row, after "Easy exit · ") |
 |---|---|---|
 | `off` | disabled by the user; its car helper stopped | checkbox off, no status |
 | `master-off` | the master switch is off | checkbox greyed, "Automations are off" |
@@ -73,7 +73,7 @@ On connect, and to every client after any change (coalesced, at most every 100 m
 
 The same values apply to `easyExit.passenger.status` / `detail` for the passenger seat (with the `master-off` of the master switch in both parts).
 Passenger-specific reasons: `off` / `master-off` / `comfort` as above; `ready` means the passenger seat is waiting for its belt to be heard buckled then unbuckled while occupied and standing; `exiting` after that unbuckling (the car may be on or off); `out` keeps the passenger's sitting position; `returning` on a new buckle with the passenger door shut; `blocked` when the rear-right belt blocks the passenger at the standing check (no exit; an empty or unheard occupancy there drops the wait with no exit and the status stays `ready`); `fault` after three passenger move failures, cleared by a switch-on (or switching the passenger seat off and on).
-The driver's status line still reports `exiting`/`out` only for the driver's seat.
+The driver's status (top-level `easyExit.status`) still reports `exiting`/`out` only for the driver's seat.
 
 Replies to commands:
 
