@@ -83,35 +83,15 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
 node scripts/test-all.js   # the check: every suite at once on the car's Node 8.16.2 in Docker (run from the repo root)
 ```
 
-Node 8 is the check: a ticket's results are `node scripts/test-all.js` (from the repo root), never a run on the Mac's Node.
-It runs the core, random, process and app suites at once, one `docker run --rm` each with its own cap (`AUTOMATIONS_TEST_CAP_<SUITE>` overrides one), and prints a table of suite, result, seconds and log.
-A run takes about as long as the random suite, about 2 minutes on colima with 6 CPUs.
-Its last line is enough alone: `test-all: PASSED: <suites> (node v8.16.2, <arch>, at once, <n> s)`, or `test-all: FAILED: <suite> failed (exit <N>): <the suite's FAILED line>`, or `<suite> TIMED OUT after <cap> s; its last line: <...>`.
-No container is left behind, interrupted or not.
-The script's header has the rest.
+It runs the core, random, process and app suites at once on the car's Node, each in its own container, and prints a table of suite, result, seconds and log; about 2 minutes.
+Its last line says what passed or which suite failed, and the flags (`--only`, `--serial`, `--mac` for the Mac's Node) are in the script's header.
+CI (`.github/workflows/test.yml`) runs the same suites on every push.
 
-- `--mac`: the Mac's Node, a quick loop while writing, not a result.
-- `--serial`: the suites one after another, and the process suite one test at a time (`AUTOMATIONS_TEST_JOBS=1`); random keeps its workers, since it runs in virtual time.
-- `--only <suite>[,<suite>]`: only those suites; `-- <args>` passes arguments to the one suite `--only` names (`node scripts/test-all.js --only process -- "easy exit"`).
-
-The same files run on the Mac's Node alone (`node test/test.js` and the two below), also as a quick loop.
-
-CI (`.github/workflows/test.yml` at the repo root) runs the same three suites and the app's on every push, each in its own job on `node:8.16.2-slim` with its own cap (core 5, random 15, process 5, app 5 minutes), on GitHub's x86_64 runners, the car's architecture; a Mac's colima runs the image as arm64.
-A red job names its suite.
-
-The core and process suites end on one line that is enough alone, so a run cut with `tail -1` or `grep` keeps it: `PASSED: <n> passed, 0 failed (node v8.16.2)`, or `FAILED: <n> passed, 1 failed: <test name> [<first line of its error>] (node v8.16.2)`, which names at most five failed tests, then `and N more` (the core suite says `core, node`).
-The error's line says which wait timed out (`timed out waiting: first state`).
-The app's suite ends the same way (its README).
+The same files run on any Node alone (`node test/test.js` and the two below), as a quick loop while writing.
 
 `test/test.js`, the process suite: the real `automations.js` against `test/fake-helper.js` (stands in for the binary) and a fake `/proc` tree, `lib/backend.js` in-process with two fake feature modules, and easy exit's process seam (wiring only) against `test/fake-car-helper.js`.
+It runs its tests in parallel, each in its own worker process with its own tmpdir, socket and backend; `AUTOMATIONS_TEST_JOBS` sets the count (1 is serial), and `AUTOMATIONS_TEST_KEEP=<folder>` keeps what a failed test leaves.
 The app's page tests are `tools/test.js` in `apps/automations/` (its README says how to run them).
-
-The process suite runs its tests in parallel, each in its own worker process (`test/test.js` again, with `AUTOMATIONS_TEST_WORKER` set), with its own tmpdir, socket and backend; a test's lines print together when it ends, with its time (`ok   <name> (6.2 s)`).
-The first line says how many workers and why.
-The count is `AUTOMATIONS_TEST_JOBS` if set, else 6 in a container, else the machine's CPUs - 2, and never more than the tests picked (`test/jobs.js`, the same rule as random-test's).
-`AUTOMATIONS_TEST_JOBS=1` is the serial switch: one test at a time, in the one process, as before, to rule load in or out when a test flakes (`node scripts/test-all.js --serial`, or `AUTOMATIONS_TEST_JOBS=1 node scripts/test-all.js --only process`; `test-all.js` passes it to the process suite only, since core and random run in virtual time and a serial random suite would run past its cap).
-`AUTOMATIONS_TEST_KEEP=<folder>` keeps what a failed test leaves: its tmpdir (helper, car and decision logs, state files) and its whole backend output (`backend.out`) are copied to `<folder>/<name>-<pid>-<time>`, named on a `kept:` line under the FAIL; for flake hunts, where the 15 backend lines the FAIL prints aren't enough.
-`test-all.js` passes it to the process suite only, and in Docker mounts the folder writable for it.
 
 ```
 node test/easy-exit/core-test.js    # easy exit's core seam (also run by scripts/test-all.js)
@@ -121,8 +101,8 @@ node test/easy-exit/random-test-test.js      # random-test.js itself: workers, -
 ```
 
 Easy exit's behaviour is tested at its **core seam**: `lib/easy-exit/core.js` driven with helper lines and explicit times against a simulated car (`test/easy-exit/`):
-- `sim-car.js`: a small car in virtual time, speaking the helper's side of the line protocol: VehicleCondition, gear (every 500 ms), speed (every 20 ms while rolling, a final 0), parking brake, and two seat modules (`0x6D` driver, `0x6E` passenger, each with its own position, hall counters, jobs and STOPs) that answer after ~200 ms, through one gateway that by default does not queue (car-tested at visit 6): a request arriving while another is unanswered is dropped, not carried out and not answered (`car.dropped`; `gatewayQueue: true` keeps the old queueing); `stopMs` makes a STOP's answer take longer (2.8 s under load) and `stopsIgnored` answers a STOP without stopping the motor; moves each axis at its measured speeds per direction (`rates`; the passenger's engine-off speeds), has end stops (`ends`), starts ~100 ms late, coasts ~6 counts and stops by itself 3 s after the last job (`car.jobs`, `seatAt(t)`, `motorsAt(t)`, `maxMotors`; `seat: 'driver' | 'passenger'`); the seat switch and the module's own moves (a fold): `seatSwitch(axis, dir, t, ms)`, `driveTo(axis, to, t)`, which a job or STOP doesn't override while held, and once released a later job from us drives the seat again; the belts message (every 200 ms, both front and both rear belts, passenger occupancy, CRC and alive counter as the car's), the doors (every 5 s and on change), remote start and the driver profile `0x100b 0x8004` (`set({ beltDR, beltPS, beltRL, beltRR, occPS, doorDR, doorPS, remoteStart, seatDR, seatPS, seatFA, seatMem1, profile })`); both seat switch signals `0xb512 0x8017` (driver) and `0xb512 0x8015` (passenger) on subscribe and on change (`set({ seatDR, seatPS })`: `[byteIndex, value]` pairs held in the 15-byte payload, bytes 10-14 `01`; `seatFA` / `seatMem1` stay aliases for byte 0 = `02` / byte 9 = `01`; `quiet` keeps them from sending, `refuseSubs` / `silentSubs` make their subscription answer `error` / never answer), while `seatSwitch()` moves the seat without it so the position fallback tests stay fallback tests; `quiet` keeps signals it should leave to a replayed recording, `quiet(keys, on)` silences them mid-run; `sleep(t)` / `wake(t)`: a head-unit sleep (silent, undelivered signal events lost) and the wake (every subscribed signal again, the condition first, the gear 30 ms later, the seat switch signal at 220 ms, the brake and speed 280 ms later, as visit 4; `noWakeResend: ['remote']` leaves the remote-start value out unless it changed during the sleep, as the car does, visit 8);
-- `harness.js`: runs the core against a `SimCar`, every line at its time, ticks when the core asks; scripts car changes with `at(t, fn)`; replays a car capture beside the sim car (`loadRecording`, `replay`), `sleep(t, ms)` for a head-unit sleep (the car sleeps, the wall clock jumps, the car wakes 1 s later; `wallShift` by hand); `observe(fn)` sees every core step; collects statuses, persists, sent lines and logs;
+- `sim-car.js`: a small car in virtual time, speaking the helper's side of the line protocol: the car's signals, the diagnostic gateway and both seat modules at their measured timings and speeds, the seat switches, and a head-unit sleep and wake (its header lists what it sends and how a test changes it, `DEFAULTS` its options);
+- `harness.js`: runs the core against a `SimCar`, every line at its time, ticks when the core asks; scripts car changes, replays a car capture beside the sim car, and collects statuses, persists, sent lines and logs (its header has the calls and the gotchas);
 - `fixtures/visit4-remote-start.tsv`: the visit-4 remote start capture, trimmed to the signals the core subscribes to (its header has the timeline);
 - `fixtures/visit2-drive.tsv`: the visit-2 drive: condition, gear, speed (thinned above 2 km/h), parking brake and doors (its header has the timeline);
 - `core-test.js`: the core seam's tests, each named for the behaviour it checks; among them the state machine as a state × event matrix, the signal decoding unit tests, replays of the fixtures, and the STOP timing sweep;
@@ -135,37 +115,6 @@ Easy exit's behaviour is tested at its **core seam**: `lib/easy-exit/core.js` dr
   `test/test.js` runs it twice as fast as the car (`CAR_SPEED`: the seat rates up, the round trip and the module's reaction down); its header says why and which waits that doesn't shorten.
 
 Adding a car signal touches the core, these tests and the protocol doc: [`docs/adding-a-car-signal.md`](../../docs/adding-a-car-signal.md) lists every place.
-
-### Kept in step by hand
-
-No test compares these with each other, so a change to one means a change to all in its row.
-
-**Lists** that the backend and the app each hold (the contract is `docs/automations-protocol.md`):
-
-| Values | Backend | App (`apps/automations/`) | Elsewhere |
-|---|---|---|---|
-| `rollerRemap.acceleration` | `LEVELS` in `lib/roller-remap.js` | `ACCEL_LEVELS` in `src/view.js` | `native/automations/src/accel.h`, `test/fake-helper.js`, `visit/roller-test.sh` |
-| `easyExit.exitMode` | `EXIT_MODES` in `lib/easy-exit.js` | `EXIT_MODES` in `src/view.js` | |
-| `easyExit.moveBack` | `MOVE_BACK` in `lib/easy-exit/core.js` | `MOVE_BACKS` in `src/view.js` | |
-| `rollerRemap.status` | `lib/roller-remap.js` (`status`), `master-off` in `lib/backend.js` | `STATUS_TEXT` in `src/view.js` | |
-| `easyExit.status` and the `detail` texts of `blocked` and `out` | `status` in `lib/easy-exit/core.js`; `comfort`, `off`, `error` in `lib/easy-exit.js` | `EASY_EXIT_TEXT`, `EASY_EXIT_DETAIL` in `src/view.js` | |
-
-The app sends a drop-down's pick by its row number, so its three setting lists must also be in the order of the items in `package/rhmiData/uiDescriptions/ID7/uiDescription.json`.
-The backend's order doesn't matter.
-
-**Stand-ins for the car** (or for its helper).
-The first three are in this repo, the last two in the workspace:
-
-| Stand-in | Plays | Used by |
-|---|---|---|
-| `test/easy-exit/sim-car.js` | the signals, the gateway and the seat, in virtual time, behind the helper's line protocol | the core and random tests |
-| `test/fake-car-helper.js` | the helper process, around the same `SimCar` | `test/test.js` |
-| `native/automations/test/fake_car.cpp` | the SOME/IP services, for the real helper (no seat model) | `native/automations/test/easy_exit_test.sh` |
-| `bench/car.js` | the signals, the gateway and the seat, behind `hmictl serve`'s lines | the workspace bench (Comfort and this backend) |
-| `bench/fake-easy-exit-helper.js` | the helper process, from its line protocol to `hmictl serve`'s lines | the workspace bench |
-
-- A newly measured signal layout, gateway frame or seat timing goes into `sim-car.js` and `bench/car.js`; a layout or frame that `fake_car.cpp` sends goes there too.
-- A change to the helper's line protocol goes into the real helper (`native/automations/src/easy_exit_helper.cpp`), `lib/easy-exit/protocol.js`, `sim-car.js` (so `fake-car-helper.js` has it) and `bench/fake-easy-exit-helper.js`.
 
 ```
 sh test/guard_test.sh       # preload/guard.sh on a fake root: boot (strikes, flag file, merged preloads) and check
@@ -186,7 +135,7 @@ Fake `mount` and `systemctl` record every call.
 The Store installs this from the repo tree (`../../mgu-repo.json`, tool `automations`); the workspace's `research/docs/store-tool-lifecycle.md` says how the Store reads it.
 
 - `component.json`: an mgu-store tool, files under `/var/opt/automations/current/`, settings beside `versions/`.
-  It lists exactly what the Store packs: `automations.js`, every `lib/*.js` and `lib/easy-exit/*.js` (by name: a new one must be added there and to `visit/bundle.js`; shadow mode adds `shadow.js` and `decision-log.js`), and `roller-remap-helper` and `easy-exit-helper` (0755) from `prebuilt/`; `crashNames` names both helpers.
+  It lists exactly what the Store packs: `automations.js`, every `lib/*.js` and `lib/easy-exit/*.js` (by name), and `roller-remap-helper` and `easy-exit-helper` (0755) from `prebuilt/`; `crashNames` names both helpers.
   The Store downloads the whole folder but packs only these, so nothing of `visit/`, `preload/` or `test/` reaches the unit (`visit/bundle.js` refuses to drift from these modes, and `bench/store-sim.js` in the workspace checks each kit's file list).
 - `prebuilt/roller-remap-helper`, `prebuilt/easy-exit-helper`: the helpers, built by `../../native/automations/build.sh prebuilt` and committed (the Store does not build native code, and a component's `from` can't leave its folder); `build.sh test` checks it against a fresh build and `../../native/automations/prebuilt/SHA256SUMS`.
 - `systemd/automations.service`: `node /var/opt/automations/current/automations.js`, `RuntimeDirectory=automations roller-remap`, `Restart=always`, `LimitCORE=1`, `StandardOutput=journal`.
@@ -199,7 +148,7 @@ The Store installs this from the repo tree (`../../mgu-repo.json`, tool `automat
 
 ## Hand install for the first car test (`visit/`)
 
-Issue 09 in the workspace; the plan is the workspace's `.scratch/visits/visit04.md`.
+For visit 4, the first car test of the roller remap.
 Streamed over SSH, nothing copied to the unit first.
 
 - `bundle.js` (Mac): builds `out/automations-visit.js` (git-ignored), `install.js` with every file inside (base64, sha256).

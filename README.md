@@ -1,7 +1,7 @@
 # thefrixfix-car-apps-dev
 
 My own apps and tools for the car (BMW M440i, MGU head unit, iDrive 7, firmware P18_23w44.2-1-3).
-Its own git repo, checked out inside the research workspace (`../`, which ignores this folder).
+Working on the code: [`AGENTS.md`](AGENTS.md) has the rules, the test command and the release steps.
 
 | Path | What |
 |---|---|
@@ -15,11 +15,9 @@ Its own git repo, checked out inside the research workspace (`../`, which ignore
 | `docs/automations-protocol.md` | the contract between the app and the backend |
 | `docs/adding-a-car-signal.md` | the steps for adding a car signal to easy exit: every file it touches, and when it counts as done |
 | `docs/releasing.md`, `scripts/bump.js` | releasing the service, the app or the roller hook: the steps, and the script that sets a part's version everywhere it lives and checks it is ahead of `main` |
-| `scripts/md-lines.js` | the markdown check: lists each line that ends mid-sentence or holds two sentences; `--write` rewrites the files to one sentence per line. Tests: `node scripts/test/md-lines-test.js` |
-| `scripts/test-all.js` | every suite at once on Node 8.16.2 in Docker (or `--mac`), with a table of results, times and logs: the check before a PR. Tests: `node scripts/test/test-all-test.js` |
-| `.github/workflows/test.yml` | CI: on every push, the core, random, process and app suites on Node 8.16.2 (one job each, on x86_64 as the car), `scripts/md-lines.js` and the tests of `md-lines.js` and `test-all.js`; on a pull request, `scripts/bump.js --check` and its tests |
-
-Research, car facts and the issue trackers stay in the workspace: `../car-docs/`, `../research/`, `../.scratch/steering-roller-remap/`.
+| `scripts/test-all.js` | runs every test suite at once on the car's Node 8.16.2 in Docker |
+| `scripts/md-lines.js` | the markdown check: one sentence per line |
+| `.github/workflows/test.yml` | CI: the same suites and checks on GitHub for every push and pull request |
 
 The roller remap was installed by hand once, for its first car test (visit 4), and removed the same day.
 It was then installed from the Store as below (visit 5).
@@ -51,24 +49,8 @@ What the Store does with each, from `mgu-repo.json` and `tools/automations/compo
   Both stay loaded.
 
 Removing: uninstall the three in the Store (the hook first), then restart the head unit; the hook stays in the running HMI until then.
-The Store's removal leaves nothing behind (`../research/docs/store-tool-lifecycle.md`).
+The Store's removal leaves nothing behind.
 The hand-install tooling (`tools/automations/visit/`, its `guard.sh` and units) is never part of a Store install.
-
-**Rebuilding the binaries.**
-After a change in `native/automations/`, run `native/automations/build.sh prebuilt` and commit the three binaries with `SHA256SUMS`; `build.sh test` fails while the committed binaries differ from a fresh build (`native/automations/prebuilt/README.md`).
-
-## Conventions
-
-- **Behaviour is written in one place.**
-  What a feature does, and why, lives in its spec in the workspace, not here.
-  Here, `docs/automations-protocol.md` holds the wire facts only: the app protocol, the helper's lines, subscriptions, byte layouts, saved-state keys and files.
-- **Code comments say what a function does,** in a line or two, not the history of the rule; a file's header maps its parts to function names.
-  They cite no spec decision number, ticket or review finding: this repo is public and those are not.
-- **READMEs say what each file is for and how to run its tests,** not their behaviour, and give no test counts: each suite prints its own.
-  A release's entry in a README is a sentence or two on what changed.
-- **Markdown: one sentence per line, no hard wrapping at a width.**
-  A list item's later sentences go on their own lines at the item's indent; tables, code blocks and headings are left alone.
-  `node scripts/md-lines.js` checks every tracked `*.md` (CI runs it), and `--write` fixes them.
 
 ## License
 

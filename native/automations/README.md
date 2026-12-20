@@ -41,10 +41,9 @@ On the Mac, with Docker (colima) running:
 The mgu-store installs binaries, it does not build them, so all three are committed: `prebuilt/libroller-remap-hook.so` (the Store's preload tool `automations-roller-hook`, path in `../../mgu-repo.json`) and `../../tools/automations/prebuilt/roller-remap-helper` and `easy-exit-helper` (packed with the backend).
 `prebuilt/SHA256SUMS` lists all three.
 The build is reproducible (same sha256 from a fresh build folder), so `check-prebuilt` rebuilds into a scratch folder and fails if a committed binary is stale; `./build.sh test` runs it last.
-After any source change: `./build.sh prebuilt`, then commit the binaries and `SHA256SUMS` with it (`prebuilt/README.md`).
 
 `build.sh` runs `make` in an Ubuntu 18.04 amd64 image (`docker/Dockerfile`: gcc 7.5, glibc 2.27, as the car), with a time limit (`TEST_TIMEOUT`, default 600 s; each test has its own), `--rm`, and removes the container if interrupted.
-`CAR_LIBS` (default `../../../temp/car-libs`, i.e. the workspace's `temp/car-libs`) must hold the car's `libvsomeip3.so.3.1.34`, `libvsomeip3-cfg.so.3.1.34`, `libvsomeip3-sd.so.3.1.34`, `libvsomeip2.so`, `libCommonAPI-SomeIP.so.3.1.12` and `mgu-inputgate.so` (not in git).
+`CAR_LIBS` must hold the car's `libvsomeip3.so.3.1.34`, `libvsomeip3-cfg.so.3.1.34`, `libvsomeip3-sd.so.3.1.34`, `libvsomeip2.so`, `libCommonAPI-SomeIP.so.3.1.12` and `mgu-inputgate.so`, copied from a car (not in git; the default folder is in `build.sh`).
 
 Tests (`make test`):
 - `accel_test`: the acceleration curve (slow clicks 1, fast spin multiplied, caps, upward budget, reversal and pause reset, Off exact) and a replay of the visit-4 fast spin's timing.
@@ -59,4 +58,4 @@ Tests (`make test`):
 
 Bench-tested (2026-12-12, plus `check-prebuilt`; 2026-12-14, levels off/low/medium; 2026-12-15, with easy exit's helper).
 Car-tested once by hand at visit 4 (2026-12-13): the hook loaded beside inputgate and the roller stepped the volume 1:1; acceleration was added after.
-Installing through the mgu-store (`../../mgu-repo.json`, issue 11 in the workspace) was used at visit 5 (2026-12-14), with the acceleration; the hand install (`tools/automations/preload/`, `tools/automations/visit/`) is kept as files only.
+Installing through the mgu-store (`../../mgu-repo.json`) was used at visit 5 (2026-12-14), with the acceleration; the hand install (`tools/automations/preload/`, `tools/automations/visit/`) is kept as files only.

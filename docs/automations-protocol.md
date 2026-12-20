@@ -2,7 +2,7 @@
 
 The contract between the **Automations app** (`apps/automations/`, the iDrive UI) and the **Automations backend** (`tools/automations/`, a root service).
 Both sides code against this file.
-Change it only together with both sides and their tests (the lists that repeat its values, and the stand-ins for the car: `tools/automations/README.md`, "Kept in step by hand").
+Change it only together with both sides and their tests (the lists that repeat its values, and the stand-ins for the car: `AGENTS.md`, "Kept in step by hand").
 
 ## Transport
 

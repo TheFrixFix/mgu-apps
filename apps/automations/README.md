@@ -15,9 +15,9 @@ It has a master switch, the steering wheel's settings, and a second page for eas
 It is UI only.
 The work is done by the backend tool `automations` (`../../tools/automations/`), reached over `/run/automations/ctl.sock` as `../../docs/automations-protocol.md` specifies.
 
-![preview](docs/preview.png) (an approximation drawn from the UI description, not a car screenshot; regenerate from `docs/preview.svg` with `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --hide-scrollbars --force-device-scale-factor=2 --window-size=960,460 --screenshot="$PWD/docs/preview.png" "file://$PWD/docs/preview.svg"`)
+![preview](docs/preview.png) (an approximation drawn from the UI description, not a car screenshot)
 
-**Status: 0.1.2 was installed from the Store and never opened its page (issue 12: the start hung on proxies the manifest lacked).
+**Status: 0.1.2 was installed from the Store and never opened its page (the start hung on proxies the manifest lacked).
 0.1.3 fixed that and then failed in the SDK's start on `this._shutdown.bind` (our app had overwritten the SDK's own `_shutdown`; seen in the app's `/tmp` log).
 0.1.4 renamed it and got further, then failed when the SDK built its `Provisioning` proxy: the unit copies a SOME/IP interface file into the app only for what `manifest.json` declares.
 0.1.5 declares the same proxies as `robertn_waze_cluster` (adds `Provisioning`, `Vehicle`, `EnvironmentalInformation`, `SessionManager`, `HMIContext`); a test checks every proxy the SDK builds at start.
@@ -147,24 +147,16 @@ Showing either page sends `{"cmd":"get"}`.
 
 ## Build, test, pack
 
-The check for every suite, this one included, is `node scripts/test-all.js` from the repo root (`--only app` for this suite alone).
-The `docker run` line below is the same check by hand.
+`node scripts/test-all.js --only app` from the repo root runs this suite on the car's Node 8.16.2 in Docker (without `--only`, every suite of the repo); CI runs it on every push.
 
 ```sh
 docker run --rm -v "$PWD":/app:ro -w /app node:8.16.2-slim node tools/test.js   # the same check by hand: car's Node
-node tools/test.js                                   # Mac: a quick loop while writing, not a result
+node tools/test.js                                   # any Node: a quick loop while writing
 node tools/build.js                                  # dist/luca_automations@0.3.2.src.tgz
 node tools/build.js --sdk <donor.tgz>                # also the OAP tgz (donor from the unit)
 ```
 
-The bench test takes about 3 s.
-It sets `AUTOMATIONS_PRESS_DEDUPE_MS` (20 ms instead of the press dedupe's 400 ms) and `AUTOMATIONS_RECONNECT_MS` (50 ms instead of the 2 s retry), so it waits on conditions rather than out the real windows; one check starts an app without them, tests the real 400 ms dedupe by timing presses, and checks that the retry is set to 2 s (without waiting one out).
-Neither is set on the car.
-
-CI (`.github/workflows/test.yml` at the repo root) runs the same `docker run` line on every push, in its own `app` job.
-
-`tools/test.js` stops at its first failure.
-Its last line is enough alone, so a run cut with `tail -1` keeps it: `PASSED: <n> passed (node v8.16.2)`, or `FAILED: <n> passed, then failed after "<the last step that passed>" [<first line of the error>] (node v8.16.2)`.
+The bench test takes about 3 s and stops at its first failure; its last line says how far it got.
 
 The Store installs the app from the repo tree (`../../mgu-repo.json`, `"build": "unit"`): the updater packs this folder itself, and the head unit's deploy tool links it against its own oap-sdk, as for Maps on cluster.
 `tools/build.js` makes the same source package for the bench and for a check by hand.
@@ -172,7 +164,7 @@ The Store installs the app from the repo tree (`../../mgu-repo.json`, `"build": 
 ## To check on the car
 
 - The app starts and the tile "Automations" appears (entry `insertionStateId` 20974 copied from Maps on cluster), with the icon.
-- The `manifest.json` proxies and `permissions.json` (Waze's PrivateEntryPoint, AppBookmarks, WakeUpOnDemand, WodControl and the AppStart and PrivateEntryPoint ACL; no HMIContext, Vehicle, Provisioning, SessionManager) are enough for the oap-sdk to start: `/tmp/luca_automations.log` shows `initialized` (0.1.2 hung before it, issue 12).
+- The `manifest.json` proxies and `permissions.json` (Waze's PrivateEntryPoint, AppBookmarks, WakeUpOnDemand, WodControl and the AppStart and PrivateEntryPoint ACL; no HMIContext, Vehicle, Provisioning, SessionManager) are enough for the oap-sdk to start: `/tmp/luca_automations.log` shows `initialized` (0.1.2 hung before it).
 - A tile tap that starts the app opens the page (the foreground start).
 - `setEnabled(false)` really greys an `LT_CheckBox_1Row`, and a press on a greyed row sends no event.
 - The checkbox press arrives as `action` (or `userEvent`), and writing `eParam_RowSelected` fixes the tick.

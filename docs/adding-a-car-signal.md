@@ -10,7 +10,7 @@ The driver profile (`0x100b 0x8004`) is the worked example: search for `profile`
    A signal never heard on this car is recorded first: a part of a car visit, or a log read with the signal logged (the workspace's `AGENTS.md`, "Car visits").
    Cut the recording into a fixture under the fixture rule (the workspace's `research/docs/bench.md`, "Fixtures from car recordings") before the behaviour that uses it is built.
 2. **The meaning goes in the spec.**
-   If a rule of easy exit uses the signal, its meaning and the rule go into the feature's spec in the workspace (README, "Conventions"), not into this repo.
+   If a rule of easy exit uses the signal, its meaning and the rule go into the feature's spec in the workspace (this repo's `AGENTS.md`, "Conventions"), not into this repo.
 
 ## The code
 
@@ -30,14 +30,12 @@ The driver profile (`0x100b 0x8004`) is the worked example: search for `profile`
 7. A unit test in `test/easy-exit/core-test.js` that decodes the signal through `signals.onEvent`, with every value the protocol doc lists, plus an empty or short payload (the profile's: `signals: the driver profile number (0x100b 0x8004) is one byte, ...`).
    A replay test of the fixture from step 1.
 8. `test/easy-exit/sim-car.js`: its default in `DEFAULTS.car`, its service in `SUB_KEYS`, its encoding in `sendSignal`, a `changed(...)` line in `set()`, its place in `wake()`'s `order` (if the car doesn't resend it at a wake: `wake()` honours `noWakeResend` for `remote` only, so extend that check), and the header's `set()` and `wake()` lists.
-   The same layout goes into the workspace's `bench/car.js` (`tools/automations/README.md`, "Kept in step by hand").
+   The same layout goes into the workspace's `bench/car.js` (this repo's `AGENTS.md`, "Kept in step by hand").
 9. `test/easy-exit/random-test.js`: the event generator sends it (a `kind` in the `pick([...])` list and its branch), and `truth()` carries it if an invariant needs it.
 
 ## The docs
 
 10. `docs/automations-protocol.md`, "What the core subscribes to": the sub line, the payload layout and values, when the first value comes, and for an optional one what happens without it.
-11. `tools/automations/README.md`: the `sim-car.js` paragraph's `set()` list.
-    Behaviour goes in the spec (step 2), not here.
 
 ## Checked and unchanged
 

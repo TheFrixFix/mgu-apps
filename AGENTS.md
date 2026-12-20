@@ -1,0 +1,97 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+# AGENTS.md
+
+Rules for agents working on this repo: the Automations app (`apps/automations/`), its backend (`tools/automations/`) and its native code (`native/automations/`).
+`README.md` and the modules' READMEs are for people (Conventions below).
+
+If `../AGENTS.md` exists, you are inside the research workspace this repo is developed in: read it for the features' specs, the car's facts and the tickets.
+
+## Conventions
+
+- **Behaviour is written in one place.**
+  What a feature does, and why, lives in its spec in the workspace, not here.
+  Here, `docs/automations-protocol.md` holds the wire facts only: the app protocol, the helper's lines, subscriptions, byte layouts, saved-state keys and files.
+- **Code comments say what a function does,** in a line or two, not the history of the rule; a file's header maps its parts to function names.
+  They cite no spec decision number, ticket or review finding: this repo is public and those are not.
+- **READMEs say what each file is for and how to run its tests,** not their behaviour, and give no test counts: each suite prints its own.
+  A release's entry in a README is a sentence or two on what changed.
+  Rules for agents go here, in one section per module, not in a README.
+- **Markdown: one sentence per line, no hard wrapping at a width.**
+  A list item's later sentences go on their own lines at the item's indent; tables, code blocks and headings are left alone.
+  `node scripts/md-lines.js` checks every tracked `*.md` (CI runs it), and `--write` fixes them.
+
+## Tests and CI
+
+**Node 8 is the check.**
+A ticket's results are `node scripts/test-all.js` from the repo root: every suite (core, random, process, app) at once on the car's Node 8.16.2 in Docker, one container each with its own cap.
+Start it in the background and claim nothing green before it has finished.
+A run on the Mac's Node (`--mac`, or a suite's file run by `node`) is a quick loop while writing, never a result.
+The flags, caps and environment variables are in the script's header.
+
+**Read the last line.**
+It is enough alone, so a run cut with `tail -1` keeps the verdict: `test-all: PASSED: ...`, `test-all: FAILED: <suite> failed (exit <N>): <the suite's own FAILED line>`, or `<suite> TIMED OUT after <cap> s; its last line: ...`.
+A suite's FAILED line names its failed tests (at most five, then `and N more`) and the first line of each error, which says the wait that timed out; the app suite, which stops at its first failure, names the last step that passed instead.
+
+**A flake** is told from a regression by load and by count:
+- `--serial` rules load in or out.
+- `AUTOMATIONS_TEST_KEEP=<folder>` keeps a failed process test's tmpdir and whole backend output, for when the 15 backend lines its FAIL prints aren't enough.
+- Run the test N times on the branch and N times on `origin/main` (a detached `git worktree add`), and compare the counts.
+
+**CI** (`.github/workflows/test.yml`; its header says what runs when, and why) runs the same suites on GitHub's x86_64 runners, the car's architecture: a Mac's colima runs the image as arm64.
+
+## Releasing
+
+A change that ships (any file the Store installs) needs a new version of its part.
+`docs/releasing.md` has the steps, `scripts/bump.js` sets the version and `--check` proves it is above `main`'s.
+A change to a signal easy exit reads follows `docs/adding-a-car-signal.md`, step by step.
+
+## Backend (`tools/automations/`)
+
+**Headers before tests.**
+`test/easy-exit/sim-car.js` and `test/easy-exit/harness.js` say in their headers what the simulated car does (its options beside `DEFAULTS`) and the harness's gotchas (virtual time, when a move's first job lands, what counts as a sleep); `random-test.js`'s header says what `run` holds.
+Read them before writing a core or random test, and keep them current when the car model changes.
+
+**`component.json` lists what the Store packs, by name.**
+A new file under `lib/` or `lib/easy-exit/` goes into `component.json` and `visit/bundle.js`; `bundle.js` refuses modes that drift from `component.json`.
+
+### Kept in step by hand
+
+No test compares these with each other, so a change to one means a change to all in its row.
+
+**Lists** that the backend and the app each hold (the contract is `docs/automations-protocol.md`):
+
+| Values | Backend | App (`apps/automations/`) | Elsewhere |
+|---|---|---|---|
+| `rollerRemap.acceleration` | `LEVELS` in `lib/roller-remap.js` | `ACCEL_LEVELS` in `src/view.js` | `native/automations/src/accel.h`, `test/fake-helper.js`, `visit/roller-test.sh` |
+| `easyExit.exitMode` | `EXIT_MODES` in `lib/easy-exit.js` | `EXIT_MODES` in `src/view.js` | |
+| `easyExit.moveBack` | `MOVE_BACK` in `lib/easy-exit/core.js` | `MOVE_BACKS` in `src/view.js` | |
+| `rollerRemap.status` | `lib/roller-remap.js` (`status`), `master-off` in `lib/backend.js` | `STATUS_TEXT` in `src/view.js` | |
+| `easyExit.status` and the `detail` texts of `blocked` and `out` | `status` in `lib/easy-exit/core.js`; `comfort`, `off`, `error` in `lib/easy-exit.js` | `EASY_EXIT_TEXT`, `EASY_EXIT_DETAIL` in `src/view.js` | |
+
+The app sends a drop-down's pick by its row number, so its three setting lists must also be in the order of the items in `package/rhmiData/uiDescriptions/ID7/uiDescription.json`.
+The backend's order doesn't matter.
+
+**Stand-ins for the car** (or for its helper):
+
+| Stand-in | Plays | Used by |
+|---|---|---|
+| `test/easy-exit/sim-car.js` | the signals, the gateway and the seat, in virtual time, behind the helper's line protocol | the core and random tests |
+| `test/fake-car-helper.js` | the helper process, around the same `SimCar` | `test/test.js` |
+| `native/automations/test/fake_car.cpp` | the SOME/IP services, for the real helper (no seat model) | `native/automations/test/easy_exit_test.sh` |
+
+The workspace's bench has two more (its car and its fake helper); its `AGENTS.md` leads to them, and they change with the rows below.
+- A newly measured signal layout, gateway frame or seat timing goes into `sim-car.js` and the bench's car; a layout or frame that `fake_car.cpp` sends goes there too.
+- A change to the helper's line protocol goes into the real helper (`native/automations/src/easy_exit_helper.cpp`), `lib/easy-exit/protocol.js`, `sim-car.js` (so `fake-car-helper.js` has it) and the bench's fake helper.
+
+## App (`apps/automations/`)
+
+- **Wait on conditions.**
+  `tools/test.js` shortens the press dedupe and the reconnect retry (`AUTOMATIONS_PRESS_DEDUPE_MS`, `AUTOMATIONS_RECONNECT_MS`, set near its top), and a new test runs under them too.
+  One check alone starts the app without them: it times the real 400 ms dedupe and checks that the retry is 2 s.
+  Neither variable is set on the car.
+- `docs/preview.png` is drawn from `docs/preview.svg`; after a change to the UI description, regenerate it: `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --hide-scrollbars --force-device-scale-factor=2 --window-size=960,460 --screenshot="$PWD/docs/preview.png" "file://$PWD/docs/preview.svg"`.
+
+## Native (`native/automations/`)
+
+**Committed binaries.**
+A change under `native/automations/src/` ships only with its rebuilt binaries and `SHA256SUMS` in the same commit: `native/automations/prebuilt/README.md`, "Rebuilding".

@@ -21,7 +21,7 @@ The process tests read the service's version from `component.json`, so a release
 A release that ships one feature bumps its version in the feature PR itself.
 
 1. While you work, describe the change in the part's README under a marker instead of a version number:
-   - service: `**Unreleased** (not yet tested on a car; ...)` (a sentence or two on what changed, no ticket number: README "Conventions") in `tools/automations/README.md`
+   - service: `**Unreleased** (not yet tested on a car; ...)` (a sentence or two on what changed, no ticket number: `AGENTS.md`, "Conventions") in `tools/automations/README.md`
    - app: `Unreleased: ...` in the status paragraph of `apps/automations/README.md`
    - hook: `**Unreleased** ...` in `native/automations/README.md` (it has no version entries yet: the hook's first release starts them, in the service README's form)
 2. Before the PR: `git fetch origin && git rebase origin/main`, then `scripts/bump.js <part>` (a patch step) or `scripts/bump.js <part> minor`.
