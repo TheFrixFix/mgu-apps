@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 'use strict';
 /**
- * What the page shows for a backend state (docs/automations-protocol.md).
- * Pure: state (or null while there is none) -> { available, checked, status }.
+ * What the pages show for a backend state (docs/automations-protocol.md).
+ * Pure: state (or null while there is none) -> what a row shows.
  * A state without `master` (an older backend) counts as master on.
+ *
+ * Parts: masterView, rollerView (checkbox: { available, checked, status }),
+ * accelView (drop-down: { available, selected }); easyExitView and
+ * passengerEasyExitView (each seat's "Easy exit"), rearBlockView and
+ * returnIfMovedView (each seat's own flag, via seatFlagView), exitPositionView
+ * (a seat's exit position rows); withStatus (a status row's text).
  */
 
 function masterOf(state) {
@@ -111,7 +117,7 @@ function exitStatusText(e) {
     return text;
 }
 
-/* The Easy exit page's "Driver seat" checkbox and its status line. A backend
+/* The Driver seat page's "Easy exit" checkbox and its status. A backend
  * without easyExit is an older one: greyed, and says so. */
 function easyExitView(state) {
     if (!state || !state.rollerRemap) {
@@ -127,7 +133,7 @@ function easyExitView(state) {
     return { available: true, checked: e.enabled, status: exitStatusText(e) };
 }
 
-/* The "Passenger seat" checkbox and its status line: a backend without the
+/* The Passenger seat page's "Easy exit" checkbox and its status: a backend without the
  * nested easyExit.passenger part is an older one: greyed, and says so. */
 function passengerEasyExitView(state) {
     if (!state || !state.rollerRemap) {
@@ -144,26 +150,36 @@ function passengerEasyExitView(state) {
     return { available: true, checked: p.enabled, status: exitStatusText(p) };
 }
 
-function anyEasyExitAvailable(state) {
-    return easyExitView(state).available || passengerEasyExitView(state).available;
-}
-
-/* "Disabled with rear passengers" (easyExit.rearBlock): shared by both seats;
- * usable with either seat's row; greyed for a backend without it (older).
+/* A seat's own easy exit flag (rearBlock, returnIfMoved): the driver's is
+ * easyExit's, the passenger's easyExit.passenger's. Usable with that seat's
+ * "Easy exit" row; greyed when the backend doesn't report it for that seat
+ * (older), then showing the value it uses (the shared one), ticked if none.
  * -> { available, checked } */
-function rearBlockView(state) {
+function seatFlagView(state, key, seat) {
     const e = state && state.easyExit;
-    const known = !!e && typeof e.rearBlock === 'boolean';
-    return { available: known && anyEasyExitAvailable(state), checked: known ? e.rearBlock : true };
+    const driverKnown = !!e && typeof e[key] === 'boolean';
+    const driverValue = driverKnown ? e[key] : true;
+    if (seat === 'passenger') {
+        const p = e && e.passenger;
+        const known = !!p && typeof p[key] === 'boolean';
+        return { available: known && passengerEasyExitView(state).available, checked: known ? p[key] : driverValue };
+    }
+    return { available: driverKnown && easyExitView(state).available, checked: driverValue };
 }
 
-/* "Return even if the seat was moved" (easyExit.returnIfMoved): shared by both
- * seats; usable with either seat's row; greyed for a backend without it
- * (older). -> { available, checked } */
-function returnIfMovedView(state) {
-    const e = state && state.easyExit;
-    const known = !!e && typeof e.returnIfMoved === 'boolean';
-    return { available: known && anyEasyExitAvailable(state), checked: known ? e.returnIfMoved : true };
+/* "Disabled with rear passengers" (rearBlock) of seat 'driver' (default) or 'passenger'. -> { available, checked } */
+function rearBlockView(state, seat) {
+    return seatFlagView(state, 'rearBlock', seat);
+}
+
+/* "Return even if the seat was moved" (returnIfMoved) of seat 'driver' (default) or 'passenger'. -> { available, checked } */
+function returnIfMovedView(state, seat) {
+    return seatFlagView(state, 'returnIfMoved', seat);
+}
+
+/* A row with its status after it, as a full-width page shows it: "Easy exit · Ready", or the label alone. */
+function withStatus(label, status) {
+    return status ? `${label} · ${status}` : label;
 }
 
 /* The exit position rows (docs/automations-protocol.md, easyExit.exitMode ...),
@@ -172,10 +188,11 @@ const EXIT_MODES = ['fixed', 'automatic'];
 const MOVE_BACKS = ['little', 'medium', 'max'];
 const NO_EXIT_POSITION = 'No exit position saved';
 
-/* -> { mode: {available, selected}, save: {available}, saved: {visible, text},
- *      allAxes: {available, checked}, moveBack: {available, selected} }
+/* -> { mode: {available, selected}, save: {available, visible}, saved: {visible, text},
+ *      allAxes: {available, checked, visible}, moveBack: {available, selected} }
  * Fixed: Save current position, its line and Save all axes usable; Automatic:
- * Seat moves back. Everything greyed while that seat's row is (no backend,
+ * Seat moves back, and those three rows hidden (also while the drop-down shows
+ * Automatic for want of a state). Everything greyed while that seat's row is (no backend,
  * master off, or an older backend without the passenger part) or the backend
  * has no exit position settings (older). seat: 'driver' (default) or
  * 'passenger'. saveError: why the last save was refused, or '' */
@@ -198,11 +215,11 @@ function exitPositionView(state, saveError, seat) {
     }
     return {
         mode: { available: on, selected: known ? EXIT_MODES.indexOf(s.exitMode) : 1 },
-        save: { available: on && fixed },
+        save: { available: on && fixed, visible: fixed },
         saved: { visible: on && fixed, text: on && fixed ? text : '' },
-        allAxes: { available: on && fixed, checked: known && s.saveAllAxes === true },
+        allAxes: { available: on && fixed, checked: known && s.saveAllAxes === true, visible: fixed },
         moveBack: { available: on && !fixed, selected: known ? MOVE_BACKS.indexOf(s.moveBack) : 1 }
     };
 }
 
-module.exports = { returnIfMovedView, rearBlockView, exitPositionView, EXIT_MODES, MOVE_BACKS, NO_EXIT_POSITION, easyExitView, passengerEasyExitView, EASY_EXIT_TEXT, NEEDS_NEWER_SERVICE, rollerView, masterView, accelView, ACCEL_LEVELS, STATUS_TEXT, NO_SERVICE, MASTER_OFF_STILL_LOADED, MASTER_ON_NOT_LOADED };
+module.exports = { withStatus, returnIfMovedView, rearBlockView, exitPositionView, EXIT_MODES, MOVE_BACKS, NO_EXIT_POSITION, easyExitView, passengerEasyExitView, EASY_EXIT_TEXT, NEEDS_NEWER_SERVICE, rollerView, masterView, accelView, ACCEL_LEVELS, STATUS_TEXT, NO_SERVICE, MASTER_OFF_STILL_LOADED, MASTER_ON_NOT_LOADED };

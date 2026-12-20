@@ -1,4 +1,6 @@
 {
   "SID_AUTO_TITLE": "Automatisierungen",
-  "SID_AUTO_EE_TITLE": "Ausstiegshilfe"
+  "SID_AUTO_DRIVER_TITLE": "Fahrersitz",
+  "SID_AUTO_PASSENGER_TITLE": "Beifahrersitz",
+  "SID_AUTO_WHEEL_TITLE": "Lenkrad"
 }

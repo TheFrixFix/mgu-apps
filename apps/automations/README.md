@@ -3,12 +3,12 @@
 An iDrive app for the car's screen: one place to switch the car's small automations on and off.
 It shows native BMW menus and does no work itself; the [Automations service](../../tools/automations/) does.
 
-![The app's main page: Automations on, Easy exit, and the steering wheel's roller settings](docs/preview.png) Rendered from the app's UI description, not a photo of the car.
+![The app's main page: Automations on, Driver seat, Passenger seat and Steering wheel](docs/preview.png) Rendered from the app's UI description, not a photo of the car.
 
 - **Automations on:** the master switch, which stops every automation at once without uninstalling anything.
-- **Steering wheel:** let the roller act as the volume knob, with a volume acceleration (Off, Low, Medium).
-- **Easy exit** (its own page): the driver's seat moves back when the car is switched off and returns when the driver is back; the passenger's seat can do the same, following the passenger's belt.
-  Each seat has its exit position (Fixed or Automatic), and "Disabled with rear passengers" keeps a seat where it is when someone sits behind it.
+- **Driver seat** and **Passenger seat** (a page each), with **Easy exit**: the driver's seat moves back when the car is switched off and returns when the driver is back; the passenger's seat can do the same, following the passenger's belt.
+  Each seat has its own settings: its exit position (Fixed or Automatic), "Disabled with rear passengers" to keep it where it is when someone sits behind it, and "Return even if the seat was moved".
+- **Steering wheel** (its own page): let the roller act as the volume knob, with a volume acceleration (Off, Low, Medium).
 
 The Store installs it as **Automations** (`luca_automations`) and builds it on the head unit.
 
@@ -17,7 +17,7 @@ The Store installs it as **Automations** (`luca_automations`) and builds it on t
 **Test:** `node scripts/test-all.js --only app` from the repo root (the bench test, on Node 8.16.2 in Docker).
 
 ```sh
-node tools/build.js                                  # dist/luca_automations@0.3.2.src.tgz
+node tools/build.js                                  # dist/luca_automations@0.4.0.src.tgz
 node tools/build.js --sdk <donor.tgz>                # also the OAP tgz (donor from the unit)
 ```
 
@@ -36,3 +36,6 @@ node tools/build.js --sdk <donor.tgz>                # also the OAP tgz (donor f
 0.3.0: the passenger seat's rows on the Easy exit page (needs service 0.3.0), not yet seen on the car.
 0.3.1: "Out, returns when the door shuts" while the seat waits for the driver's door (shown with service 0.3.2; still needs only 0.3.0), not yet seen on the car.
 0.3.2: "Out: unbuckle and buckle to return" when nothing new will return the seat, for both seats (shown with service 0.3.4; still needs only 0.3.0), not yet seen on the car.
+0.4.0: the pages are by place (Driver seat, Passenger seat and Steering wheel under the main page), and a status shows in its own row ("Easy exit · Ready"), not yet seen on the car.
+Each seat has its own "Disabled with rear passengers" and "Return even if the seat was moved"; the passenger's are greyed with a service before 0.4.0 (the app still needs only 0.3.0).
+With the exit position on Automatic, "Save current position as exit position" and "Save all axes" are hidden rather than greyed.

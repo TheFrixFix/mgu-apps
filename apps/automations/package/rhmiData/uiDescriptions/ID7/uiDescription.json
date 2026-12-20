@@ -77,7 +77,7 @@
         },
         "13": {
           "type": "button",
-          "name": "autoEasyExit",
+          "name": "autoDriverSeat",
           "properties": {
             "Visible": {
               "value": 1,
@@ -85,6 +85,102 @@
             },
             "Focusable": {
               "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Driver seat",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "14": {
+          "type": "button",
+          "name": "autoPassengerSeat",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Passenger seat",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "15": {
+          "type": "button",
+          "name": "autoWheel",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Steering wheel",
+                "type": "Text"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "2": {
+      "type": "state",
+      "name": "ST_OnlineApps_AutomationsDriver",
+      "properties": {
+        "ParentState": {
+          "value": 1,
+          "type": "UInt"
+        }
+      },
+      "components": {
+        "30": {
+          "type": "title",
+          "name": "autoDriverTitle",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "SID_AUTO_DRIVER_TITLE",
+                "type": "StringId"
+              }
+            }
+          ]
+        },
+        "31": {
+          "type": "label",
+          "name": "autoEeHead",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 0,
               "type": "UInt"
             }
           },
@@ -97,159 +193,7 @@
             }
           ]
         },
-        "20": {
-          "type": "label",
-          "name": "autoHeadWheel",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 0,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "Steering wheel",
-                "type": "Text"
-              }
-            }
-          ]
-        },
-        "21": {
-          "type": "checkBox",
-          "name": "autoRoller",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 3,
-              "type": "UInt"
-            },
-            "Enabled": {
-              "value": 0,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "Roller controls volume",
-                "type": "Text"
-              },
-              "eParam_RowSelected": {
-                "value": false,
-                "type": "Bool"
-              }
-            }
-          ]
-        },
-        "22": {
-          "type": "label",
-          "name": "autoRollerStatus",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 0,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "Automations service not running",
-                "type": "Text"
-              }
-            }
-          ]
-        },
-        "23": {
-          "type": "dropDownMenu",
-          "name": "autoRollerAccel",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 3,
-              "type": "UInt"
-            },
-            "Enabled": {
-              "value": 0,
-              "type": "UInt"
-            }
-          },
-          "cells": {
-            "HeaderText": {
-              "value": "Volume acceleration",
-              "type": "Text"
-            },
-            "SelectedItem": {
-              "value": 2,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "ItemText": {
-                "value": "Off",
-                "type": "Text"
-              }
-            },
-            {
-              "ItemText": {
-                "value": "Low",
-                "type": "Text"
-              }
-            },
-            {
-              "ItemText": {
-                "value": "Medium",
-                "type": "Text"
-              }
-            }
-          ]
-        }
-      }
-    },
-    "2": {
-      "type": "state",
-      "name": "ST_OnlineApps_AutomationsEasyExit",
-      "properties": {
-        "ParentState": {
-          "value": 1,
-          "type": "UInt"
-        }
-      },
-      "components": {
-        "30": {
-          "type": "title",
-          "name": "autoEeTitle",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "SID_AUTO_EE_TITLE",
-                "type": "StringId"
-              }
-            }
-          ]
-        },
-        "31": {
+        "32": {
           "type": "checkBox",
           "name": "autoEeOn",
           "properties": {
@@ -269,7 +213,7 @@
           "rows": [
             {
               "Text": {
-                "value": "Driver seat",
+                "value": "Easy exit",
                 "type": "Text"
               },
               "eParam_RowSelected": {
@@ -279,81 +223,7 @@
             }
           ]
         },
-        "32": {
-          "type": "label",
-          "name": "autoEeStatus",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 0,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "Automations service not running",
-                "type": "Text"
-              }
-            }
-          ]
-        },
         "33": {
-          "type": "checkBox",
-          "name": "autoEeRearBlock",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 3,
-              "type": "UInt"
-            },
-            "Enabled": {
-              "value": 0,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "Disabled with rear passengers",
-                "type": "Text"
-              },
-              "eParam_RowSelected": {
-                "value": true,
-                "type": "Bool"
-              }
-            }
-          ]
-        },
-        "34": {
-          "type": "label",
-          "name": "autoEeHeadPosition",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 0,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "Exit position",
-                "type": "Text"
-              }
-            }
-          ]
-        },
-        "35": {
           "type": "dropDownMenu",
           "name": "autoEeMode",
           "properties": {
@@ -395,7 +265,7 @@
             }
           ]
         },
-        "36": {
+        "34": {
           "type": "button",
           "name": "autoEeSave",
           "properties": {
@@ -421,7 +291,7 @@
             }
           ]
         },
-        "37": {
+        "35": {
           "type": "label",
           "name": "autoEeSaved",
           "properties": {
@@ -443,7 +313,7 @@
             }
           ]
         },
-        "38": {
+        "36": {
           "type": "checkBox",
           "name": "autoEeAllAxes",
           "properties": {
@@ -473,7 +343,7 @@
             }
           ]
         },
-        "39": {
+        "37": {
           "type": "dropDownMenu",
           "name": "autoEeMoveBack",
           "properties": {
@@ -521,15 +391,19 @@
             }
           ]
         },
-        "40": {
-          "type": "label",
-          "name": "autoEeHeadReturn",
+        "38": {
+          "type": "checkBox",
+          "name": "autoEeRearBlock",
           "properties": {
             "Visible": {
               "value": 1,
               "type": "UInt"
             },
             "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            },
+            "Enabled": {
               "value": 0,
               "type": "UInt"
             }
@@ -537,13 +411,17 @@
           "rows": [
             {
               "Text": {
-                "value": "Return",
+                "value": "Disabled with rear passengers",
                 "type": "Text"
+              },
+              "eParam_RowSelected": {
+                "value": true,
+                "type": "Bool"
               }
             }
           ]
         },
-        "41": {
+        "39": {
           "type": "checkBox",
           "name": "autoEeReturnIfMoved",
           "properties": {
@@ -572,8 +450,60 @@
               }
             }
           ]
+        }
+      }
+    },
+    "3": {
+      "type": "state",
+      "name": "ST_OnlineApps_AutomationsPassenger",
+      "properties": {
+        "ParentState": {
+          "value": 1,
+          "type": "UInt"
+        }
+      },
+      "components": {
+        "50": {
+          "type": "title",
+          "name": "autoPassengerTitle",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "SID_AUTO_PASSENGER_TITLE",
+                "type": "StringId"
+              }
+            }
+          ]
         },
-        "42": {
+        "51": {
+          "type": "label",
+          "name": "autoEePassengerHead",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Easy exit",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "52": {
           "type": "checkBox",
           "name": "autoEePassenger",
           "properties": {
@@ -593,7 +523,7 @@
           "rows": [
             {
               "Text": {
-                "value": "Passenger seat",
+                "value": "Easy exit",
                 "type": "Text"
               },
               "eParam_RowSelected": {
@@ -603,51 +533,7 @@
             }
           ]
         },
-        "43": {
-          "type": "label",
-          "name": "autoEePassengerStatus",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 0,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "Automations service not running",
-                "type": "Text"
-              }
-            }
-          ]
-        },
-        "44": {
-          "type": "label",
-          "name": "autoEeHeadPassengerPosition",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 0,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "Passenger exit position",
-                "type": "Text"
-              }
-            }
-          ]
-        },
-        "45": {
+        "53": {
           "type": "dropDownMenu",
           "name": "autoEePassengerMode",
           "properties": {
@@ -689,7 +575,7 @@
             }
           ]
         },
-        "46": {
+        "54": {
           "type": "button",
           "name": "autoEePassengerSave",
           "properties": {
@@ -715,7 +601,7 @@
             }
           ]
         },
-        "47": {
+        "55": {
           "type": "label",
           "name": "autoEePassengerSaved",
           "properties": {
@@ -737,7 +623,7 @@
             }
           ]
         },
-        "48": {
+        "56": {
           "type": "checkBox",
           "name": "autoEePassengerAllAxes",
           "properties": {
@@ -767,7 +653,7 @@
             }
           ]
         },
-        "49": {
+        "57": {
           "type": "dropDownMenu",
           "name": "autoEePassengerBack",
           "properties": {
@@ -810,6 +696,196 @@
             {
               "ItemText": {
                 "value": "Max",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "58": {
+          "type": "checkBox",
+          "name": "autoEePassengerRearBlock",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            },
+            "Enabled": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Disabled with rear passengers",
+                "type": "Text"
+              },
+              "eParam_RowSelected": {
+                "value": true,
+                "type": "Bool"
+              }
+            }
+          ]
+        },
+        "59": {
+          "type": "checkBox",
+          "name": "autoEePassengerReturnIfMoved",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            },
+            "Enabled": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Return even if the seat was moved",
+                "type": "Text"
+              },
+              "eParam_RowSelected": {
+                "value": true,
+                "type": "Bool"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "4": {
+      "type": "state",
+      "name": "ST_OnlineApps_AutomationsWheel",
+      "properties": {
+        "ParentState": {
+          "value": 1,
+          "type": "UInt"
+        }
+      },
+      "components": {
+        "70": {
+          "type": "title",
+          "name": "autoWheelTitle",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "SID_AUTO_WHEEL_TITLE",
+                "type": "StringId"
+              }
+            }
+          ]
+        },
+        "71": {
+          "type": "label",
+          "name": "autoHeadRoller",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Roller",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "72": {
+          "type": "checkBox",
+          "name": "autoRoller",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            },
+            "Enabled": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Roller controls volume",
+                "type": "Text"
+              },
+              "eParam_RowSelected": {
+                "value": false,
+                "type": "Bool"
+              }
+            }
+          ]
+        },
+        "73": {
+          "type": "dropDownMenu",
+          "name": "autoRollerAccel",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            },
+            "Enabled": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "cells": {
+            "HeaderText": {
+              "value": "Volume acceleration",
+              "type": "Text"
+            },
+            "SelectedItem": {
+              "value": 2,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "ItemText": {
+                "value": "Off",
+                "type": "Text"
+              }
+            },
+            {
+              "ItemText": {
+                "value": "Low",
+                "type": "Text"
+              }
+            },
+            {
+              "ItemText": {
+                "value": "Medium",
                 "type": "Text"
               }
             }

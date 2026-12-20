@@ -2,17 +2,17 @@
 
 The detail behind [`apps/automations/README.md`](../apps/automations/README.md); file paths below are inside `apps/automations/` unless they start at the repo root.
 
-The app is a native BMW list page (title bar, section header, checkbox row, status line), drawn by the HMI from an RHMI UI description, in the style of "Maps on cluster".
-Its rows:
+The app is native BMW list pages (title bar, section headers, checkbox, button and drop-down rows), drawn by the HMI from an RHMI UI description, in the style of "Maps on cluster".
+They are arranged by place in the car (0.4.0): a main page, and under it one page for each seat and one for the steering wheel, each a full-width list.
 
-- **Automations on**: the master switch.
+- **Main page:** "Automations on", the master switch.
   Off stops every automation at once, without uninstalling (the loaded HMI hook then passes everything on, so the car is stock right away; removing the hook in the Store takes it out of the HMI); the features keep their own settings.
-- **Steering wheel → Roller controls volume**: turns the roller-to-volume remap on or off.
-- **Steering wheel → Volume acceleration**: a drop-down, Off / Low / Medium (default): how much a fast roller spin multiplies the volume steps (a slow click is always one step).
+  Under it, one row per page: "Driver seat", "Passenger seat", "Steering wheel".
+- **Driver seat** and **Passenger seat**, under an *Easy exit* header (0.2.0 with service 0.2.0; the passenger seat 0.3.0 with service 0.3.0): the driver's seat moves back when the car is switched off and returns when the driver is back, and the passenger seat (off by default) moves back when the passenger unbuckles while standing and returns on a new buckle with the passenger door shut.
+  Each page has that seat's "Easy exit" on/off row with its status in the row, its exit position (Fixed or Automatic), "Disabled with rear passengers" and "Return even if the seat was moved"; nothing is shared between the two pages (each seat's own rear block and return-if-moved need service 0.4.0).
+- **Steering wheel**, under a *Roller* header: "Roller controls volume" turns the roller-to-volume remap on or off; "Volume acceleration" is a drop-down, Off / Low / Medium (default): how much a fast roller spin multiplies the volume steps (a slow click is always one step).
   Medium is the level picked on the car at visit 5 (then called Low); Low is gentler.
   There is no High (0.1.6, with service 0.1.2).
-- **Easy exit** (0.2.0, with service 0.2.0; the passenger seat 0.3.0, with service 0.3.0): opens its own page: the driver's seat moves back when the car is switched off and returns when the driver is back, and the passenger seat (off by default, same page) moves back when the passenger unbuckles while standing and returns on a new buckle with the passenger door shut.
-  On/off rows with status lines ("Driver seat", "Passenger seat"), "Disabled with rear passengers", each seat's exit position (Fixed or Automatic) and "Return even if the seat was moved".
 
 It is UI only.
 The work is done by the backend tool `automations` (`tools/automations/`), reached over `/run/automations/ctl.sock` as `docs/automations-protocol.md` specifies.
@@ -23,12 +23,12 @@ The work is done by the backend tool `automations` (`tools/automations/`), reach
 |---|---|
 | `mgu-app.json` | source-package manifest: id `luca_automations`, the modules (entry first), the oap-sdk names the unit's link resolves. The Store's listing (`build: unit`, `requires: { automations }`, ID7 only) is this app's entry in the repo's `mgu-repo.json` |
 | `package/` | the OAP package tree: `package.json`, `manifest.json` (SOME/IP proxies), `permissions.json` (joynr ACL), `rhmiData/` |
-| `package/rhmiData/uiDescriptions/ID7/` | `application.xml` (layout, widgets, focus) and `uiDescription.json` (names, texts, initial values) of the two pages: the main page (container 1) and the Easy exit page (container 2, parent 1, including both seats' rows and exit position settings) |
+| `package/rhmiData/uiDescriptions/ID7/` | `application.xml` (layout, widgets, focus) and `uiDescription.json` (names, texts, initial values) of the four pages: the main page (container 1, `ST_OnlineApps_Automations`), and with parent 1 the Driver seat (2, `…AutomationsDriver`), Passenger seat (3, `…AutomationsPassenger`) and Steering wheel (4, `…AutomationsWheel`) pages; the titles are `SID_AUTO_*` texts in `rhmiData/variantGroups/Common/texts/` |
 | `src/main.js` | entry: installs the file log, then starts the app |
 | `src/filelog.js` | the log readable on the car (below) |
-| `src/app.js` | OnlineApp glue: finds the widgets, maps the entry point, checkbox press → `set` (the passenger seat's `set` nests `passenger`), drop-down item → `set …`, state → widgets |
+| `src/app.js` | OnlineApp glue: finds the widgets, maps the entry point, an entry row → its page (`ENTRIES`), checkbox press → `set` (the passenger seat's rows nest `passenger`; both seats' rows in one table, `SEATS`), drop-down item → `set …`, state → widgets |
 | `src/backend_client.js` | socket client, newline JSON, reconnect every 2 s |
-| `src/view.js` | state → `{available, checked, status}` for the master switch, the roller, easy exit and the passenger seat (`passengerEasyExitView`), `{available, selected}` for the acceleration drop-down, and the per-seat exit position rows (`exitPositionView(state, saveError, seat)`) (pure) |
+| `src/view.js` | state → `{available, checked, status}` for the master switch, the roller, easy exit and the passenger seat (`passengerEasyExitView`), `{available, selected}` for the acceleration drop-down, and the per-seat exit position rows (`exitPositionView(state, saveError, seat)`), each seat's rear block and return-if-moved (`rearBlockView`, `returnIfMovedView`), and a status row's text (`withStatus`) (pure) |
 | `tools/build.js` | packs `dist/luca_automations@<v>.src.tgz`; with `--sdk <donor>` also the linked OAP tgz |
 | `tools/vendor/` | `oap_link.js`, `oap_pack.js` vendored unchanged from robertnisipeanu/idrive-apps (GPL-3.0-or-later) |
 | `tools/fakes.js` | fake backend socket and fake oap-sdk/RHMI built from the shipped uiDescription |
@@ -83,11 +83,16 @@ node apps/automations/tools/preview.js --fonts <dir> --state state.json --port 8
 - Not drawn: the car's scroll bar and its momentum, the controller's own focus rules, and anything `render.js` doesn't draw.
 - In the research workspace, `scripts/preview.sh [<branch or worktree>]` runs it from any checkout, with the head unit's fonts, and opens the browser.
 
-## What the page shows
+## What the pages show
 
-Master switch (first row; its status row shows only while `master.restartNeeded`):
+A row with a status shows it after a "·" in the row itself: "Easy exit · Ready", "Roller controls volume · Needs a head-unit restart"; with no status the row shows its label alone.
+The tables below give the text after the "·".
 
-| Backend | "Automations on" | Status row |
+### Main page
+
+Master switch (first row; the line under it shows only while there is no service or `master.restartNeeded`):
+
+| Backend | "Automations on" | Line under it |
 |---|---|---|
 | no connection / no state | greyed, unticked | "Automations service not running" |
 | on, hook loaded | ticked | (hidden) |
@@ -95,14 +100,22 @@ Master switch (first row; its status row shows only while `master.restartNeeded`
 | off, hook still loaded | unticked | (hidden): the hook passes everything on, so the car is stock already. An older backend that still sends `restartNeeded` here gets "Fully off after the next head-unit restart" |
 | off, hook not loaded | unticked | (hidden) |
 
-"Easy exit" (a button row under the master switch) opens the **Easy exit page** (`ST_OnlineApps_AutomationsEasyExit`, the layout of the combined Automations UI prototype).
-Its "Driver seat" checkbox switches `easyExit`, its status line says what easy exit is doing:
+Under it, three button rows open their pages (`openState`): "Driver seat", "Passenger seat", "Steering wheel".
+They show no status.
+Each page is a child of the main page, so the HMI's Back returns to it.
 
-| Backend (`easyExit.status`) | "Driver seat" | Status line |
+### Driver seat and Passenger seat pages
+
+Both pages have the same rows, under an *Easy exit* header; the Driver seat's show and set the top-level `easyExit` fields, the Passenger seat's the fields of `easyExit.passenger`, sent nested in `"passenger": {…}`.
+No row of one page changes the other seat.
+
+The "Easy exit" checkbox switches that seat's easy exit (`{"cmd":"set","id":n,"feature":"easyExit","enabled":…}`, the passenger's `"passenger":{"enabled":…}`), and its row says what easy exit is doing for that seat (`easyExit.status` / `detail`, or `easyExit.passenger.status` / `detail`):
+
+| Backend (that seat's status) | "Easy exit" | After "Easy exit · " |
 |---|---|---|
 | no connection / no state | greyed, unticked | "Automations service not running" |
-| a backend without `easyExit` (older) | greyed, unticked | "Needs a newer Automations service" |
-| `off` | unticked | (hidden) |
+| a backend without `easyExit` (older), or for the passenger without `easyExit.passenger` | greyed, unticked | "Needs a newer Automations service" |
+| `off` | unticked | (nothing) |
 | `starting` | ticked | "Starting…" |
 | `ready` | ticked | "Ready" |
 | `exiting` | ticked | "Moving out" |
@@ -115,38 +128,40 @@ Its "Driver seat" checkbox switches `easyExit`, its status line says what easy e
 | `comfort`, ours off | unticked | "Comfort's easy exit is on" (switching it on is refused) |
 | master off (`master-off`) | greyed, showing the kept setting | "Automations are off" |
 
-"Passenger seat" (a second checkbox row directly under the Driver seat's status line, with its own status line) shows `easyExit.passenger`; a press sends `{"cmd":"set","id":n,"feature":"easyExit","passenger":{"enabled":<opposite of easyExit.passenger.enabled>}}`.
-Its status line follows the same table with `easyExit.passenger.status` / `detail` (for `off`, `starting`, `ready`, `exiting`, `out`, `blocked`, `returning`, `fault`, `error`, `comfort`, `master-off`); a backend without `easyExit.passenger` is older: the row is greyed, unticked, "Needs a newer Automations service".
-With the master off it is greyed, shows the kept tick and "Automations are off".
-
-Roller (under "Steering wheel"):
-
-| Backend | Checkbox | Status line |
-|---|---|---|
-| no connection / no state | greyed, unticked | "Automations service not running" |
-| `off` | unticked | (hidden) |
-| `starting` | ticked | "Starting…" |
-| `active` | ticked | (hidden) |
-| `no-hook` | ticked | "Needs a head-unit restart" |
-| `error` | ticked | "Not working" (`detail` goes to the log only) |
-| master off (`master-off`) | greyed, showing the kept setting | "Automations are off" |
-
-Under the status lines, "Disabled with rear passengers" (a checkbox) shows `easyExit.rearBlock` (on by default, shared by both seats: rear-left blocks the driver, rear-right the passenger) and a press sends `{"cmd":"set","id":n,"feature":"easyExit","rearBlock":<the opposite>}`; it is greyed while neither seat row is usable (master off / no backend) and for a backend without `rearBlock` (older).
-
-Under the driver's "Exit position" header (the prototype's rows, without the column and "Move back to"): "Exit position" (a drop-down: Fixed, Automatic) picks `easyExit.exitMode`; "Save current position as exit position" (a button) sends `{"cmd":"saveExitPosition","id":n,"seat":"driver"}`, and the line under it says "No exit position saved", "Exit position saved: fore-aft and height" / "…: all axes", or "Not saved: <why>" after a refused save; "Save all axes" (a checkbox) sends `saveAllAxes`; "Seat moves back" (a drop-down: A little, Medium, Max) picks `moveBack`.
-Under a second header, "Passenger exit position", the same four rows show and set the passenger seat's own `easyExit.passenger.exitMode`, `moveBack` and `saveAllAxes` (sent nested in `"passenger": {…}`), with its own saved line and save-refusal reason; its "Save current position as exit position" sends `{"cmd":"saveExitPosition","id":n,"seat":"passenger"}`.
-A backend without `easyExit.passenger` greys the passenger exit position rows.
-The oap-sdk's drop-down can't be hidden, so the rows that don't apply are greyed rather than hidden:
+Under it, the seat's exit position rows: "Exit position" (a drop-down: Fixed, Automatic) picks `exitMode`; "Save current position as exit position" (a button) sends `{"cmd":"saveExitPosition","id":n,"seat":"driver"|"passenger"}`, and the line under it says "No exit position saved", "Exit position saved: fore-aft and height" / "…: all axes", or "Not saved: <why>" after a refused save (each seat its own); "Save all axes" (a checkbox) sends `saveAllAxes`; "Seat moves back" (a drop-down: A little, Medium, Max) picks `moveBack`.
+Fixed's three rows are hidden while the drop-down shows Automatic; the oap-sdk's drop-down can't be hidden, so "Seat moves back" is greyed under Fixed instead:
 
 | Backend (for that seat) | Exit position | Save current position, its line, Save all axes | Seat moves back |
 |---|---|---|---|
-| no state, a backend without that seat's `exitMode` (older), or that seat's row greyed (master off, or passenger not on an older backend) | greyed | greyed, line hidden | greyed |
-| `exitMode` `automatic` | usable | greyed, line hidden | usable, the backend's level |
+| no state, or a backend without that seat's `exitMode` (older) | greyed, Automatic shown | hidden | greyed |
+| that seat's "Easy exit" greyed (master off, or the passenger on a backend without `easyExit.passenger`) | greyed | Fixed: greyed, line hidden; Automatic: hidden | greyed |
+| `exitMode` `automatic` | usable | hidden | usable, the backend's level |
 | `exitMode` `fixed` | usable | usable, line shown | greyed, the kept level |
 
 Picks and presses send `{"cmd":"set","id":n,"feature":"easyExit","exitMode"|"moveBack"|"saveAllAxes":…}` for the driver and the same fields nested in `"passenger": {…}` for the passenger; a pick on a greyed drop-down sends nothing and the backend's value is written back.
 
-Under a "Return" header (the spec's replacement for the prototype's "Move back when" rows), "Return even if the seat was moved" (a checkbox) shows `easyExit.returnIfMoved` (on by default, shared) and a press sends `{"cmd":"set","id":n,"feature":"easyExit","returnIfMoved":<the opposite>}`; greyed while neither seat row is usable (master off / no backend) and for a backend without `returnIfMoved` (older).
+Last, "Disabled with rear passengers" (`rearBlock`: rear-left blocks the driver, rear-right the passenger) and "Return even if the seat was moved" (`returnIfMoved`), two checkboxes, each that seat's own: a press sends `{"cmd":"set","id":n,"feature":"easyExit","rearBlock"|"returnIfMoved":<the opposite>}` for the driver, nested as `"passenger":{"rearBlock"|"returnIfMoved":…}` for the passenger.
+
+| Backend (for that seat) | Each of the two rows |
+|---|---|
+| that seat's "Easy exit" greyed (no state, master off, an older backend) | greyed, showing the kept value |
+| the driver's without top-level `rearBlock` / `returnIfMoved` (older) | greyed, ticked (the default) |
+| the passenger's without `easyExit.passenger.rearBlock` / `returnIfMoved` (a service before 0.4.0, which uses the shared top-level value for both seats) | greyed, showing the top-level value |
+| reported | usable, the backend's value |
+
+### Steering wheel page
+
+Under a *Roller* header, "Roller controls volume" (a checkbox) switches `rollerRemap`; its row says:
+
+| Backend | Checkbox | After "Roller controls volume · " |
+|---|---|---|
+| no connection / no state | greyed, unticked | "Automations service not running" |
+| `off` | unticked | (nothing) |
+| `starting` | ticked | "Starting…" |
+| `active` | ticked | (nothing) |
+| `no-hook` | ticked | "Needs a head-unit restart" |
+| `error` | ticked | "Not working" (`detail` goes to the log only) |
+| master off (`master-off`) | greyed, showing the kept setting | "Automations are off" |
 
 Volume acceleration (a native drop-down, `LT_DropDownMenu_1Row_2Col3070` as in Waze on cluster; items Off, Low, Medium):
 
@@ -162,7 +177,8 @@ The HMI moves the choice itself; the next state push writes the backend's level 
 A press sends `{"cmd":"set","id":n,"feature":"master"|"rollerRemap"|"easyExit","enabled":<opposite of the backend's enabled>}`; a press on a greyed row sends nothing.
 A refused set (`"master off"`) is logged.
 The HMI flips the tick itself; the next state push writes the backend's value over it.
-Showing either page sends `{"cmd":"get"}`.
+Showing any page sends `{"cmd":"get"}`, the main page again after Back too.
+Every page's rows are sent to the HMI at the start (`updateResources` per state), so none opens blank.
 
 ## Start, limits and the log on the car
 
@@ -196,7 +212,10 @@ The Store installs the app from the repo tree (`mgu-repo.json`, `"build": "unit"
 - A tile tap that starts the app opens the page (the foreground start).
 - `setEnabled(false)` really greys an `LT_CheckBox_1Row`, and a press on a greyed row sends no event.
 - The checkbox press arrives as `action` (or `userEvent`), and writing `eParam_RowSelected` fixes the tick.
-- `setVisible` on the status row hides it without a gap.
+- `setVisible` on the master's line and the save line hides them without a gap.
+- `setVisible` on "Save current position as exit position" (a button) and "Save all axes" (a checkbox) hides them without a gap and skips them with the controller, and picking Fixed brings them back in place.
+- Writing a checkbox row's `Text` (the status after "·") redraws the row, and a long one ("Easy exit · Out, returns when the door shuts") fits the full-width row.
+- Each entry row's `openState` opens its page filled in, and Back returns to the main page with that entry row focused.
 - The acceleration drop-down: `Enabled` (setProperty) greys it, the pick arrives as `action` with `row` = the item, and `setValue('SelectedItem', n, 'UInt')` moves it (the pattern Waze on cluster uses for its "Show on" drop-down).
 - The app's OAP uid can connect to the backend's `0666` socket under `/run/automations/` (directory must be searchable for that uid; sandbox may block `/run`).
 - Whether the app manager keeps the app running in the background (otherwise it connects only while the page is open, which is enough for this UI).
