@@ -96,7 +96,7 @@ The workspace's bench has two more (its car and its fake helper); its `AGENTS.md
   Neither variable is set on the car.
 - `tools/render.js` draws the pages like the car from the running app (`docs/automations-app.md`, "Drawing the pages like the car"); `tools/test.js` checks its rows.
   The head unit's fonts it can use are BMW's: never commit them.
-- `docs/preview.png` is drawn from `docs/preview.svg`; after a change to the UI description, regenerate it: `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --hide-scrollbars --force-device-scale-factor=2 --window-size=960,460 --screenshot="$PWD/docs/preview.png" "file://$PWD/docs/preview.svg"`.
+- `docs/preview.png` is `tools/render.js`'s main page (`page1.png`) in its default state, with the head unit's fonts; after a change to the main page's rows or texts, regenerate it as `docs/automations-app.md`, "Drawing the pages like the car", says.
 
 ## Native (`native/automations/`)
 

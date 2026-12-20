@@ -56,6 +56,8 @@ node apps/automations/tools/render.js --png --tall --state state.json          #
   Not measured, because no stock page uses them: the full-width page (`LT_State_Wide`, assumed to run to the title line's end), the one-row drop-down (`LT_DropDownMenu_1Row_2Col3070`, its value drawn at 30 % of the width, so a label longer than that would run into it).
 - Header rows keep the text's own case: the stock header "iDRIVE SETTINGS" has a lowercase i, so its capitals are in the text, not added by the HMI.
 - A published image says what it is in its caption or alt text, for example "Rendered from the app's UI description, not a photo of the car".
+- The README's `apps/automations/docs/preview.png` is the main page in the default state with the head unit's fonts: `node apps/automations/tools/render.js --png --fonts <dir> --out <tmp>`, then copy `<tmp>/page1.png` over it.
+  The clock is fixed, so the same app and fonts give the same file.
 
 ## What the page shows
 

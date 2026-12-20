@@ -3,7 +3,7 @@
 An iDrive app for the car's screen: one place to switch the car's small automations on and off.
 It shows native BMW menus and does no work itself; the [Automations service](../../tools/automations/) does.
 
-![preview](docs/preview.png) (an approximation drawn from the UI description, not a car screenshot)
+![The app's main page: Automations on, Easy exit, and the steering wheel's roller settings](docs/preview.png) Rendered from the app's UI description, not a photo of the car.
 
 - **Automations on:** the master switch, which stops every automation at once without uninstalling anything.
 - **Steering wheel:** let the roller act as the volume knob, with a volume acceleration (Off, Low, Medium).
