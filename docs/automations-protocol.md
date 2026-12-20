@@ -184,6 +184,7 @@ A client needs the settings and statuses above; this section adds the facts a se
   - The head unit's monotonic clock pauses while it sleeps, so the core sees a sleep as the wall clock jumping against it; a wake is followed by a clock correction about 0.3-2.3 s later.
   - The car has no rear occupancy sensor: a rear passenger who isn't belted can't be seen.
   - A front seat fold (`0xB51B` `0x801c`) is not subscribed: the captures don't show it arriving after a switch-off.
+    There a fold shows only as the seat driving fore-aft forward by itself, starting about 5 s after the fold, and a module's own drive overrides a STOP until it ends.
   - A fold for rear access returns the seat exactly, or (seen after an exit) to the fore-aft position from before it.
   - The car's own memory recall after a driver-profile change moves the seat to the new profile's position.
 - **Shadow mode** (`easyExit.shadow`, on by default, both seats): the core runs unchanged on the car's live signals, but every line it sends goes through one allowlist (`lib/easy-exit/shadow.js`) before the helper.

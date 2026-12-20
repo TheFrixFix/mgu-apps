@@ -246,6 +246,10 @@ function tries(h) {
   return r;
 }
 
+// A stop by the position check for motion we didn't drive: the seat switch, or (fore-aft forward with no switch
+// signal heard, which positions can't tell from a fold) the seat moving by itself.
+const STOPPED_BY_ITSELF = /seat switch|the seat moved by itself/;
+
 // The first STOP the module got at or after t.
 function stopAfter(h, t) { return h.car.jobs.filter((j) => j.dir === 0 && j.t >= t)[0]; }
 
@@ -301,7 +305,7 @@ test('seat switch during the exit (fore-aft against the move, or another axis): 
     assert.strictEqual(h.status, 'out', c.axis);
     assert.strictEqual(h.persists[0].value.sitting.SLV, 33000, c.axis + ': the sitting position kept');
     assert.ok(h.car.jobs.filter((j) => j.dir !== 0).every((j) => j.t < 2500 + 700), c.axis + ': no motor job after it');
-    assert.ok(h.logs.some((l) => /seat switch/.test(l)), h.logs.join('\n'));
+    assert.ok(h.logs.some((l) => STOPPED_BY_ITSELF.test(l)), h.logs.join('\n'));
   });
 });
 
@@ -315,7 +319,7 @@ test('a brief tap of the seat switch (200-400 ms) against a rearward exit ends t
     h.at(c.at + 1000, () => h.car.set({ cond: READY }, h.t));
     h.run(15000);
     assert.strictEqual(h.status, 'out', JSON.stringify(c) + ': ' + h.logs.join('\n'));
-    assert.ok(h.logs.some((l) => /seat switch/.test(l)), JSON.stringify(c) + ': seat switch: ' + h.logs.join('\n'));
+    assert.ok(h.logs.some((l) => STOPPED_BY_ITSELF.test(l)), JSON.stringify(c) + ': seat switch: ' + h.logs.join('\n'));
     assert.ok(!h.logs.some((l) => /end stop/.test(l)), JSON.stringify(c) + ': not the end stop: ' + h.logs.join('\n'));
     assert.deepStrictEqual(h.persists[h.persists.length - 1].value.sitting.SLV, 33000, 'sitting kept');
     const stop = stopAfter(h, c.at);
@@ -323,6 +327,79 @@ test('a brief tap of the seat switch (200-400 ms) against a rearward exit ends t
     assert.ok(jobsSent(h).every((j) => j.t <= stop.t), JSON.stringify(c) + ': no motor job after the STOP');
     assertMotorsStopped(h);
   });
+});
+
+// A front backrest folded during the exit: the module drives the seat forward by itself (~360 counts, ~8 s), and
+// our STOPs and jobs do nothing until it ends.
+function foldAt(h, t, seat) {
+  h.at(t, () => h.car.driveTo('SLV', h.seat(seat).SLV + 360, h.t, seat));
+}
+
+const FOLD_LOG = /the seat moved by itself \(a backrest fold\?\): stop/;
+
+test('a front backrest fold during the exit (the seat drives forward by itself, no switch press heard) stops it as ' +
+  'the seat switch, each seat, whatever "Disabled with rear passengers" says: STOP, Out, the sitting position kept, ' +
+  'no further job, no Fault count, nothing learned, and the log names the fold', () => {
+  [true, false].forEach((rearBlock) => {
+    const what = 'rearBlock ' + rearBlock;
+    const h = standingInP({ settings: { rearBlock: rearBlock } });
+    h.run(500);
+    const learned = JSON.stringify(h.state.learned);
+    switchOffAt(h, 1000);
+    foldAt(h, 2500);
+    h.run(15000);
+    const stop = stopAfter(h, 2500);
+    assert.ok(stop && stop.t - 2500 <= 700, what + ': STOP at once (' + (stop && stop.t - 2500) + ' ms)');
+    assert.ok(jobsSent(h).every((j) => j.t <= stop.t), what + ': no motor job after the STOP');
+    assert.strictEqual(h.status, 'out', what + ': ' + h.logs.join('\n'));
+    assert.strictEqual(h.persists[h.persists.length - 1].value.sitting.SLV, 33000, what + ': the sitting position kept');
+    assert.strictEqual(h.state.failures, 0, what + ': no Fault count');
+    assert.strictEqual(JSON.stringify(h.state.learned), learned, what + ': nothing learned');
+    assert.ok(h.logs.some((l) => FOLD_LOG.test(l)), what + ': ' + h.logs.join('\n'));
+    assert.ok(!h.logs.some((l) => /seat switch/.test(l)), what + ': not logged as the seat switch: ' + h.logs.join('\n'));
+
+    const p = passengerHarness({ settings: { passenger: { rearBlock: rearBlock } } });
+    p.run(500);
+    const plearned = JSON.stringify(p.state.passenger.learned);
+    p.at(1000, () => p.car.set({ beltPS: 0 }, p.t));
+    foldAt(p, 2500, 'passenger');
+    p.run(15000);
+    const pstop = stopAfter(p, 2500);
+    assert.ok(pstop && pstop.seat === 'passenger' && pstop.t - 2500 <= 700, what + ': passenger STOP at once');
+    assert.ok(jobsSent(p).every((j) => j.t <= pstop.t), what + ': no passenger motor job after the STOP');
+    assert.strictEqual(p.pstatus, 'out', what + ': passenger: ' + p.logs.join('\n'));
+    assert.strictEqual(p.state.passenger.sitting.SLV, 33000, what + ': passenger sitting position kept');
+    assert.strictEqual(p.state.passenger.failures, 0, what + ': passenger: no Fault count');
+    assert.strictEqual(JSON.stringify(p.state.passenger.learned), plearned, what + ': passenger: nothing learned');
+    assert.ok(p.logs.some((l) => FOLD_LOG.test(l)), what + ': passenger: ' + p.logs.join('\n'));
+    assert.ok(!p.logs.some((l) => /seat switch/.test(l)), what + ': passenger: not the seat switch: ' + p.logs.join('\n'));
+    assert.strictEqual(p.seat('driver').SLV, 33000, what + ': the driver seat untouched');
+  });
+});
+
+test('the same forward drive during the exit with the seat switch\'s forward press heard is the seat switch, each ' +
+  'seat: STOP, Out, the sitting position kept, logged as the seat switch and not as a fold', () => {
+  const h = standingInP();
+  switchOffAt(h, 1000);
+  h.at(2500, () => h.car.set({ seatDR: [[0, 1]] }, h.t));
+  foldAt(h, 2500);
+  h.at(10000, () => h.car.set({ seatDR: null }, h.t));
+  h.run(15000);
+  assert.strictEqual(h.status, 'out', h.logs.join('\n'));
+  assert.strictEqual(h.persists[h.persists.length - 1].value.sitting.SLV, 33000, 'the sitting position kept');
+  assert.ok(h.logs.some((l) => /^\d+ the seat switch: stop/.test(l)), h.logs.join('\n'));
+  assert.ok(!h.logs.some((l) => FOLD_LOG.test(l)), 'not a fold: ' + h.logs.join('\n'));
+
+  const p = passengerHarness();
+  p.at(1000, () => p.car.set({ beltPS: 0 }, p.t));
+  p.at(2500, () => p.car.set({ seatPS: [[0, 1]] }, p.t));
+  foldAt(p, 2500, 'passenger');
+  p.at(10000, () => p.car.set({ seatPS: null }, p.t));
+  p.run(15000);
+  assert.strictEqual(p.pstatus, 'out', 'passenger: ' + p.logs.join('\n'));
+  assert.strictEqual(p.state.passenger.sitting.SLV, 33000, 'passenger sitting position kept');
+  assert.ok(p.logs.some((l) => /^\d+ passenger: the seat switch: stop/.test(l)), 'passenger: ' + p.logs.join('\n'));
+  assert.ok(!p.logs.some((l) => FOLD_LOG.test(l)), 'passenger: not a fold: ' + p.logs.join('\n'));
 });
 
 // Out with the seat 200 back; the driver back in (door shut, unbuckled) at 20 s, ready for a buckle to return it.
@@ -3017,7 +3094,8 @@ test('the seat switch subscription is optional: refused or never answered, easy 
     h.at(2500, () => h.car.seatSwitch('SLV', 1, h.t, 1500));
     h.run(15000);
     assert.strictEqual(h.status, 'out', c.what + ': ' + h.logs.join('\n'));
-    assert.ok(h.logs.some((l) => /seat switch/.test(l)), c.what + ': the fallback caught it: ' + h.logs.join('\n'));
+    // a forward tap with no switch signal heard reads, by positions, as a fold
+    assert.ok(h.logs.some((l) => STOPPED_BY_ITSELF.test(l)), c.what + ': the fallback caught it: ' + h.logs.join('\n'));
     assert.ok(!h.logs.some((l) => /end stop/.test(l)), c.what + ': ' + h.logs.join('\n'));
     assert.strictEqual(h.persists[0].value.sitting.SLV, 33000, c.what + ': sitting kept');
   });
