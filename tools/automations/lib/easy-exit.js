@@ -277,7 +277,9 @@ function createEasyExit(opts) {
     state = core.init(Object.assign({}, opts.core, { saved: saved }));
     shadowSt = shadow ? shadowLib.init({ offset: offset, now: now,
       seats: shadowSeats() }) : null;
-    if (state.sitting) log('easy exit: restored out (sitting at ' + JSON.stringify(state.sitting) + '); waits for a return event');
+    if (state.sitting) {
+      log('easy exit: restored out (sitting at ' + JSON.stringify(state.sitting) + '); the seat\'s position is checked first');
+    }
     if (state.passenger && state.passenger.sitting) {
       log('easy exit: restored passenger out (sitting at ' + JSON.stringify(state.passenger.sitting) + '); waits for a return event');
     }
