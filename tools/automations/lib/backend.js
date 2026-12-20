@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// THROWAWAY: a shipped file changed without a version bump, to see CI's version check fail.
 // Automations backend: the settings, the master switch and the features, behind the protocol's get and set
 // (docs/automations-protocol.md). Nothing here knows a feature: each one is a module with this interface.
 // Node 8 compatible.
