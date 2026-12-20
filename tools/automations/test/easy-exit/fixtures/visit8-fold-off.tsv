@@ -1,0 +1,69 @@
+# speed-capture v6, node v8.16.2, read-only (visit 8, part F: front backrest folds after a switch-off; car-docs/vehicle-signals.md, "Does 0x801c arrive after the switch-off?")
+# trimmed for easy exit's core tests (a return waits while the seat module moves the seat after a fold): only the condition 0x1531 0x8002, the seat module's own positions 0xb512 0x800a (driver) and 0x8007 (passenger), and the Check Control list 0xb51b 0x801c, up to the next switch-on; columns 1-4 (ms since the first line, kind, signal, raw hex), the decoded column dropped
+# standing in P; switched off at 37664 (ending, residing 0.2 s later); while the car is off the Check Control list carries no 0117 / 0118: the folds show only as the seat module's own drive
+# layout: 0x800a / 0x8007 byte 0 backrest tilt, byte 1 fore-aft (rises as the seat goes forward), bytes 2-4 ff; 0x801c bytes 2-3, 4-5 and 6-7 are the active Check Control IDs (fffe empty)
+# timeline: driver folded, forward 42788-46785 (3b -> 63); raised, back 59786-63794 (-> 3c); passenger folded, forward 166786-174788 (15 -> 63); raised, back 189791-197780 (-> 15); standby 245439; switched on 253139 (ready) and 254342 (driving)
+# columns: ms since the first line, kind, signal, raw hex
+0	ev	0x1531 0x8002	0a001112020a02
+15	ev	0xb512 0x800a	393bffffff
+15	ev	0xb512 0x8007	3a15ffffff
+15	ev	0xb51b 0x801c	00000000fffefffe
+37664	ev	0x1531 0x8002	0c001112020c02
+37680	ev	0x1531 0x8002	0c001112020c0e
+37900	ev	0x1531 0x8002	0500111202050e
+39889	ev	0x1531 0x8002	0500110200050e
+42494	ev	0x1531 0x8002	0500110300050e
+42788	ev	0xb512 0x800a	3944ffffff
+43790	ev	0xb512 0x800a	394dffffff
+44425	ev	0xb512 0x800a	3953ffffff
+44789	ev	0xb512 0x800a	3956ffffff
+45785	ev	0xb512 0x800a	395fffffff
+46785	ev	0xb512 0x800a	3963ffffff
+59053	ev	0xb51b 0x801c	00000000fffefffe
+59786	ev	0xb512 0x800a	3961ffffff
+60790	ev	0xb512 0x800a	3957ffffff
+61310	ev	0xb512 0x800a	3952ffffff
+61798	ev	0xb512 0x800a	394effffff
+62791	ev	0xb512 0x800a	3944ffffff
+63794	ev	0xb512 0x800a	393cffffff
+65543	ev	0x1531 0x8002	0500110200050e
+97505	ev	0x1531 0x8002	0000100200050e
+151348	ev	0x1531 0x8002	0500110200050e
+163314	ev	0x1531 0x8002	0000100200050e
+165538	ev	0x1531 0x8002	0500110200050e
+166786	ev	0xb512 0x8007	3a1bffffff
+167787	ev	0xb512 0x8007	3a24ffffff
+168788	ev	0xb512 0x8007	3a2dffffff
+169786	ev	0xb512 0x8007	3a36ffffff
+170788	ev	0xb512 0x8007	3a40ffffff
+171790	ev	0xb512 0x8007	3a49ffffff
+172786	ev	0xb512 0x8007	3a52ffffff
+172906	ev	0xb512 0x8007	3a53ffffff
+173788	ev	0xb512 0x8007	3a5bffffff
+174788	ev	0xb512 0x8007	3a63ffffff
+178937	ev	0x1531 0x8002	0000100200050e
+189352	ev	0x1531 0x8002	0500100200050e
+189791	ev	0xb512 0x8007	3a5effffff
+189858	ev	0xb51b 0x801c	00000000fffefffe
+189978	ev	0x1531 0x8002	0500110200050e
+190787	ev	0xb512 0x8007	3a55ffffff
+190968	ev	0xb512 0x8007	3a53ffffff
+191782	ev	0xb512 0x8007	3a4bffffff
+192787	ev	0xb512 0x8007	3a41ffffff
+193785	ev	0xb512 0x8007	3a37ffffff
+194782	ev	0xb512 0x8007	3a2dffffff
+195780	ev	0xb512 0x8007	3a23ffffff
+196783	ev	0xb512 0x8007	3a19ffffff
+197780	ev	0xb512 0x8007	3a15ffffff
+201563	ev	0x1531 0x8002	0000100200050e
+240015	ev	0x1531 0x8002	0500110200050e
+245439	ev	0x1531 0x8002	0300110200030e
+245881	ev	0x1531 0x8002	0300110600030e
+247438	ev	0x1531 0x8002	0300110400030e
+248436	ev	0x1531 0x8002	0300010400030e
+249338	ev	0x1531 0x8002	0300010000030e
+253005	ev	0x1531 0x8002	0500010200050e
+253047	ev	0x1531 0x8002	0500110200050e
+253139	ev	0x1531 0x8002	0800111202080e
+254324	ev	0x1531 0x8002	08001112020802
+254342	ev	0x1531 0x8002	0a001112020a02

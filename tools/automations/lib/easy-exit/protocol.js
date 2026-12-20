@@ -18,8 +18,11 @@ const SUBS = [
   ['belts', '0x3530 1 1 1 0x8001'],         // belts and occupancy: driver byte 2, passenger byte 3, rear byte 4/5
   ['doors', '0x5530 1 1 1 0x8001'],         // doors: driver's door byte 2, passenger's byte 3 (1 open, 0 shut)
   ['remote', '0xb538 1 1 1 0x8016'],        // park functions: byte 5 = 2 while a remote start is active
-  ['seat', '0xb512 1 1 1 0x8017 0x8015', true],   // driver's and passenger's seat switches: optional
+  // driver's and passenger's seat switches, and the seat module's own positions (driver 0x800a, passenger 0x8007;
+  // one subscription to the service's event group): optional
+  ['seat', '0xb512 1 1 1 0x8017 0x8015 0x800a 0x8007', true],
   ['profile', '0x100b 1 1 4 0x8004', true],  // the active driver profile number (car-tested at visit 7/8): optional
+  ['checkControl', '0xb51b 1 1 1 0x801c', true],  // the active Check Control messages (a front backrest folded): optional
   ['gateway', '0xf8a6 128 1 1 0x8001'],     // TASU diagnostic gateway: the seat module's answers
 ];
 
@@ -34,6 +37,9 @@ const EV = {
   seat: '0xb512 0x8017',
   seatPS: '0xb512 0x8015',
   profile: '0x100b 0x8004',
+  interlock: '0xb512 0x800a',
+  interlockPS: '0xb512 0x8007',
+  checkControl: '0xb51b 0x801c',
   gateway: '0xf8a6 0x8001',
 };
 

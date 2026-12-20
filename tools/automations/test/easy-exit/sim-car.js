@@ -7,19 +7,25 @@
 //   car.input(line, t)      a request line from the backend at time t (ms)
 //   car.quiet(keys, on)     stops / resumes sending these signals (['gear', ...]); their values still change
 //   car.set(patch, t)       the car changes: { cond, gear, speedKmh, brake, beltDR, beltPS, beltRL, beltRR, occPS,
-//                           doorDR, doorPS, remoteStart, seatDR, seatPS, seatFA, seatMem1, profile } (belts 0 unbuckled, 1
+//                           doorDR, doorPS, remoteStart, seatDR, seatPS, seatFA, seatMem1, profile, foldDR, foldPS }
+//                           (belts 0 unbuckled, 1
 //                           buckled; occPS 3 occupied, 0 empty; doors 0 shut, 1 open; remoteStart true/false; seatDR /
 //                           seatPS: an array of [byteIndex, value] pairs held in the driver's 0xb512 0x8017 /
 //                           passenger's 0xb512 0x8015 payload, or [] / null released; seatFA / seatMem1 remain as
 //                           aliases: true = byte 0 = 02 fore-aft / byte 9 = 01 memory 1 for the driver; profile: the
 //                           active driver profile number 0x100b 0x8004, one byte, sent on subscribe when set, on
-//                           change and again at wake (default null/undefined: no event))
+//                           change and again at wake (default null/undefined: no event); foldDR / foldPS: that front
+//                           backrest folded (true / false), its Check Control ID 0117 / 0118 in 0xb51b 0x801c while the
+//                           car is on (ready or driving: the car sends none while it is off, visit 8), the list sent on
+//                           subscribe, at a fold or a condition change and at wake. A fold does not move the seat:
+//                           the test drives it with driveTo())
 //   car.sleep(t)            the head unit sleeps: nothing more is sent, signal events not yet delivered are lost
 //                           (values still change with set())
 //   car.wake(t)             it wakes: every subscribed signal is sent again, as the car's services come back
 //                           (visit 4: the condition first, the gear 30 ms later, the doors, the park functions, the
-//                           seat switch, the profile 240 ms after it, the parking brake ~280 ms after it), and the
-//                           repeats resume (opts.noWakeResend: ['remote'] only if it changed during the sleep)
+//                           seat switch and the seat positions, the profile 240 ms after it, the Check Control list,
+//                           the parking brake ~280 ms after it), and the repeats resume (opts.noWakeResend: ['remote']
+//                           only if it changed during the sleep)
 //   car.nextAt()            when it next has a line to send (Infinity: none)
 //   car.take(t)             the lines due by t, in order: [{ t, line }]
 //   car.seatAt(t[, seat])   a seat's hall counters at t: { SLV, SHV, LNV, SNV } (seat: 'driver' default | 'passenger')
@@ -44,6 +50,11 @@
 // own switch signals (driver 0xb512 0x8017, passenger 0xb512 0x8015), so position-based fallback tests keep
 // exercising the fallback; set({ seatDR / seatPS }) sends both 15-byte signals on subscribe and on change (bytes
 // 10-14 = 01; seatFA/seatMem1 are aliases for the driver's captured byte 0 = 02 / byte 9 = 01).
+// The seat module's own positions (StatusSeatBackInterlock: driver 0xb512 0x800a, passenger 0x8007; byte 0 39 / 3a,
+// byte 1 fore-aft, bytes 2-4 ff), as the car sends them (visit 2, visit 8): both on subscribe and at wake, then a seat's
+// every interlockEveryMs while its fore-aft motor runs, whoever drives it (the module's own move, the switch or our
+// job; whether our own jobs show here is not car-tested), and once more when it has stopped, each only when its byte 1
+// changed. Byte 1 is SLV / 8 mod 256 here: the core only reads its changes, and the car's scale is not known.
 //   car.seatSwitch(axis, dir, t, ms[, seat])   the driver/passenger holds the switch: axis driven in dir for ms
 //   car.driveTo(axis, to, t[, seat]) -> end    the module drives axis to `to` by itself (a fold and its return): the
 //                                              time it gets there
@@ -68,6 +79,7 @@ const DEFAULTS = {
   speedEveryMs: 20,
   beltEveryMs: 200,
   doorEveryMs: 5000,
+  interlockEveryMs: 1000,   // the seat module's own position events while a seat's fore-aft motor runs
   quiet: [],
   needsExtended: true,  // motor jobs refused (NRC 0x7F) outside the extended session (ASSUMED on the car)
   silentGateway: false, // the module never answers (a lost gateway)
@@ -82,11 +94,14 @@ const DEFAULTS = {
                         // a remote start that wakes the unit is a change, and is sent)
   car: { cond: 0x0a, gear: 3, speedKmh: 0, brake: 1, beltDR: 0, beltPS: 0, beltRL: 0, beltRR: 0, occPS: 0,
     doorDR: 0, doorPS: 0, remoteStart: false, seatFA: false, seatMem1: false, seatDR: null, seatPS: null,
-    profile: null },
+    profile: null, foldDR: false, foldPS: false },
 };
 
 const SUB_KEYS = { '0x1531': ['cond'], '0x1536': ['gear'], '0xb519': ['speed', 'brake'], '0x3530': ['belt'],
-  '0x5530': ['door'], '0xb538': ['remote'], '0xb512': ['seat'], '0xf8a6': [], '0x100b': ['profile'] };
+  '0x5530': ['door'], '0xb538': ['remote'], '0xb512': ['seat', 'interlock'], '0xf8a6': [], '0x100b': ['profile'],
+  '0xb51b': ['checkControl'] };
+// the seat module's own position events: the key in this.next of each seat's repeats
+const INTERLOCK_NEXT = { driver: 'interlockDR', passenger: 'interlockPS' };
 // signals the car repeats: key -> the option with its period
 const PERIODIC = { gear: 'gearEveryMs', belt: 'beltEveryMs', door: 'doorEveryMs' };
 
@@ -112,7 +127,9 @@ class SimCar {
       driver: { base: Object.assign({}, DEFAULTS.seat, o.seat), motor: {}, ext: false },
       passenger: { base: psBase, motor: {}, ext: false },
     };
-    this.next = { gear: Infinity, belt: Infinity, door: Infinity, speed: Infinity };   // when each repeats
+    // when each repeats
+    this.next = { gear: Infinity, belt: Infinity, door: Infinity, speed: Infinity, interlockDR: Infinity, interlockPS: Infinity };
+    this.interlockSent = { driver: null, passenger: null };   // the byte 1 each seat's position event last carried
     this.resend = {};        // key -> when the wake sends it again (with its value then)
     this.alive = 0;
     this.jobs = [];
@@ -170,6 +187,45 @@ class SimCar {
       // active driver profile number: 0x100b 0x8004, one byte
       this.emit(t, 'ev 0x100b 0x8004 ' + P.hexN(this.c.profile, 2));
     }
+    if (key === 'interlock') { this.sendInterlock(t, 'driver'); this.sendInterlock(t, 'passenger'); }
+    if (key === 'checkControl') {
+      // MenuCCMessage: bytes 0-1 0000, then three ID slots (fffe empty); the fold IDs only while the car is on
+      const on = this.c.cond === 0x08 || this.c.cond === 0x0a;
+      const ids = [];
+      if (on && this.c.foldDR) ids.push('0117');
+      if (on && this.c.foldPS) ids.push('0118');
+      while (ids.length < 3) ids.push('fffe');
+      this.ev(t, 'checkControl', '0000' + ids.join(''));
+    }
+  }
+
+  // One seat's own position event (StatusSeatBackInterlock) with its byte 1 at t.
+  sendInterlock(t, seat) {
+    const fa = (Math.round(this.posOf('SLV', t, seat)) >> 3) & 255;
+    this.interlockSent[seat] = fa;
+    this.ev(t, seat === 'passenger' ? 'interlockPS' : 'interlock', (seat === 'passenger' ? '3a' : '39') + P.hexN(fa, 2) + 'ffffff');
+  }
+
+  // Whether a seat's fore-aft motor runs at t, or is about to (its job acted on, the start delay not over).
+  foreAftRunning(t, seat) {
+    const m = this.seatState(seat).motor.SLV;
+    return !!m && t < m.until;
+  }
+
+  // A seat's fore-aft motor started at t: its position events repeat from interlockEveryMs later.
+  armInterlock(t, seat) {
+    const k = INTERLOCK_NEXT[seat === 'passenger' ? 'passenger' : 'driver'];
+    if (this.subs.interlock && !this.asleep && this.next[k] === Infinity) this.next[k] = t + this.o.interlockEveryMs;
+  }
+
+  // A seat's position repeat at t: sent if its byte 1 changed; again a period later while the motor runs.
+  interlockTick(t, seat) {
+    const k = INTERLOCK_NEXT[seat];
+    const fa = (Math.round(this.posOf('SLV', t, seat)) >> 3) & 255;
+    if (this.subs.interlock && this.o.quiet.indexOf('interlock') < 0 && !this.asleep && fa !== this.interlockSent[seat]) {
+      this.sendInterlock(t, seat);
+    }
+    this.next[k] = this.foreAftRunning(t, seat) ? t + this.o.interlockEveryMs : Infinity;
   }
 
   // Stops (on) or resumes (off) sending these signals: ['gear', ...]. Their values still change with set().
@@ -189,7 +245,8 @@ class SimCar {
 
   wake(t) {
     this.asleep = false;
-    const order = { cond: 0, gear: 30, door: 60, remote: 160, belt: 200, seat: 220, profile: 240, brake: 280, speed: 280 };
+    const order = { cond: 0, gear: 30, door: 60, remote: 160, belt: 200, seat: 220, interlock: 220, profile: 240, checkControl: 250,
+      brake: 280, speed: 280 };
     Object.keys(order).forEach((k) => {
       if (!this.subs[k]) return;
       if (k === 'remote' && this.o.noWakeResend.indexOf(k) >= 0 && this.atSleep &&
@@ -198,6 +255,7 @@ class SimCar {
       else this.resend[k] = t + order[k];
     });
     if (this.subs.speed && this.c.speedKmh > 0) this.next.speed = t + order.speed + this.o.speedEveryMs;
+    ['driver', 'passenger'].forEach((seat) => { if (this.foreAftRunning(t, seat)) this.armInterlock(t + order.interlock, seat); });
   }
 
   repeat(t, key) {
@@ -218,6 +276,7 @@ class SimCar {
     if (changed('remoteStart')) this.sendSignal(t, 'remote');
     if (changed('seatFA') || changed('seatMem1') || changed('seatDR') || changed('seatPS')) this.sendSignal(t, 'seat');
     if (changed('profile')) this.sendSignal(t, 'profile');
+    if (changed('foldDR') || changed('foldPS') || changed('cond')) this.sendSignal(t, 'checkControl');
     if (changed('speedKmh')) {
       this.sendSignal(t, 'speed');                 // the first value at once; the final 0 too
       this.next.speed = this.c.speedKmh > 0 && this.subs.speed ? t + this.o.speedEveryMs : Infinity;
@@ -227,8 +286,8 @@ class SimCar {
   nextAt() {
     const n = this.next;
     const r = this.resend;
-    return Math.min(this.queue.length ? this.queue[0].t : Infinity, n.gear, n.belt, n.door, n.speed,
-      Math.min.apply(null, Object.keys(r).map((k) => r[k])));
+    return Math.min(this.queue.length ? this.queue[0].t : Infinity, n.gear, n.belt, n.door, n.speed, n.interlockDR,
+      n.interlockPS, Math.min.apply(null, Object.keys(r).map((k) => r[k])));
   }
 
   take(t) {
@@ -238,6 +297,10 @@ class SimCar {
       const keys = Object.keys(this.next).filter((k) => this.next[k] <= t);
       if (!keys.length) break;
       const k = keys.reduce((a, b) => (this.next[b] < this.next[a] ? b : a));
+      if (k === INTERLOCK_NEXT.driver || k === INTERLOCK_NEXT.passenger) {
+        this.interlockTick(this.next[k], k === INTERLOCK_NEXT.driver ? 'driver' : 'passenger');
+        continue;
+      }
       this.sendSignal(this.next[k], k);
       this.next[k] += k === 'speed' ? this.o.speedEveryMs : this.o[PERIODIC[k]];
     }
@@ -298,6 +361,7 @@ class SimCar {
     st.motor[axis] = { dir: dir, from: t, until: t + ms, manual: true };
     this.manualMoves = (this.manualMoves || 0) + 1;
     this.countMotors();
+    if (axis === 'SLV') this.armInterlock(t, seat);
   }
 
   driveTo(axis, to, t, seat) {
@@ -331,6 +395,7 @@ class SimCar {
     st.motor[axis] = { dir: dir, from: t + this.o.startMs, until: t + this.o.watchdogMs };
     st.base[axis] = this.posOf(axis, t, seat);
     this.countMotors();
+    if (axis === 'SLV') this.armInterlock(t, seat);
   }
 
   // The most motors running at once so far (each motor's run is [from, until)).

@@ -3,17 +3,19 @@
 // Node 8 compatible.
 //
 // The car part of the core's state: { cond, gear, gearAt, speedKmh, speedAt, brake, beltDR, beltPS, beltRL, beltRR,
-// occPS, doorDR, doorPS, remoteStart, seatDR, seatPS, seatMemDR, profile } (null while unheard; times are the
-// monotonic ms they were heard at). The byte layouts and values of each signal: docs/automations-protocol.md,
-// "What the core subscribes to".
+// occPS, doorDR, doorPS, remoteStart, seatDR, seatPS, seatMemDR, profile, posDR, posPS, posDRAt, posPSAt, foldDR,
+// foldPS, foldDRGoneAt, foldPSGoneAt } (null while unheard; times are the monotonic ms they were heard at). The byte
+// layouts and values of each signal: docs/automations-protocol.md, "What the core subscribes to".
 //
 //   onEvent(car, ev, now) -> edges     decodes one helper event into the car part and returns its edges:
 //                                      switched-off, switched-on (remote), buckled (late) / unbuckled, door-opened,
 //                                      seat-switch-pressed, seat-memory-pressed; a value first heard is no edge
 //   standing, staleAt                  whether the car stands now, and when that reading goes stale
 //   doorShut, switchedOn, rearLeftBuckled, rearRightBuckled, passengerUnbuckled, passengerBuckled,
-//   passengerOccupied, seatHeld, memoryPressed, knownProfile
+//   passengerOccupied, seatHeld, memoryPressed, knownProfile, folded
 //                                      the levels the state machine checks, each from the values heard now
+//   moduleBusy, moduleIdleAt           whether the seat module moves a seat by itself now (its backrest folded, or
+//                                      its own fore-aft position changed within MODULE_QUIET_MS), and from when not
 //   switchText(bytes)                  readable text of a seat switch payload, for the decision log
 'use strict';
 
@@ -33,15 +35,34 @@ const REMOTE_START_ACTIVE = 2;
 // A driver's belt 0 -> unknown -> 1 counts as a buckle within this long of the last 0 (visit 8's R: the belts
 // went silent 18 s, came back all 3, then the driver 1)
 const LATE_BUCKLE_MS = 30000;
+// The seat module sends its own position about once a second while it moves a seat: a seat counts as still once
+// its fore-aft byte has not changed, and its backrest has not been folded, for this long. After a raise the car drops
+// the fold message up to 1.6 s before the module's first position event (visit 2), so the fold's going away starts
+// the same wait.
+const MODULE_QUIET_MS = 2000;
+// Check Control IDs (0xb51b 0x801c): a front backrest not locked (folded)
+const CC_FOLD_DR = 0x0117;
+const CC_FOLD_PS = 0x0118;
 
 // beltDRZeroAt: when the driver's belt was last heard 0 with only unknown values since, else null.
+// posDR / posPS: the seat module's own fore-aft byte; posDRAt / posPSAt: when it last changed (not when first heard).
+// foldDR / foldPS: that front backrest heard folded; foldDRGoneAt / foldPSGoneAt: when the fold was last heard gone.
 function init() {
   return { cond: null, gear: null, gearAt: null, speedKmh: null, speedAt: null, brake: null, beltDR: null, beltPS: null,
     beltRL: null, beltRR: null, occPS: null, doorDR: null, doorPS: null, remoteStart: null, seatDR: null, seatPS: null,
-    seatMemDR: null, beltDRZeroAt: null, profile: null };
+    seatMemDR: null, beltDRZeroAt: null, profile: null, posDR: null, posPS: null, posDRAt: null, posPSAt: null,
+    foldDR: null, foldPS: null, foldDRGoneAt: null, foldPSGoneAt: null };
 }
 
 function isOn(cond) { return cond === COND.READY || cond === COND.DRIVING; }
+
+// Both backrests as not folded from now; one that was heard folded counts as having gone away now.
+function forgetFolds(car, now) {
+  if (car.foldDR === true) car.foldDRGoneAt = now;
+  if (car.foldPS === true) car.foldPSGoneAt = now;
+  if (car.foldDR !== null) car.foldDR = false;
+  if (car.foldPS !== null) car.foldPS = false;
+}
 
 // The belts message's CRC over bytes 1-6 (workspace car-docs/vehicle-signals.md, from our own probe).
 function crc3530(b) {
@@ -63,6 +84,9 @@ function onEvent(car, ev, now) {
       edges.push({ type: 'switched-off' });
     }
     if (prev !== null && !isOn(prev) && isOn(car.cond)) edges.push({ type: 'switched-on', remote: car.remoteStart === true });
+    // the car stops updating the Check Control list once off: a fold heard before cannot be seen going away, so it
+    // is forgotten now, as if it went away (only the module's own positions count while off)
+    if (!isOn(car.cond)) forgetFolds(car, now);
   } else if (ev.key === P.EV.gear && b.length >= 1) {
     car.gear = b[0];
     car.gearAt = now;
@@ -102,6 +126,19 @@ function onEvent(car, ev, now) {
     car.remoteStart = b[5] === REMOTE_START_ACTIVE;
   } else if (ev.key === P.EV.profile && b.length >= 1) {
     car.profile = b[0];
+  } else if ((ev.key === P.EV.interlock || ev.key === P.EV.interlockPS) && b.length >= 2) {
+    // StatusSeatBackInterlock DR / PS: byte 1 the fore-aft position; only its change counts
+    const sfx = ev.key === P.EV.interlock ? 'DR' : 'PS';
+    if (car['pos' + sfx] !== null && car['pos' + sfx] !== b[1]) car['pos' + sfx + 'At'] = now;
+    car['pos' + sfx] = b[1];
+  } else if (ev.key === P.EV.checkControl && b.length >= 8 && (car.cond === null || isOn(car.cond))) {
+    // MenuCCMessage: the active IDs in bytes 2-3, 4-5, 6-7 (ignored while the car is known off)
+    const ids = [(b[2] << 8) | b[3], (b[4] << 8) | b[5], (b[6] << 8) | b[7]];
+    [['DR', CC_FOLD_DR], ['PS', CC_FOLD_PS]].forEach((x) => {
+      const was = car['fold' + x[0]];
+      car['fold' + x[0]] = ids.indexOf(x[1]) >= 0;
+      if (was === true && !car['fold' + x[0]]) car['fold' + x[0] + 'GoneAt'] = now;
+    });
   } else if ((ev.key === P.EV.seat || ev.key === P.EV.seatPS) && b.length >= 15) {
     // StatusSeatAdjustmentDR (0xb512 0x8017) and statusSeatAdjustmentPS (0xb512 0x8015), same 15-byte layout
     // (workspace car-docs/vehicle-signals.md, visit 8): any non-zero byte 0-3 or 9 is held (whatever its value);
@@ -172,6 +209,25 @@ function memoryPressed(car) { return car.seatMemDR === 1 || car.seatMemDR === 2;
 // value, a non-integer or null while unheard is not known).
 function knownProfile(v) { return typeof v === 'number' && v % 1 === 0 && ((v >= 0 && v <= 6) || v === 10); }
 
+// A seat's front backrest heard folded now (driver by default, or 'passenger'); unheard is not folded.
+function folded(car, seat) { return (seat === 'passenger' ? car.foldPS : car.foldDR) === true; }
+
+// From when the seat module no longer moves a seat by itself, as heard: Infinity while its backrest is folded,
+// MODULE_QUIET_MS after its fore-aft byte last changed or its fold last went away (the later), or null when neither
+// was heard (unheard counts as not moving).
+function moduleIdleAt(car, seat) {
+  const sfx = seat === 'passenger' ? 'PS' : 'DR';
+  if (car['fold' + sfx] === true) return Infinity;
+  const times = [car['pos' + sfx + 'At'], car['fold' + sfx + 'GoneAt']].filter((t) => t !== null);
+  return times.length ? Math.max.apply(null, times) + MODULE_QUIET_MS : null;
+}
+
+// The seat module moves that seat by itself now, as heard.
+function moduleBusy(car, seat, now) {
+  const at = moduleIdleAt(car, seat);
+  return at !== null && now < at;
+}
+
 // What the seat switch payload holds as human text, comma-separated in byte order; bytes 10-14 are ignored.
 // Known values get their name; any other non-zero value in bytes 0-3/9 is "byte N = xx", and a non-zero byte 4-8
 // is "byte N = xx (unknown)".
@@ -200,5 +256,5 @@ function switchText(bytes) {
 module.exports = { init: init, onEvent: onEvent, standing: standing, staleAt: staleAt, doorShut: doorShut, switchedOn: switchedOn,
   rearLeftBuckled: rearLeftBuckled, rearRightBuckled: rearRightBuckled, passengerUnbuckled: passengerUnbuckled,
   passengerBuckled: passengerBuckled, passengerOccupied: passengerOccupied,
-  seatHeld: seatHeld, memoryPressed: memoryPressed, knownProfile: knownProfile, switchText: switchText,
-  COND: COND, GEAR_P: GEAR_P };
+  seatHeld: seatHeld, memoryPressed: memoryPressed, knownProfile: knownProfile, folded: folded,
+  moduleIdleAt: moduleIdleAt, moduleBusy: moduleBusy, switchText: switchText, COND: COND, GEAR_P: GEAR_P };

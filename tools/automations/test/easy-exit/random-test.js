@@ -9,8 +9,9 @@
 // the script and the core's last log lines; the same seed replays it. Also the rear-left/rear-right belts and the
 // rear passenger block setting of each seat, the belt memories that clear only at a switch-on after the car was off, stops
 // arriving while a failed move is still ending, seat switch signal and passenger rules, driver profile changes
-// (0x100b 0x8004: the known numbers 0-6 and 10, and 14 and 15), and front backrest folds during either seat's exit
-// (the seat driving forward by itself).
+// (0x100b 0x8004: the known numbers 0-6 and 10, and 14 and 15), front backrest folds during either seat's exit
+// (the seat driving forward by itself), and folds while Out with a buckle during the seat module's drive back (its own
+// position events 0xb512 0x800a / 0x8007, and the fold's Check Control ID in 0xb51b 0x801c while the car is on).
 //
 //   node test/easy-exit/random-test.js [runs] [first seed]       defaults: 2000 runs, seed 1: the gate before a PR
 //   node test/easy-exit/random-test.js --quick [runs] [first]    200 runs: coverage reported, not asserted
@@ -325,6 +326,59 @@ const INVARIANTS = [
         if (lost || (seat === 'driver' && b.profileDrop)) return;
         assert.ok(a.failures <= b.failures, seat + ': the exit met by a fold at ' + hit.t + ' counted as failed (' + a.failures + ')');
         assert.ok(a.sitting, seat + ': the exit met by a fold at ' + hit.t + ' ended without its sitting position (' + a.phase + ')');
+      });
+    },
+  },
+  {
+    // the seat module moving a seat by itself, as heard in the raw lines since the last head-unit sleep or helper
+    // start (the seat's own fore-aft byte of 0xb512 0x800a / 0x8007 changing, or its backrest's Check Control ID
+    // 0117 / 0118 in 0xb51b 0x801c): a return of that seat (not a retry, nor the waiting rearward rest) starts only
+    // with its backrest not heard folded and 2 s after the byte last changed and the fold last went away; no motor job
+    // goes to a seat while its fold is heard; a return event waits at most 20 s for the module.
+    name: 'a return waits for the seat module, a heard fold stops every move, and the wait ends within 20 s',
+    step(run, input, before, r) {
+      const now = run.h.t;
+      if (run.wakes !== run.modWallShift || input.kind === 'helper') {
+        run.modWallShift = run.wakes;
+        run.mod = { driver: { pos: null, quietFrom: null, fold: false }, passenger: { pos: null, quietFrom: null, fold: false } };
+      }
+      const msg = input.kind === 'line' ? P.parseLine(input.line) : null;
+      if (msg && msg.type === 'ev' && (msg.key === P.EV.interlock || msg.key === P.EV.interlockPS)) {
+        const b = P.bytes(msg.hex);
+        const m = run.mod[msg.key === P.EV.interlock ? 'driver' : 'passenger'];
+        if (b.length >= 2) {
+          if (m.pos !== null && m.pos !== b[1]) m.quietFrom = now;
+          m.pos = b[1];
+        }
+      }
+      if (msg && msg.type === 'ev' && msg.key === P.EV.checkControl) {
+        const b = P.bytes(msg.hex);
+        if (b.length >= 8) {
+          const ids = [P.hexOf(b.slice(2, 4)), P.hexOf(b.slice(4, 6)), P.hexOf(b.slice(6, 8))];
+          [['driver', '0117'], ['passenger', '0118']].forEach((x) => {
+            const m = run.mod[x[0]];
+            const now2 = ids.indexOf(x[1]) >= 0;
+            if (m.fold && !now2) m.quietFrom = now;
+            m.fold = now2;
+          });
+        }
+      }
+      SEATS.forEach((seat) => {
+        const b = seatState(before, seat), a = seatState(r.state, seat);
+        const m = run.mod[seat];
+        if (a.moving === 'return' && b.moving !== 'return' && !b.resume) {
+          assert.ok(!m.fold, seat + ': a return started with its backrest heard folded');
+          assert.ok(m.quietFrom === null || now - m.quietFrom >= 2000, seat + ': a return started ' + (now - m.quietFrom) +
+            ' ms after the seat module last moved it by itself');
+          if (r.out.log.some((l) => /the seat module has stopped moving the seat: return/.test(l))) run.moduleReturns++;
+        }
+        if (!b.moduleWait && a.moduleWait) run.moduleWaits++;
+        if (a.moduleWait) assert.ok(now - a.moduleWait.since <= 20000, seat + ': a return event waited ' + (now - a.moduleWait.since) + ' ms');
+        if (b.motion && !b.motion.aborted && a.motion && a.motion.aborted && m.fold) run.foldHeardStops++;
+      });
+      r.out.helper.forEach((line) => {
+        const job = motorJobOf(line);
+        if (job && job.dir !== 0) assert.ok(!run.mod[job.seat].fold, 'a ' + job.seat + ' motor job while its backrest is heard folded: ' + line);
       });
     },
   },
@@ -661,7 +715,8 @@ const INVARIANTS = [
   {
     // the published detail 'buckle again' on status 'out' is shown exactly while that seat's
     // conditions all hold: Out with no other detail (not off/master-off/comfort/fault, no door wait, rear-passenger
-    // block, waiting rearward rest or the driver's out position check), its own belt heard as exactly 1, its own
+    // block, waiting rearward rest, return event waiting for the seat module or the driver's out position check), its
+    // own belt heard as exactly 1, its own
     // door heard shut, standing; the driver's also with the car on (a remote start does not hide it), the
     // passenger's with no car-on condition.
     name: 'buckle again exactly when its conditions hold',
@@ -676,8 +731,8 @@ const INVARIANTS = [
         const door = seat === 'driver' ? car.doorDR : car.doorPS;
         const carOn = seat === 'driver' ? (car.cond === READY || car.cond === DRIVING) : true;
         const checking = seat === 'driver' && !!r.state.outCheck;   // plain Out until the out position read answers
-        const expected = st.status === 'out' && d.phase === 'out' && !d.doorWait && !d.blocked && !d.resume &&
-          !checking && belt === 1 && door === 'shut' && carOn && standing;
+        const expected = st.status === 'out' && d.phase === 'out' && !d.doorWait && !d.moduleWait && !d.blocked &&
+          !d.resume && !checking && belt === 1 && door === 'shut' && carOn && standing;
         assert.strictEqual(st.detail === 'buckle again', expected, seat + ' at ' + now + ': status ' + st.status +
           (st.detail ? ': ' + st.detail : '') + ', phase ' + d.phase + ', belt ' + belt + ', door ' + door +
           ', cond ' + car.cond + ', remote ' + car.remoteStart + ', standing ' + standing + ', automatic ' +
@@ -818,6 +873,26 @@ function motorJobOf(line) {
 
 // One run's car and script.
 
+// A seat's front backrest folded at t: its Check Control ID at once (the simulated car sends it only while the car
+// is on), the module's forward drive 1.2 s later (~360 counts, ~8 s; recorded in folds), raised `back` ms after
+// that drive ended (the ID gone) and the drive back exactly 0.6 s after the raise, so that the module's first
+// position event comes 2.2 s after the fold and 1.6 s after the raise, as on the car (visit 2). onRaise(raisedAt) is
+// called when the raise is scheduled.
+function foldAt(h, t, seat, back, folds, onRaise) {
+  const field = seat === 'passenger' ? 'foldPS' : 'foldDR';
+  const fold = (v) => { const p = {}; p[field] = v; return p; };
+  h.at(t, (hh) => hh.car.set(fold(true), hh.t));
+  h.at(t + 1200, (hh) => {
+    const from = hh.car.seatAt(hh.t, seat).SLV;
+    const end = hh.car.driveTo('SLV', from + 360, hh.t, seat);
+    folds.push({ seat: seat, t: hh.t, end: end });
+    const raisedAt = Math.ceil(end) + back;
+    hh.at(raisedAt, (h2) => h2.car.set(fold(false), h2.t));
+    hh.at(raisedAt + 600, (h2) => h2.car.driveTo('SLV', from, h2.t, seat));
+    if (onRaise) onRaise(raisedAt);
+  });
+}
+
 // A Fixed exit position near the simulated seat's start (sim-car.js DEFAULTS.seat).
 function fixedPosition(all, between) {
   const p = { SLV: 33000 + Math.round(between(-250, 60)), SHV: 32700 + Math.round(between(-300, 300)) };
@@ -873,7 +948,8 @@ function makeRun(seed) {
       'brake', 'belt', 'belt', 'psBelt', 'psBelt', 'psBelt', 'psBelt', 'psBelt', 'psBeltBurst', 'psBeltBurst', 'occPS',
       'door', 'door', 'doorPS', 'psSetting', 'psSetting',
       'remote', 'standby', 'quiet', 'sleep', 'wakeOff', 'settings', 'rear', 'rearRR', 'offRear',
-      'rearMemory', 'rearRRMemory', 'seatSwitch', 'seatSignal', 'seatSignal', 'psSeatSwitch', 'fold', 'foldExit', 'foldExit', 'failing', 'rearReturn', 'master', 'comfort',
+      'rearMemory', 'rearRRMemory', 'seatSwitch', 'seatSignal', 'seatSignal', 'psSeatSwitch', 'fold', 'foldExit', 'foldExit',
+      'foldReturn', 'foldReturn', 'failing', 'rearReturn', 'master', 'comfort',
       'failStop', 'failStop', 'doorIn', 'doorIn', 'beltGap', 'beltGap', 'profile', 'profile', 'profileRecall', 'profileRecall']);
     let ev = null;
     if (kind === 'switchOff') ev = [[0, { cond: ENDING }], [240, { cond: RESIDING }]];
@@ -1033,12 +1109,7 @@ function makeRun(seed) {
       // raised (workspace car-docs/vehicle-signals.md)
       const back = Math.round(between(2000, 10000));
       script.push({ t: at, what: 'fold, raised ' + back + ' ms after the forward move' });
-      h.at(at, (hh) => {
-        const from = hh.car.seatAt(hh.t).SLV;
-        const end = hh.car.driveTo('SLV', from + 360, hh.t);
-        folds.push({ seat: 'driver', t: hh.t, end: end });
-        hh.at(Math.ceil(end) + back, (h2) => h2.car.driveTo('SLV', from, h2.t));
-      });
+      foldAt(h, at, 'driver', back, folds);
       t += 30000;
       continue;
     } else if (kind === 'foldExit') {
@@ -1049,13 +1120,23 @@ function makeRun(seed) {
       const back = Math.round(between(2000, 10000));
       ev = seat === 'driver' ? [[0, { cond: ENDING }], [240, { cond: RESIDING }]] : [[0, { beltPS: 1 }], [300, { beltPS: 0 }]];
       script.push({ t: at + fold, what: seat + ' fold, raised ' + back + ' ms after the forward move' });
-      h.at(at + fold, (hh) => {
-        const from = hh.car.seatAt(hh.t, seat).SLV;
-        const end = hh.car.driveTo('SLV', from + 360, hh.t, seat);
-        folds.push({ seat: seat, t: hh.t, end: end });
-        hh.at(Math.ceil(end) + back, (h2) => h2.car.driveTo('SLV', from, h2.t, seat));
-      });
+      foldAt(h, at + fold, seat, back, folds);
       t += 20000;
+    } else if (kind === 'foldReturn') {
+      // while a seat may be Out, someone folds its backrest to get in behind it and raises it again, and that seat's
+      // person buckles in (door shut) at some moment from before the raise to after the module's drive back
+      const seat = pick(SEATS);
+      const back = Math.round(between(1000, 6000));
+      const buckle = Math.round(between(-1500, 12000));   // from the raise
+      script.push({ t: at, what: seat + ' fold, raised ' + back + ' ms after the forward move, buckled ' + buckle +
+        ' ms after the raise' });
+      const belt = seat === 'driver' ? 'beltDR' : 'beltPS';
+      const door = seat === 'driver' ? 'doorDR' : 'doorPS';
+      const unb = {}; unb[belt] = 0; unb[door] = 0;
+      const buc = {}; buc[belt] = 1;
+      h.at(at, (hh) => hh.car.set(unb, hh.t));
+      foldAt(h, at, seat, back, folds, (raisedAt) => h.at(Math.max(at + 100, raisedAt + buckle), (hh) => hh.car.set(buc, hh.t)));
+      t += 30000;
     } else if (kind === 'failing') {
       // the seat module stops answering for a while (tries again, Fault after three)
       const ms = Math.round(between(2000, 40000));
@@ -1113,6 +1194,7 @@ function makeRun(seed) {
     faults: 0, silent: silent,
     notStandingSince: null, disabledSince: { driver: null, passenger: null }, disabledMoves: 0,
     stopHeard: { driver: null, passenger: null }, failingStops: 0, folds: folds, foldHit: { driver: null, passenger: null }, foldStops: 0,
+    modWallShift: -1, mod: null, moduleWaits: 0, moduleReturns: 0, foldHeardStops: 0,
     stopsOnPurpose: [], rearMemory: { driver: false, passenger: false }, rearCond: null, rearWallShift: 0,
     seatHeld: { driver: null, passenger: null }, seatMemDR: null, seatWallShift: 0,
     seatPressed: { driver: false, passenger: false }, seatPressAt: { driver: null, passenger: null }, seatPresses: 0,
@@ -1180,7 +1262,7 @@ const CHUNK = 10;   // seeds handed to a worker at a time
 const COUNTERS = ['exits', 'returns', 'rearStops', 'blocked', 'faults', 'rearReturns', 'disabledMoves', 'failingStops',
   'rearMemoryBlocks', 'seatPresses', 'bothMoving', 'waitingExits', 'buckleDuringExit', 'unbuckleDuringReturn', 'psExits',
   'psReturns', 'psUnknownBelts', 'quickStoppingBelts', 'doorWaits', 'doorReturns', 'lateBuckles', 'buckleAgainDR',
-  'buckleAgainPS', 'profileDrops', 'unknownProfilesOut', 'foldStops'];
+  'buckleAgainPS', 'profileDrops', 'unknownProfilesOut', 'foldStops', 'moduleWaits', 'moduleReturns', 'foldHeardStops'];
 
 function zero() { const t = {}; COUNTERS.forEach((k) => { t[k] = 0; }); return t; }
 function add(t, more) { COUNTERS.forEach((k) => { t[k] += more[k]; }); return t; }
@@ -1193,7 +1275,8 @@ function tally(t, run) {
   t.blocked += run.h.logs.filter((l) => /rear-(left|right) belt .*: blocked/.test(l)).length;
   ['faults', 'rearReturns', 'disabledMoves', 'failingStops', 'seatPresses', 'bothMoving', 'waitingExits', 'buckleDuringExit',
     'unbuckleDuringReturn', 'psExits', 'psReturns', 'psUnknownBelts', 'quickStoppingBelts', 'doorWaits', 'doorReturns',
-    'lateBuckles', 'buckleAgainDR', 'buckleAgainPS', 'profileDrops', 'unknownProfilesOut', 'foldStops'].forEach((k) => { t[k] += run[k]; });
+    'lateBuckles', 'buckleAgainDR', 'buckleAgainPS', 'profileDrops', 'unknownProfilesOut', 'foldStops', 'moduleWaits',
+    'moduleReturns', 'foldHeardStops'].forEach((k) => { t[k] += run[k]; });
 }
 
 // The runs must reach the cases that matter, or they prove little: what falls short of that, for this many runs.
@@ -1223,6 +1306,9 @@ function coverage(t, runs) {
     [t.profileDrops > runs / 50 && t.unknownProfilesOut > runs / 200, 'too few driver profile changes while Out: ' +
       t.profileDrops + ' known, ' + t.unknownProfilesOut + ' not known'],
     [t.foldStops > runs / 100, 'too few exits met by a fold: ' + t.foldStops],
+    [t.moduleWaits > runs / 50 && t.moduleReturns > runs / 100, 'too few returns waiting for the seat module: ' +
+      t.moduleWaits + ' waited, ' + t.moduleReturns + ' returned after it'],
+    [t.foldHeardStops > runs / 200, 'too few moves stopped by a heard fold: ' + t.foldHeardStops],
   ].filter((c) => !c[0]).map((c) => c[1]);
 }
 
@@ -1238,7 +1324,9 @@ function summary(t, runs, first) {
     t.doorWaits + ' door-open triggers (' + t.doorReturns + ' returned at the door), ' + t.lateBuckles +
     ' buckles through unknown, ' + t.buckleAgainDR + ' driver and ' + t.buckleAgainPS +
     ' passenger buckle-again hint steps, ' + t.profileDrops + ' profile changes while Out (' + t.unknownProfilesOut +
-    ' not known), ' + t.foldStops + ' exits met by a fold, ' + t.faults + ' faults';
+    ' not known), ' + t.foldStops + ' exits met by a fold, ' + t.moduleWaits + ' return events waiting for the seat ' +
+    'module (' + t.moduleReturns + ' returned after it), ' + t.foldHeardStops + ' moves stopped by a heard fold, ' +
+    t.faults + ' faults';
 }
 
 // The test hook: AUTOMATIONS_RANDOM_FAIL_SEEDS=7,12,crash:9
