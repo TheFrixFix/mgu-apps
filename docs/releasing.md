@@ -60,7 +60,7 @@ Write the decision in the PR ("`requires` stays at service 0.3.0, because ...").
 
 - **Summary:** "Not yet tested on a car." if so; then a tree of the changed files with a short comment each (`component.json # version 0.3.3 -> 0.3.4`), and what changes for the driver, coming from the versions on `main`.
   Say what happens to `requires` and to the parts not released.
-- **Evidence:** a table of the suites (service, core, random drives, app), with their counts on the car's Node 8.16.2 (each suite in its own container, `tools/automations/test/node8.sh`); the Mac's Node only if it was run.
+- **Evidence:** a table of the suites (service, core, random drives, app), with their counts on the car's Node 8.16.2 (`node scripts/test-all.js`: each suite in its own container); the Mac's Node only if it was run.
   Add `scripts/bump.js --check` and, for the app, `node tools/build.js`'s output name.
   Then **Not run:** what wasn't checked and why (for example the Store install simulation when no installed file changed).
 - **Merge Danger:** **Door** (one-way or two-way: can a later version undo it through the Store, and does it save anything new?) and **Blast Radius** (what goes wrong at worst), and that merging offers the update in the car's Store right away.

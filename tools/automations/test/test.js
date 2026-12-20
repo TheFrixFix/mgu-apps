@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Automations backend tests: the real automations.js against test/fake-helper.js and a fake /proc tree.
-// Plain node, no dependencies; runs on the Mac's node and on the car's Node 8.16.2 (test/node8.sh).
+// Plain node, no dependencies; runs on the Mac's node and on the car's Node 8.16.2 (scripts/test-all.js).
 'use strict';
 
 const assert = require('assert');
