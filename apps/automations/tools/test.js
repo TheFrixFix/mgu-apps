@@ -682,6 +682,7 @@ async function main() {
     await startScenarios();
     await realTimingCheck();
     await renderChecks();
+    await previewChecks();
     console.log(`\nPASSED: ${passed} passed (node ${process.version})`);
     Module._load = load;
     realExit(0);
@@ -711,7 +712,122 @@ async function renderChecks() {
     const html = render.pageHtml(pages[0], {});
     assert(html.indexOf('@font-face') < 0, 'no font is named without --fonts');
     assert(html.indexOf('Roller controls volume') > 0 && /class="row checkbox focus"/.test(html), 'first stop focused');
-    ok('render.js: each page\'s visible rows as the app writes them for a state, in application.xml order; no font without --fonts');
+    assert(html.indexOf('class="list"') < 0 && /class="row checkbox focus" style="top:90px/.test(html), 'no scrolling list without scroll');
+    const scrolled = render.pageHtml(pages[0], { scroll: true });
+    const list = scrolled.slice(scrolled.indexOf('<div class="list">'), scrolled.indexOf('</body>'));
+    assert(/class="row checkbox focus" style="top:0px/.test(list) && (list.match(/class="row /g) || []).length === pages[0].rows.length,
+        'with scroll, every row in the list, placed from its top');
+    ok('render.js: each page\'s visible rows as the app writes them for a state, in application.xml order; no font without --fonts; the scrolling list');
+}
+
+/* tools/preview.js: one session driven through its HTTP endpoints, as the browser drives it */
+async function previewChecks() {
+    const http = require('http');
+    const preview = require('./preview.js');
+    const p = await preview.start(['--port', '0']);
+    const port = p.server.address().port;
+    const req = (method, url, body) => new Promise((resolve, reject) => {
+        const data = body === undefined ? '' : JSON.stringify(body);
+        const r = http.request({ host: '127.0.0.1', port, method, path: url, agent: false,
+            headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } }, (res) => {
+            let text = '';
+            res.setEncoding('utf8');
+            res.on('data', (d) => { text += d; });
+            res.on('end', () => resolve({ status: res.statusCode, text }));
+        });
+        r.on('error', reject);
+        r.end(data);
+    });
+    const MAIN = 'ST_OnlineApps_Automations';
+    const EE = 'ST_OnlineApps_AutomationsEasyExit';
+    const shown = (v) => v.events.map((e) => `${e.state === EE ? 'ee' : 'main'} ${e.visible}`);
+    const row = (v, name) => v.rows.filter((r) => r.name === name)[0];
+    try {
+        const home = await req('GET', '/');
+        assert.strictEqual(home.status, 200);
+        assert(home.text.indexOf('Roller controls volume') > 0 && home.text.indexOf('<iframe') > 0, 'the page and its frame');
+        const session = p.preview.id;
+        const sdk = p.preview.session.sdk;
+        const post = async (url, body) => {
+            const r = await req('POST', url, Object.assign({ session }, body));
+            assert.strictEqual(r.status, 200, `${url}: ${r.text}`);
+            return JSON.parse(r.text);
+        };
+        const visCalls = () => sdk.calls.filter((c) => /Active|Inactive|HmiVisible/.test(c));
+        assert.deepStrictEqual(visCalls(), ['registerActive', 'registerHmiVisible'], 'the main page shown at the start');
+
+        let v = await post('/press', { name: 'autoEasyExit' });
+        assert.strictEqual(v.page.title, 'Easy exit');
+        assert.strictEqual(v.page.depth, 2);
+        assert.deepStrictEqual(shown(v), ['main true', 'main false', 'ee true']);
+        assert.deepStrictEqual(visCalls(), ['registerActive', 'registerHmiVisible', 'unregisterHmiVisible', 'registerInactive',
+            'registerActive', 'registerHmiVisible'], 'the app heard the main page left and the easy exit page shown');
+        assert.strictEqual(v.focus, 'autoEeOn', 'a new page focuses its first stop');
+        assert(/class="row checkbox focus"/.test(v.html) && v.html.indexOf('Driver seat') > 0, 'the easy exit page as render.js draws it');
+        assert.strictEqual(p.preview.session.backend.received.filter((l) => /"cmd":"get"/.test(l)).length, 2, 'a get each time a page shows');
+
+        assert(!row(v, 'autoEeMoveBack').enabled, 'Seat moves back greyed in Fixed');
+        v = await post('/pick', { name: 'autoEeMode', row: 1 });
+        assert.strictEqual(v.state.easyExit.exitMode, 'automatic');
+        assert.strictEqual(row(v, 'autoEeMode').value, 'Automatic', 'the pick stays after the backend\'s push');
+        assert(row(v, 'autoEeMoveBack').enabled, 'Seat moves back usable in Automatic');
+        assert.strictEqual(v.focus, 'autoEeMode');
+
+        v = await post('/patch', { feature: 'easyExit', patch: { status: 'blocked', detail: 'rear passenger' } });
+        assert.strictEqual(row(v, 'autoEeStatus').text, 'Blocked: rear passenger', 'a backend change shows on the open page');
+
+        v = await post('/back');
+        assert.strictEqual(v.page.title, 'Automations');
+        assert.strictEqual(v.page.depth, 1);
+        assert.deepStrictEqual(shown(v).slice(3), ['ee false', 'main true']);
+        assert.strictEqual(v.focus, 'autoEasyExit', 'back on the row that opened the page');
+        v = await post('/back');
+        assert(/no parent/.test(v.ignored), 'the main page has no parent');
+
+        v = await post('/press', { name: 'autoRoller' });
+        assert.strictEqual(v.state.rollerRemap.enabled, false);
+        assert.strictEqual(row(v, 'autoRoller').checked, false, 'a checkbox toggles');
+        await pastDedupe();
+        v = await post('/press', { name: 'autoRoller' });
+        assert.strictEqual(row(v, 'autoRoller').checked, true);
+        v = await post('/pick', { name: 'autoRollerAccel', row: 1 });
+        assert.strictEqual(v.state.rollerRemap.acceleration, 'low');
+        assert.strictEqual(row(v, 'autoRollerAccel').value, 'Low');
+        v = await post('/patch', { patch: { status: 'no-hook' } });
+        assert.strictEqual(row(v, 'autoRollerStatus').text, 'Needs a head-unit restart', 'a roller patch (no feature) shows');
+
+        v = await post('/key', { key: 'up' });
+        assert.strictEqual(v.focus, 'autoRoller', 'up skips the status label and the header');
+        v = await post('/key', { key: 'up' });
+        assert.strictEqual(v.focus, 'autoEasyExit');
+        v = await post('/key', { key: 'enter' });
+        assert.strictEqual(v.page.title, 'Easy exit', 'Enter presses the focused row');
+        v = await post('/key', { key: 'esc' });
+        assert.strictEqual(v.page.title, 'Automations', 'Esc goes back');
+        assert.strictEqual(v.focus, 'autoEasyExit', 'back on the row that opened the page');
+        await pastDedupe();
+        v = await post('/key', { key: 'right' });
+        assert.strictEqual(v.page.title, 'Easy exit', 'right opens the focused row\'s page');
+        v = await post('/key', { key: 'esc' });
+        v = await post('/key', { key: 'up' });
+        const on = row(v, v.focus);
+        assert.strictEqual(on.kind, 'checkbox');
+        v = await post('/key', { key: 'right' });
+        assert(/checkbox/.test(v.ignored) && row(v, on.name).checked === on.checked, 'right leaves a checkbox alone');
+        v = await post('/press', { name: 'autoEeOn' });
+        assert(/not on this page/.test(v.ignored));
+
+        const stale = await req('POST', '/back', { session: session - 1 });
+        assert.strictEqual(stale.status, 409, 'an older tab\'s input is refused');
+        await req('GET', '/');
+        assert.strictEqual(p.preview.id, session + 1);
+        assert.strictEqual(p.preview.session.backend.state.rollerRemap.acceleration, 'medium', 'a reload starts from the state again');
+        assert.strictEqual(p.preview.stack.length, 1);
+        assert.strictEqual((await req('POST', '/back', { session })).status, 409, 'the first tab is stale after a reload');
+    } finally {
+        await preview.close(p);
+    }
+    ok('preview.js: a page opened and left with the HMI\'s visible events, picks kept after the push, a checkbox, backend patches, keys, and a reload starting afresh');
 }
 
 const realExit = process.exit.bind(process);

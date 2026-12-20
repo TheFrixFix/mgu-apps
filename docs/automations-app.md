@@ -35,6 +35,7 @@ The work is done by the backend tool `automations` (`tools/automations/`), reach
 | `tools/test.js` | the bench test |
 | `tools/make_icon.js` | writes the 140×140 entry icon |
 | `tools/render.js` | draws each page as the car's screen shows it (below) |
+| `tools/preview.js` | serves the running app in a browser, drawn by `render.js`, to click through (below) |
 
 ## Drawing the pages like the car
 
@@ -58,6 +59,29 @@ node apps/automations/tools/render.js --png --tall --state state.json          #
 - A published image says what it is in its caption or alt text, for example "Rendered from the app's UI description, not a photo of the car".
 - The README's `apps/automations/docs/preview.png` is the main page in the default state with the head unit's fonts: `node apps/automations/tools/render.js --png --fonts <dir> --out <tmp>`, then copy `<tmp>/page1.png` over it.
   The clock is fixed, so the same app and fonts give the same file.
+
+### Clicking through it in a browser
+
+`tools/preview.js` keeps the same app and fake backend running and serves the page shown on `localhost`, drawn by `render.js`, so pressing a row, opening a page, going back or a status change can be tried at the desk.
+
+```sh
+node apps/automations/tools/preview.js                         # http://127.0.0.1:8740/, the protocol doc's example state
+node apps/automations/tools/preview.js --fonts <dir> --state state.json --port 8741
+```
+
+- It listens on `127.0.0.1` only, prints its URL and opens nothing; Ctrl-C stops it.
+  `--state` and `--fonts` are `render.js`'s.
+- Click a row to press it, and the chevron (or the strip it sits in, left of the list) to go back; the up and down arrows move the focus over the enabled rows, Enter presses, the right arrow opens what the focused row opens (its page, or a drop-down's list) but leaves a checkbox alone, as the controller pushed right does, and Esc or the left arrow goes back.
+  A drop-down opens a plain list of its items, not drawn like the car.
+- The rows scroll below the title line, as on the car: the focus moved by a key stays in view, and a drag with the mouse (or the wheel) scrolls the list without pressing a row.
+  Each page keeps its scroll while it is open and when Back returns to it.
+- Each load of the page starts the app afresh from `--state`, on the main page: a reload is the reset, and a tab left open from before says it is stale.
+- Below the screen, a backend change (`{"feature": "easyExit", "patch": {...}}`, or `{"patch": {...}}` for `rollerRemap`) is pushed as the backend would push it; its buttons fill in examples, such as easy exit blocked or the roller's `no-hook`.
+  The backend's state is shown beside it.
+- The preview keeps its own page stack and tells the app each page shown or left (the states' `visible` event), as the HMI does, since Back never reaches the app.
+- A press is taken once per 400 ms, as on the car, so a quick double click is one press.
+- Not drawn: the car's scroll bar and its momentum, the controller's own focus rules, and anything `render.js` doesn't draw.
+- In the research workspace, `scripts/preview.sh [<branch or worktree>]` runs it from any checkout, with the head unit's fonts, and opens the browser.
 
 ## What the page shows
 

@@ -18,9 +18,11 @@
  * --tall   draws the whole list in one image instead of the screen's 720 px
  * --focus  the component name to draw focused; default the first row the controller stops on
  *
- * Parts: parseLayout (application.xml), capture (runs the app), pageModel
- * and rowOf (rows per page), pageHeight and pageHtml (one page as HTML),
- * main, arg and pathToUrl (the CLI).
+ * Parts: parseLayout (application.xml), capture (runs the app once; built
+ * from startSession, settle and stopSession, which tools/preview.js keeps
+ * running), pageModel and rowOf (rows per page), pageHeight and pageHtml
+ * (one page as HTML; its fontUrl option maps a font file to the URL the page
+ * loads it from), main, arg and pathToUrl (the CLI).
  * Geometry and colours were measured on the head unit's own HMI in the
  * emulator (stock list pages); a full-width page is assumed to run to the
  * title line's right end.
@@ -67,54 +69,80 @@ function parseLayout(xml) {
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/* Starts src/app.js against the fake SDK and a fake backend holding `state`, and waits until the app has
+ * taken the state: -> { sdk, app, backend }. Until stopSession, the app's socket and log variables point
+ * at a tmpdir and the fake SDK answers the app's requires. */
+async function startSession(state, ui, appDesc) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'auto-render-'));
+    const session = {
+        dir,
+        saved: { sock: process.env.AUTOMATIONS_SOCKET, log: process.env.AUTOMATIONS_LOG },
+        load: Module._load
+    };
+    process.env.AUTOMATIONS_SOCKET = path.join(dir, 'ctl.sock');
+    process.env.AUTOMATIONS_LOG = path.join(dir, 'app.log');
+    try {
+        session.backend = new FakeBackend(process.env.AUTOMATIONS_SOCKET, JSON.parse(JSON.stringify(state)));
+        await session.backend.listen();
+        Object.keys(require.cache).filter((k) => k.indexOf(path.join(HERE, 'src') + path.sep) === 0)
+            .forEach((k) => { delete require.cache[k]; });
+        const sdk = fakeSdk(ui, appDesc, {});
+        session.sdk = sdk;
+        const load = session.load;
+        Module._load = function (request, parent, isMain) {
+            return sdk.modules[request] || load.call(this, request, parent, isMain);
+        };
+        const { AutomationsApp } = require(path.join(HERE, 'src/app.js'));
+        session.app = new AutomationsApp();
+        session.app.start();
+        const end = Date.now() + 5000;
+        while (Date.now() < end && !(session.backend.clients.size && sdk.byName.autoMaster.enabled)) await wait(20);
+        if (!sdk.byName.autoMaster.enabled) throw new Error('render: the app never took the backend state');
+    } catch (e) {
+        await stopSession(session);
+        throw e;
+    }
+    return session;
+}
+
+/* Waits until no component has been written to for 150 ms (the rows settled); fails after `ms`. */
+async function settle(sdk, ms) {
+    const end = Date.now() + (ms || 10000);
+    const writes = () => Object.keys(sdk.byName).reduce((n, k) => n + sdk.byName[k].writes.length, 0);
+    let last = writes();
+    let quietSince = Date.now();
+    while (Date.now() - quietSince < 150) {
+        if (Date.now() > end) throw new Error('render: the app\'s rows never settled');
+        await wait(25);
+        const n = writes();
+        if (n !== last) { last = n; quietSince = Date.now(); }
+    }
+}
+
+/* Stops the app and the backend and puts back what startSession changed. */
+async function stopSession(session) {
+    Module._load = session.load;
+    if (session.app && session.app._client) session.app._client.stop();
+    if (session.backend && session.backend.server) await session.backend.close();
+    const saved = session.saved;
+    process.env.AUTOMATIONS_SOCKET = saved.sock;
+    process.env.AUTOMATIONS_LOG = saved.log;
+    if (saved.sock === undefined) delete process.env.AUTOMATIONS_SOCKET;
+    if (saved.log === undefined) delete process.env.AUTOMATIONS_LOG;
+    fs.readdirSync(session.dir).forEach((f) => fs.unlinkSync(path.join(session.dir, f)));
+    fs.rmdirSync(session.dir);
+}
+
 /* Runs src/app.js against the fake SDK and a fake backend holding `state` until its rows settle,
  * then returns read(sdk), taken while the backend is still connected. */
 async function capture(state, ui, appDesc, read) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'auto-render-'));
-    const saved = { sock: process.env.AUTOMATIONS_SOCKET, log: process.env.AUTOMATIONS_LOG };
-    process.env.AUTOMATIONS_SOCKET = path.join(dir, 'ctl.sock');
-    process.env.AUTOMATIONS_LOG = path.join(dir, 'app.log');
-    const backend = new FakeBackend(process.env.AUTOMATIONS_SOCKET, JSON.parse(JSON.stringify(state)));
-    await backend.listen();
-    Object.keys(require.cache).filter((k) => k.indexOf(path.join(HERE, 'src') + path.sep) === 0)
-        .forEach((k) => { delete require.cache[k]; });
-    const sdk = fakeSdk(ui, appDesc, {});
-    const load = Module._load;
-    Module._load = function (request, parent, isMain) {
-        return sdk.modules[request] || load.call(this, request, parent, isMain);
-    };
-    let app;
-    let result;
+    const session = await startSession(state, ui, appDesc);
     try {
-        const { AutomationsApp } = require(path.join(HERE, 'src/app.js'));
-        app = new AutomationsApp();
-        app.start();
-        const end = Date.now() + 5000;
-        while (Date.now() < end && !(backend.clients.size && sdk.byName.autoMaster.enabled)) await wait(20);
-        if (!sdk.byName.autoMaster.enabled) throw new Error('render: the app never took the backend state');
-        /* settled: no component written to for 150 ms */
-        const writes = () => Object.keys(sdk.byName).reduce((n, k) => n + sdk.byName[k].writes.length, 0);
-        let last = writes();
-        let quietSince = Date.now();
-        while (Date.now() - quietSince < 150) {
-            if (Date.now() > end + 5000) throw new Error('render: the app\'s rows never settled');
-            await wait(25);
-            const n = writes();
-            if (n !== last) { last = n; quietSince = Date.now(); }
-        }
-        result = read(sdk);
+        await settle(session.sdk);
+        return read(session.sdk);
     } finally {
-        Module._load = load;
-        if (app && app._client) app._client.stop();
-        await backend.close();
-        process.env.AUTOMATIONS_SOCKET = saved.sock;
-        process.env.AUTOMATIONS_LOG = saved.log;
-        if (saved.sock === undefined) delete process.env.AUTOMATIONS_SOCKET;
-        if (saved.log === undefined) delete process.env.AUTOMATIONS_LOG;
-        fs.readdirSync(dir).forEach((f) => fs.unlinkSync(path.join(dir, f)));
-        fs.rmdirSync(dir);
+        await stopSession(session);
     }
-    return result;
 }
 
 /* One row as drawn: { name, kind (checkbox|header|label|button|dropdown), text, value, checked, enabled, focusable } */
@@ -164,14 +192,17 @@ function pageHeight(page, tall) {
     return tall ? Math.max(720, LIST_TOP + page.rows.length * ROW_H + 20) : 720;
 }
 
-/* One page as a standalone HTML document, 1920 wide and pageHeight high. */
+/* One page as a standalone HTML document, 1920 wide and pageHeight high. With scroll (not with tall), the rows
+ * sit in a .list below the title line, right of the chevron's strip, that scrolls as the car's list does; without it, the rows past the
+ * screen's foot are cut off. */
 function pageHtml(page, opts) {
     const o = opts || {};
     const right = page.wide ? 1910 : 957;
     const focusName = o.focus || (page.rows.find((r) => r.focusable && r.enabled) || {}).name;
     const fontFaces = o.fonts ? [['RG', 400], ['LG', 300]].map(([n, w]) =>
-        `@font-face{font-family:HMI;font-weight:${w};src:url("${esc(pathToUrl(path.join(o.fonts, `BMWTA${n}.ttf`)))}")}`).join('') : '';
-    let y = LIST_TOP;
+        `@font-face{font-family:HMI;font-weight:${w};src:url("${esc((o.fontUrl || ((f) => pathToUrl(path.join(o.fonts, f))))(`BMWTA${n}.ttf`))}")}`).join('') : '';
+    const scroll = o.scroll && !o.tall;
+    let y = scroll ? 0 : LIST_TOP;
     const rows = page.rows.map((r) => {
         const h = ROW_H;
         const top = y;
@@ -222,14 +253,17 @@ html,body{width:1920px;height:${height}px;background:#000;overflow:hidden;font-f
 .row .box svg{position:absolute;left:-3px;top:-3px;width:44px;height:44px}
 .row.focus{background:linear-gradient(90deg,#3d1c0f,#2e1d18);border-top:4px solid #d85a00;border-bottom:4px solid #d85a00}
 .row.focus::after{display:none}
-</style></head><body>
+${scroll ? `.list{position:absolute;left:110px;top:${LIST_TOP}px;width:1810px;height:${720 - LIST_TOP}px;overflow-y:auto;overflow-x:hidden;scrollbar-width:none}
+.list .row{left:0}
+.list::-webkit-scrollbar{display:none}
+` : ''}</style></head><body>
 <div class="panel"></div>
 ${home}<div class="hline"></div>
 <div class="title">${esc(page.title)}</div><div class="tline"></div>
 ${speaker}${person}
 <div class="clock">${esc(o.clock || '6:22')}<small>pm</small></div>
 ${chevron}
-${rows}
+${scroll ? `<div class="list">\n${rows}\n</div>` : rows}
 </body></html>
 `;
 }
@@ -280,7 +314,7 @@ async function main(argv) {
     return pages;
 }
 
-module.exports = { EXAMPLE_STATE, parseLayout, capture, pageModel, pageHtml };
+module.exports = { EXAMPLE_STATE, parseLayout, startSession, settle, stopSession, capture, pageModel, pageHtml };
 
 if (require.main === module) {
     main(process.argv.slice(2)).catch((e) => { console.error(e.stack || e); process.exit(1); });

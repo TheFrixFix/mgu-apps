@@ -95,7 +95,8 @@ The workspace's bench has two more (its car and its fake helper); its `AGENTS.md
   One check alone starts the app without them: it times the real 400 ms dedupe and checks that the retry is 2 s.
   Neither variable is set on the car.
 - `tools/render.js` draws the pages like the car from the running app (`docs/automations-app.md`, "Drawing the pages like the car"); `tools/test.js` checks its rows.
-  The head unit's fonts it can use are BMW's: never commit them.
+  `tools/preview.js`, beside it, serves the running app in a browser to click through, drawn by `render.js`; `tools/test.js` drives it through its HTTP endpoints.
+  The head unit's fonts they can use are BMW's: never commit them.
 - `docs/preview.png` is `tools/render.js`'s main page (`page1.png`) in its default state, with the head unit's fonts; after a change to the main page's rows or texts, regenerate it as `docs/automations-app.md`, "Drawing the pages like the car", says.
 
 ## Native (`native/automations/`)
