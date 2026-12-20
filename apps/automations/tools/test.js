@@ -681,9 +681,37 @@ async function main() {
     await filelogChecks(process.env.AUTOMATIONS_LOG);
     await startScenarios();
     await realTimingCheck();
+    await renderChecks();
     console.log(`\nPASSED: ${passed} passed (node ${process.version})`);
     Module._load = load;
     realExit(0);
+}
+
+/* tools/render.js: the pages it draws hold the rows the app shows for a state, in application.xml's order */
+async function renderChecks() {
+    const render = require('./render.js');
+    const texts = JSON.parse(fs.readFileSync(path.join(PKG, 'rhmiData/variantGroups/Common/texts/en_GB.json'), 'utf8'));
+    const layout = render.parseLayout(XML);
+    assert.deepStrictEqual(layout.map((p) => [p.id, p.parent, p.components.length]), [['1', null, 8], ['2', '1', 20]]);
+    const pages = await render.capture(render.EXAMPLE_STATE, UI, APPDESC, (sdk) => render.pageModel(layout, UI, sdk, texts));
+    const show = (r) => [r.kind, r.text, r.value, r.checked, r.enabled].filter((v) => v !== undefined).join(' ');
+    assert.strictEqual(pages[0].title, 'Automations');
+    assert.deepStrictEqual(pages[0].rows.map(show), [
+        'checkbox Automations on true true',
+        'button Easy exit true',
+        'header Steering wheel true',
+        'checkbox Roller controls volume true true',
+        'dropdown Volume acceleration Medium true'
+    ]);
+    const ee = pages[1];
+    assert.strictEqual(ee.title, 'Easy exit');
+    assert.strictEqual(ee.rows[0].text, 'Driver seat');
+    assert.strictEqual(ee.rows[1].text, 'Ready', 'the status line as the app writes it');
+    assert(ee.rows.some((r) => r.kind === 'dropdown' && r.text === 'Seat moves back' && !r.enabled), 'Seat moves back greyed in Fixed');
+    const html = render.pageHtml(pages[0], {});
+    assert(html.indexOf('@font-face') < 0, 'no font is named without --fonts');
+    assert(html.indexOf('Roller controls volume') > 0 && /class="row checkbox focus"/.test(html), 'first stop focused');
+    ok('render.js: each page\'s visible rows as the app writes them for a state, in application.xml order; no font without --fonts');
 }
 
 const realExit = process.exit.bind(process);

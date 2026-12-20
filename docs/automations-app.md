@@ -34,6 +34,30 @@ The work is done by the backend tool `automations` (`tools/automations/`), reach
 | `tools/fakes.js` | fake backend socket and fake oap-sdk/RHMI built from the shipped uiDescription |
 | `tools/test.js` | the bench test |
 | `tools/make_icon.js` | writes the 140×140 entry icon |
+| `tools/render.js` | draws each page as the car's screen shows it (below) |
+
+## Drawing the pages like the car
+
+`tools/render.js` makes images of the pages that look like the car's 1920×720 screen, for the README, the Store listing and posts.
+It runs the real `src/app.js` against the fake SDK and a fake backend holding a chosen state, reads back every row the app wrote (texts, ticks, greyed rows, hidden rows) in `application.xml`'s order, and writes one HTML page per RHMI page; `--png` screenshots each with headless Chrome.
+So an image can't drift from the app: a changed row, text or rule shows up in the next render.
+
+```sh
+node apps/automations/tools/render.js --png --out /tmp/render                  # the protocol doc's example state, a system font
+node apps/automations/tools/render.js --png --out /tmp/render --fonts <dir>    # the head unit's own font
+node apps/automations/tools/render.js --png --tall --state state.json          # the whole list in one image, a state of your own
+```
+
+- `--state` takes a state as `docs/automations-protocol.md` has it (`{"state":{...}}` or the inner object); `--focus <component name>` picks the focused row.
+- `--fonts <dir>` names a folder holding the head unit's `BMWTARG.ttf` and `BMWTALG.ttf`, from `/data/hmi/common/font/` on its system image.
+  They are BMW's: use them only to draw locally, and never commit them.
+  Without them a system sans font stands in.
+- Row height, colours, the focus highlight, separators and text sizes were measured on the head unit's own HMI running in an emulator (its stock list pages), and match within a few pixels with its font.
+  Not measured, because no stock page uses them: the full-width page (`LT_State_Wide`, assumed to run to the title line's end), the one-row drop-down (`LT_DropDownMenu_1Row_2Col3070`, its value drawn at 30 % of the width, so a label longer than that would run into it).
+- Header rows keep the text's own case: the stock header "iDRIVE SETTINGS" has a lowercase i, so its capitals are in the text, not added by the HMI.
+- A published image says what it is in its caption or alt text, for example "Rendered from the app's UI description, not a photo of the car".
+- The README's `apps/automations/docs/preview.png` is the main page in the default state with the head unit's fonts: `node apps/automations/tools/render.js --png --fonts <dir> --out <tmp>`, then copy `<tmp>/page1.png` over it.
+  The clock is fixed, so the same app and fonts give the same file.
 
 ## What the page shows
 
