@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Runs easy exit's pure core (lib/easy-exit/core.js) against the simulated car (sim-car.js) in virtual time: every
 // line the core sends reaches the car at once, every line the car sends reaches the core at its time, and the core
-// gets a tick when it asked for one (out.wakeAt). Times are explicit: the monotonic ms of the run, and the wall
-// clock as wall0 + that + wallShift (a head-unit sleep: the monotonic clock pauses, the wall clock jumps; add the
-// sleep's length to h.wallShift at the moment it ends).
+// gets a tick when it asked for one (out.wakeAt). Times are explicit: the monotonic ms of the run, the boot clock
+// (/proc/uptime) as BOOT0 + that + bootShift, and the wall clock as wall0 + that + wallShift. A head-unit sleep: the
+// monotonic clock pauses, the boot and wall clocks run on (h.slept(ms) at the moment it ends). A step of the wall
+// clock alone (the car setting it): add it to h.wallShift.
 //
-//   const h = new Harness({ car: { ... sim-car opts }, settings: { enabled: true } })
+//   const h = new Harness({ car: { ... sim-car opts }, settings: { enabled: true }, bootless: true })
+//                      bootless: no boot clock in the inputs, as where /proc/uptime can't be read
 //   h.at(t, fn)        runs fn(h) at time t (car changes: h.car.set(patch, h.t))
 //   h.replay(events)   car lines at their times, beside the simulated car: [{ t, line }] (loadRecording)
-//   h.sleep(t, ms, wakeAfter)  the head unit sleeps at t for ms of wall time: the car goes silent, the wall clock
-//                      jumps by ms (the monotonic one pauses), and wakeAfter ms later (default 1000) the car wakes
-//                      and sends its current values again (sim-car wake). The core sees a sleep only when the
-//                      wall clock jumps by MORE than WAKE_JUMP_MS (1000, core.js) against the monotonic one: a jump
-//                      of exactly 1000 ms is no sleep and gets no correction; use 1500 ms or more
+//   h.slept(ms)        the head unit has just slept ms: the boot and wall clocks jump by ms against the monotonic
+//                      one (the car itself is not told: h.sleep does that)
+//   h.sleep(t, ms, wakeAfter)  the head unit sleeps at t for ms: the car goes silent, h.slept(ms), and wakeAfter ms
+//                      later (default 1000) the car wakes and sends its current values again (sim-car wake). The
+//                      core sees a sleep only when the boot clock jumps by MORE than WAKE_JUMP_MS (1000, core.js)
+//                      against the monotonic one: a sleep of exactly 1000 ms is no sleep; use 1500 ms or more
 //   h.run(t)           runs until time t, and that includes what is scheduled AT t: to check the state before an
 //                      event at t, run to t - 1. A move's first motor job isn't in h.car.jobs right after its
 //                      trigger: the core asks for the extended session, reads the position, then sends the job,
@@ -36,6 +39,7 @@ const core = require('../../lib/easy-exit/core');
 const SimCar = require('./sim-car').SimCar;
 
 const WALL0 = Date.parse('2026-01-01T12:00:00.000Z');
+const BOOT0 = 3600 * 1000;   // the unit has been up an hour when a run starts
 
 class Harness {
   constructor(opts) {
@@ -53,6 +57,8 @@ class Harness {
     this.script = [];
     this.wakeAt = null;
     this.wallShift = 0;
+    this.bootShift = 0;
+    this.bootless = !!o.bootless;
     this.observers = [];
     this.state = core.init(o.core);
     this.section = Object.assign({ enabled: true }, o.settings);
@@ -63,6 +69,7 @@ class Harness {
   input(inp) {
     inp.mono = this.t;
     inp.wall = this.wall0 + this.t + this.wallShift;
+    if (!this.bootless) inp.boot = BOOT0 + this.t + this.bootShift;
     const before = this.state;
     const r = core.step(before, inp);
     this.state = r.state;
@@ -101,9 +108,11 @@ class Harness {
     this.script.sort((a, b) => a.t - b.t);   // stable: lines at the same ms keep their order
   }
 
+  slept(ms) { this.wallShift += ms; this.bootShift += ms; }
+
   sleep(t, ms, wakeAfter) {
     const w = wakeAfter === undefined ? 1000 : wakeAfter;
-    this.at(t, (h) => { h.car.sleep(h.t); h.wallShift += ms; });
+    this.at(t, (h) => { h.car.sleep(h.t); h.slept(ms); });
     this.at(t + w, (h) => h.car.wake(h.t));
   }
 

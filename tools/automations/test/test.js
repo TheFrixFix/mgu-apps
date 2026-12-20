@@ -1541,6 +1541,23 @@ test('easy exit shadow: an interruption during the exit (switch-on) triggers a S
   assertShadowHelperLines(t.b.requests());
 });
 
+test('easy exit: the boot clock is read from /proc/uptime, which counts sleeps; where it can\'t be read, one warning ' +
+  'at the start', async (t) => {
+  const ee = require('../lib/easy-exit');
+  const logs = [];
+  const make = (clock) => ee.createEasyExit({ helper: path.join(t.dir, 'no-helper'), stateFile: path.join(t.dir, 'ee.json'),
+    log: (s) => logs.push(s), clock: clock });
+  make();
+  assert.deepStrictEqual(logs.filter((l) => /uptime/.test(l)), [], 'read on Linux');
+  const up = parseFloat(fs.readFileSync('/proc/uptime', 'utf8'));
+  assert.ok(up > 0, 'uptime ' + up);
+  let reads = 0;
+  make({ wall: () => Date.now(), mono: () => 0, boot: () => { reads++; throw new Error('ENOENT'); } });
+  assert.strictEqual(logs.filter((l) => /\/proc\/uptime/.test(l)).length, 1, logs.join('\n'));
+  assert.ok(/wall clock/.test(logs.filter((l) => /\/proc\/uptime/.test(l))[0]), 'says what it uses instead: ' + logs.join('\n'));
+  assert.strictEqual(reads, 1, 'tried once');
+});
+
 test('easy exit: shadow defaults on for missing, non-boolean, old-file and broken values; only exactly false is off', async (t) => {
   const ee = require('../lib/easy-exit');
   assert.strictEqual(ee.loadSettings(undefined, 3).shadow, true);

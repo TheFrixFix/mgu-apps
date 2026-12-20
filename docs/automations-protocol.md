@@ -181,7 +181,8 @@ A client needs the settings and statuses above; this section adds the facts a se
   - The car repeats the gear every ~0.5-0.7 s (at most 1.05 s seen), and sends the speed every 20 ms while rolling and a final 0, then nothing while it stands.
   - Engine speed reads 0 while the car rolls with the engine stopped, so the core never uses it.
   - The remote-start value comes only on subscribe and on change; on the car the driver's brake+start arrived about 0.6 s before it cleared.
-  - The head unit's monotonic clock pauses while it sleeps, so the core sees a sleep as the wall clock jumping against it; a wake is followed by a clock correction about 0.3-2.3 s later.
+  - The head unit's monotonic clock pauses while it sleeps and `/proc/uptime` counts the sleep, so their difference grows by the sleep's length; the backend reads `/proc/uptime` with every input and hands it to the core as `boot` (ms).
+    The car steps the wall clock by whole seconds, after a wake (seen 0.3-6.4 s later) and with no sleep at all, so the wall clock against the monotonic one is no proof of a sleep.
   - The car has no rear occupancy sensor: a rear passenger who isn't belted can't be seen.
   - A front backrest fold shows in the Check Control list (`0xB51B` `0x801c`) only while the car is on: after a switch-off the list carries no fold.
     There a fold shows only as the seat driving fore-aft forward by itself, starting about 5 s after the fold, and a module's own drive overrides a STOP until it ends.

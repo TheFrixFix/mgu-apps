@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Automations backend: the easyExit feature module (the interface: lib/backend.js). The shell around easy exit's
 // pure core (lib/easy-exit/core.js): it runs the car helper (lib/helper.js HelperRunner, its stdout piped), feeds
-// the core every helper line, the helper's start and end, the settings and ticks, each with its wall-clock and
-// monotonic time, and carries out what the core says: lines to the helper, the state to persist, the status for
+// the core every helper line, the helper's start and end, the settings and ticks, each with its wall-clock,
+// monotonic and boot time (/proc/uptime), and carries out what the core says: lines to the helper, the state to persist, the status for
 // the app, log lines, and when to tick next. The persisted state (opts.stateFile) is written atomically (temp file,
 // fsync, rename) only when the core says so, deleted when it says null, and handed to the core at start, which
 // restores Out from it without moving anything. While the master switch is on it also reads Comfort's easy exit
@@ -46,6 +46,7 @@ const NAME = 'easyExit';
 const SINCE = 3;
 const STOP_WAIT_MS = 5000;   // the longest wait for a STOP to be answered (and confirmed) before the helper is stopped
 const COMFORT_POLL_MS = 2000;
+const UPTIME = '/proc/uptime';
 const COMFORT_ON = 'Comfort\'s easy exit is on';
 
 // The section:
@@ -186,14 +187,31 @@ function loadShadowState(file, log) {
 }
 
 function monoNow() { const t = process.hrtime(); return t[0] * 1000 + Math.floor(t[1] / 1e6); }
+// ms since boot, counting the unit's sleeps (the monotonic clock pauses across them): /proc/uptime's first number
+function bootNow() {
+  const s = parseFloat(fs.readFileSync(UPTIME, 'utf8'));
+  if (!isFinite(s)) throw new Error('no number');
+  return Math.round(s * 1000);
+}
 
 // opts: { helper (path), args, env, stateFile, shadowStateFile, logFile, version, comfortFile, comfortPollMs,
-//         timing, log, clock: { wall(), mono() } (tests) }
+//         timing, log, clock: { wall(), mono(), boot() } (tests; boot may throw, or be left out) }
 function createEasyExit(opts) {
   const f = new EventEmitter();
   const userLog = opts.log || function () {};
   function log(s) { try { userLog(s); } catch (e) { /* logging must never break easy exit */ } }
-  const clock = opts.clock || { wall: () => Date.now(), mono: monoNow };
+  const clock = opts.clock || { wall: () => Date.now(), mono: monoNow, boot: bootNow };
+  // the boot clock is read with every input; where it can't be read at the start, never again (the core then tells a
+  // sleep by the wall clock)
+  let bootOk = false;
+  if (clock.boot) {
+    try { clock.boot(); bootOk = true; }
+    catch (e) { log('easy exit: ' + UPTIME + ' can\'t be read (' + e.message + '): a sleep is told by the wall clock'); }
+  }
+  function bootRead() {
+    if (!bootOk) return undefined;
+    try { return clock.boot(); } catch (e) { return undefined; }
+  }
   const helper = new HelperRunner({ cmd: opts.helper, args: opts.args || [], env: opts.env, log: log, timing: opts.timing,
     stdout: true });
   const realStateFile = opts.stateFile;
@@ -555,6 +573,7 @@ function createEasyExit(opts) {
     const now = clock.mono();
     input.mono = now;
     input.wall = clock.wall();
+    input.boot = bootRead();
     const beforeMoving = { driver: !!state.motion, passenger: !!(state.passenger && state.passenger.motion) };
     const r = core.step(state, input);
     state = r.state;
