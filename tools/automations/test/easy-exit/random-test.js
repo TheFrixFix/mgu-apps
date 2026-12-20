@@ -3,7 +3,8 @@
 // Easy exit's safety invariants over random event sequences. Each run is a seeded random car (an automatic or a manual) and a random script of what the car and the driver
 // and passenger do: switch on and off, gears, speeds, parking brake, all belts and passenger occupancy, doors, remote
 // starts, signals going silent, head-unit sleeps, easy exit switched off and on (per seat), the master switch and
-// Comfort's easy exit. It runs against the pure core in virtual time (harness.js, sim-car.js), both seats sharing one
+// Comfort's easy exit, and a driver profile recall seen by nobody (the seat moves by itself). It runs against the
+// pure core in virtual time (harness.js, sim-car.js), both seats sharing one
 // gateway, and every invariant is checked after every core step and at the end of the run. A failure prints its seed,
 // the script and the core's last log lines; the same seed replays it. Also the rear-left/rear-right belts and the
 // rear passenger block setting, the belt memories that clear only at a switch-on after the car was off, stops
@@ -624,8 +625,9 @@ const INVARIANTS = [
   {
     // the published detail 'buckle again' on status 'out' is shown exactly while that seat's
     // conditions all hold: Out with no other detail (not off/master-off/comfort/fault, no door wait, rear-passenger
-    // block or waiting rearward rest), its own belt heard as exactly 1, its own door heard shut, standing; the
-    // driver's also with the car on (a remote start does not hide it), the passenger's with no car-on condition.
+    // block, waiting rearward rest or the driver's out position check), its own belt heard as exactly 1, its own
+    // door heard shut, standing; the driver's also with the car on (a remote start does not hide it), the
+    // passenger's with no car-on condition.
     name: 'buckle again exactly when its conditions hold',
     step(run, input, before, r) {
       const car = r.state.car;
@@ -637,12 +639,14 @@ const INVARIANTS = [
         const belt = seat === 'driver' ? car.beltDR : car.beltPS;
         const door = seat === 'driver' ? car.doorDR : car.doorPS;
         const carOn = seat === 'driver' ? (car.cond === READY || car.cond === DRIVING) : true;
+        const checking = seat === 'driver' && !!r.state.outCheck;   // plain Out until the out position read answers
         const expected = st.status === 'out' && d.phase === 'out' && !d.doorWait && !d.blocked && !d.resume &&
-          belt === 1 && door === 'shut' && carOn && standing;
+          !checking && belt === 1 && door === 'shut' && carOn && standing;
         assert.strictEqual(st.detail === 'buckle again', expected, seat + ' at ' + now + ': status ' + st.status +
           (st.detail ? ': ' + st.detail : '') + ', phase ' + d.phase + ', belt ' + belt + ', door ' + door +
           ', cond ' + car.cond + ', remote ' + car.remoteStart + ', standing ' + standing + ', automatic ' +
-          r.state.automatic + ', doorWait ' + d.doorWait + ', blocked ' + JSON.stringify(d.blocked) + ', resume ' + d.resume);
+          r.state.automatic + ', doorWait ' + d.doorWait + ', blocked ' + JSON.stringify(d.blocked) + ', resume ' + d.resume +
+          (seat === 'driver' ? ', outCheck ' + JSON.stringify(r.state.outCheck) : ''));
         if (st.detail === 'buckle again') {
           if (seat === 'driver') run.buckleAgainDR++;
           else run.buckleAgainPS++;
@@ -688,6 +692,35 @@ const INVARIANTS = [
         const job = motorJobOf(line);
         if (job && job.seat === 'driver') assert.strictEqual(job.dir, 0, 'a driver motor job after the profile change while Out: ' + line);
       });
+    },
+  },
+  {
+    // the driver's Out that comes back after easy exit was off (Disabled -> Out) is checked against the seat's
+    // position first: the seat may not enter Returning (or start a return move) until a step logs that Out kept
+    name: 'the driver\'s restored Out never returns before the out position check kept it',
+    step(run, input, before, r) {
+      const b = seatState(before, 'driver'), a = seatState(r.state, 'driver');
+      if (b.phase === 'disabled' && a.phase === 'out') {
+        run.outCheckNeeded = true;
+        run.outCheckAt = run.h.t;
+      }
+      if (r.out.log.indexOf('the seat is still at its out position: Out kept') >= 0) {
+        // kept only with the simulated seat really there: 10 counts, plus what it may have moved since the read
+        const seat = run.h.car.seatAt(run.h.t);
+        Object.keys(a.out || {}).forEach((x) => {
+          assert.ok(Math.abs(seat[x] - a.out[x]) <= 25, 'Out kept at ' + run.h.t + ' ms with ' + x + ' at ' + seat[x] +
+            ', out ' + a.out[x]);
+        });
+        run.outCheckNeeded = false;
+      }
+      if (run.outCheckNeeded && (a.phase === 'returning' || a.moving === 'return')) {
+        assert.fail('driver return started at ' + run.h.t + ' ms before the out position check kept Out (Out restored ' +
+          'at ' + run.outCheckAt + ' ms, phase ' + b.phase + ' -> ' + a.phase + ')');
+      }
+      if (a.phase !== 'out' && a.phase !== 'returning') {
+        run.outCheckNeeded = false;
+        run.outCheckAt = null;
+      }
     },
   },
 ];
@@ -799,7 +832,7 @@ function makeRun(seed) {
       'door', 'door', 'doorPS', 'psSetting', 'psSetting',
       'remote', 'standby', 'quiet', 'sleep', 'wakeOff', 'settings', 'rear', 'rearRR', 'offRear',
       'rearMemory', 'rearRRMemory', 'seatSwitch', 'seatSignal', 'seatSignal', 'psSeatSwitch', 'fold', 'failing', 'rearReturn', 'master', 'comfort',
-      'failStop', 'failStop', 'doorIn', 'doorIn', 'beltGap', 'beltGap', 'profile', 'profile']);
+      'failStop', 'failStop', 'doorIn', 'doorIn', 'beltGap', 'beltGap', 'profile', 'profile', 'profileRecall', 'profileRecall']);
     let ev = null;
     if (kind === 'switchOff') ev = [[0, { cond: ENDING }], [240, { cond: RESIDING }]];
     else if (kind === 'switchOn') ev = [[0, { cond: READY }], [Math.round(between(100, 800)), { cond: DRIVING }]];
@@ -873,6 +906,19 @@ function makeRun(seed) {
       continue;
     }
     else if (kind === 'profile') ev = [[0, { profile: pick([0, 1, 2, 3, 4, 5, 6, 10, 14, 15]) }]];
+    else if (kind === 'profileRecall') {
+      // a profile recall seen by nobody: the driver's seat moves by itself (no car signal says so); when easy exit
+      // was off, the out position check finds it away from its out position
+      const off = Math.round(pick([-1, 1]) * between(30, 300));
+      script.push({ t: at, what: 'driver profile recall (seen by nobody): seat SLV ' + (off > 0 ? '+' : '') + off + ' counts by itself' });
+      h.at(at, (hh) => {
+        const from = hh.car.seatAt(hh.t).SLV;
+        let to = from + off;
+        if (to < 28000 || to > 38000) to = from - off;
+        hh.car.driveTo('SLV', to, hh.t);
+      });
+      continue;
+    }
     else if (kind === 'door') ev = [[0, { doorDR: pick([0, 1]) }]];
     else if (kind === 'doorPS') ev = [[0, { doorPS: pick([0, 1]) }]];
     else if (kind === 'psSetting') {

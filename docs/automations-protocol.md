@@ -215,6 +215,8 @@ A client needs the settings and statuses above; this section adds the facts a se
     It is never written during a move of either seat.
   - Older files: one without `rearBelt` or `profile` reads as not remembered; one without `passenger` (from before the passenger seat) loads as the driver's with the passenger off; a passenger part that isn't complete and valid (`sitting` and `out` together, or neither) is ignored; a file that makes no sense is ignored.
   - At start each seat with `sitting` and `out` comes back as `out`, without moving.
+    The driver's seat is then checked with one position read (`22 d7 02`) after the subscriptions are answered, as it is whenever its easy exit comes back on while Out; status `out` has no detail until it answers.
+    A check that doesn't keep Out drops `sitting`, `out` and `profile` and rewrites the file.
 - **Off:** stops a running move (STOP), then the helper.
 - **Disabled by the master switch or Comfort's easy exit:** the helper stops once both seats' STOPs are answered and confirmed (5 s at most).
 - **Comfort's easy exit:** while the master switch is on, the backend reads `settings.easyExit` in Comfort's `/var/opt/iteriodev-comfort/data.json` (`AUTOMATIONS_COMFORT_DATA`) at start and every 2 s; the poll stops while the master switch is off.

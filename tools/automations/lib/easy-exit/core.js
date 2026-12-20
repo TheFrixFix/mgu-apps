@@ -48,6 +48,7 @@
 //                                                 passengerCheck, clearPassengerWait
 //   the seat switch and memory buttons            seatSwitchCheck, memoryHeld
 //   a driver profile change                       profileCheck
+//   the out position check (driver, back on)      armOutCheck, sendOutCheck, outCheckAnswer, forgetOut
 //   a move's end                                  moveDone (sitting kept across trips: SITTING_TOLERANCE),
 //                                                 movedOut, dropSitting, mayExitAgain, mayReturnAgain, fault
 //   status for the app                            status, outHint
@@ -193,6 +194,11 @@ function init(opts) {
     automatic: saved.automatic,       // gear P has ever been seen: an automatic
     automaticSaved: saved.automatic,  // ... and that is on disk
     lastProfile: null,                // the last known driver profile number heard; not persisted
+    // the driver's out position check: { id, sent } while its read is wanted or running, and a return event held
+    // for its answer; not persisted
+    outCheck: null,
+    outCheckSeq: 0,
+    outCheckEvent: null,
     savePending: false                // a write asked for, held until no move runs
   }, freshSeat(saved.sitting, saved.out, saved.rearBelt, saved.profile));
   s.passenger = freshSeat(saved.passenger.sitting, saved.passenger.out, saved.passenger.rearBelt);
@@ -226,6 +232,7 @@ function status(s, seat, now) {
 function outHint(s, seat, now) {
   const d = seatOf(s, seat);
   if (d.phase !== 'out' || d.doorWait || d.blocked || d.resume) return false;
+  if (seat === 'driver' && s.outCheck) return false;
   const belt = seat === 'passenger' ? s.car.beltPS : s.car.beltDR;
   if (belt !== 1 || !signals.doorShut(s.car, seat) || !signals.standing(s.car, now, s.automatic)) return false;
   return seat === 'passenger' || signals.switchedOn(s.car);
@@ -284,6 +291,7 @@ function step(prev, input) {
   else if (input.kind === 'save-position') onSavePosition(s, ctx, input.id, input.seat || 'driver');
   guard(s, ctx);
   SEATS.forEach((seat) => enable(s, seat, ctx));
+  sendOutCheck(s, ctx);
   SEATS.forEach((seat) => resume(s, seat, ctx));
   doorWaitCheck(s, ctx);
   passengerCheck(s, ctx);
@@ -351,7 +359,12 @@ function doorWaitCheck(s, ctx) {
   startReturn(s, 'driver', ctx);
 }
 
+// Also drops a return event held for the out position check.
 function forgetDoorWait(s, ctx, why) {
+  if (s.outCheckEvent) {
+    s.outCheckEvent = null;
+    ctx.log(why + ': the return event held for the out position check is dropped');
+  }
   if (!s.doorWait) return;
   s.doorWait = false;
   ctx.log(why + ': the return no longer waits for the driver\'s door');
@@ -451,6 +464,63 @@ function profileCheck(s, ctx) {
   }
 }
 
+// The driver's Out coming back (Disabled -> Out, a start included) waits for one position read before a return.
+function armOutCheck(s, ctx) {
+  s.outCheckSeq++;
+  s.outCheck = { id: s.outCheckSeq, sent: false };
+  s.outCheckEvent = null;
+  ctx.log('out again after easy exit was off or a start: the seat\'s position is read before a return');
+}
+
+function clearOutCheck(s) {
+  s.outCheck = null;
+  s.outCheckEvent = null;
+}
+
+// The read goes out once the helper is up and its subscriptions are answered; a check whose Out has ended (a
+// profile change, Disabled) is dropped.
+function sendOutCheck(s, ctx) {
+  const c = s.outCheck;
+  if (c && s.phase !== 'out') { clearOutCheck(s); return; }
+  if (!c || c.sent || s.motion || !linkReady(s)) return;
+  c.sent = true;
+  linkLib.uds(s.link, ctx, P.READ_POSITIONS, 'check:' + c.id, false, P.DRIVER_SEAT);
+}
+
+// The read's answer: within MOVED_COUNTS of the out position on each of its axes keeps Out (a held return event is
+// handled now); elsewhere or a failed read forgets it. An answer to an earlier check changes nothing.
+function outCheckAnswer(s, ctx, id, a) {
+  const c = s.outCheck;
+  if (!c || c.id !== id) return;
+  if (s.phase !== 'out' || !s.sitting) { clearOutCheck(s); return; }
+  const pos = a.ok && a.uds && a.uds[0] === 0x62 ? P.parsePositions(a.uds) : null;
+  const axes = s.out ? P.AXES.filter((x) => s.out[x] !== undefined) : [];
+  if (!pos) { forgetOut(s, ctx, 'the out position check failed (' + (a.why || 'not a position') + ')'); return; }
+  if (!axes.length) { forgetOut(s, ctx, 'the out position is not known'); return; }
+  const missing = axes.filter((x) => pos[x] === undefined);
+  if (missing.length) { forgetOut(s, ctx, 'the out position check failed (no ' + missing.join(', ') + ' reported)'); return; }
+  const moved = axes.filter((x) => Math.abs(pos[x] - s.out[x]) > MOVED_COUNTS);
+  if (moved.length) {
+    forgetOut(s, ctx, 'the seat is not at its out position (' +
+      moved.map((x) => x + ' ' + pos[x] + ', out ' + s.out[x]).join('; ') + ')');
+    return;
+  }
+  const e = s.outCheckEvent;
+  clearOutCheck(s);
+  ctx.log('the seat is still at its out position: Out kept');
+  if (e) onReturnEvent(s, ctx, 'driver', e);
+}
+
+// Forgets the driver's sitting position, profile and remembered return; the seat stays where it is, Idle.
+function forgetOut(s, ctx, why) {
+  clearOutCheck(s);
+  ctx.log(why + ': the sitting position is forgotten, the seat stays');
+  s.returned = null;
+  s.returnedDrop = false;
+  s.resume = false;
+  dropSitting(s, 'driver', ctx);
+}
+
 // The standing check while a move runs: the exit stops when the car no longer stands; the return goes
 // on, but never rearward (motion.js holds the rearward fore-aft drive and STOPs it if it runs).
 function guard(s, ctx) {
@@ -524,6 +594,7 @@ function enable(s, seat, ctx) {
     d.phase = d.sitting ? 'out' : 'idle';
     d.failures = 0;
     d.faultWhy = '';
+    if (seat === 'driver' && d.sitting) armOutCheck(s, ctx);
   } else if (!enabled(s, seat) && d.phase !== 'disabled') {
     // any -> Disabled: stop if moving; keep the sitting and out positions
     if (d.motion) motion.abort(d.motion, s.link, seatCtx(s, seat, ctx), 'disabled');
@@ -540,6 +611,7 @@ function onHelper(s, ctx, up) {
     s.subsLeft = P.SUBS.filter((sub) => !sub[2]).length;
     s.subError = '';
     s.car = signals.init();
+    if (s.outCheck) s.outCheck.sent = false;   // a read in flight went with the old link: read again
     clearPassengerWait(s, ctx, 'helper restarted');
     forgetDoorWait(s, ctx, 'helper restarted');
     P.SUBS.forEach((sub) => linkLib.sub(s.link, ctx, sub[1], 'sub:' + sub[0]));
@@ -641,6 +713,8 @@ function answers(s, ctx, list) {
       if (pos && P.AXES.every((x) => pos[x] !== undefined)) ctx.out.saved.push({ id: id, seat: seat, ok: true, position: pos });
       else if (pos) ctx.out.saved.push({ id: id, seat: seat, ok: false, why: 'the seat module did not report every axis' });
       else ctx.out.saved.push({ id: id, seat: seat, ok: false, why: 'the seat module did not answer: ' + (a.why || 'not a position') });
+    } else if (a.tag.indexOf('check:') === 0) {
+      outCheckAnswer(s, ctx, Number(a.tag.slice(6)), a);
     } else if (a.tag.indexOf('motion:') === 0) {
       const seat = a.tag.slice(7);
       if (SEATS.indexOf(seat) < 0) return;
@@ -898,6 +972,11 @@ function onReturnEvent(s, ctx, seat, e) {
   const what = e.type === 'buckled' ? (seat === 'passenger' ? 'passenger buckled' : 'driver buckled' +
     (e.late ? ' (through unknown belt values)' : '')) : 'switched on';
   if (seat === 'driver' && e.type === 'switched-on' && e.remote) { ctx.log(what + ' during a remote start: no return'); return; }
+  if (seat === 'driver' && s.outCheck) {
+    s.outCheckEvent = { type: e.type, late: !!e.late };
+    ctx.log(what + ': waits for the out position check');
+    return;
+  }
   if (!signals.doorShut(s.car, seat)) {
     if (seat === 'passenger') { logSeat(seat, ctx, what + ', the passenger door not shut: no return'); return; }
     if (signals.seatHeld(s.car, seat)) { ctx.log(what + ', the driver\'s door not shut, the seat switch held: no return'); return; }
@@ -990,7 +1069,12 @@ function moveDone(s, d, seat, ctx, r) {
     return;
   }
   if (moving === 'return') {
-    if (d.phase !== 'returning') return;     // stopped (disabled): the sitting position is kept
+    if (d.phase !== 'returning') {
+      // stopped (disabled): the sitting position is kept; the driver's out position is where the seat stopped, for
+      // the out position check
+      if (seat === 'driver') movedOut(s, seat, ctx, r.pos);
+      return;
+    }
     if (seat === 'passenger' && r.aborted && /passenger unbuckled/.test(r.why || '')) {
       // Stopped by the passenger unbuckling: decide from the belt heard now (A/B/D; the edge may have gone through
       // unknown). Keep the first sitting position.

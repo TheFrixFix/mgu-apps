@@ -1287,6 +1287,51 @@ test('visit 7 P replayed in full (two changes away and back), "Return even if th
   assert.ok(Math.abs(c.seat().SLV - 33000) <= TOLERANCE, 'back to 33000: ' + c.seat().SLV);
 });
 
+// Visit 7 P with easy exit switched off (the helper stopped) before the first profile change and on again after the
+// last: the profile changes never reach the core. With `moved`, the car moves the seat at each profile recall, to the
+// guest's place and back to the user's own.
+function replayVisit7OffOn(moved) {
+  const off = VISIT7.guest - 1000;
+  const on = VISIT7.backAgain + 6000;   // the last recall has settled; the recording's last door event comes after it
+  const profile = Proto.EV.profile;
+  const h = replayVisit7(VISIT7.end, {
+    keep: (e) => e.t < off || e.t > on || e.line.indexOf(profile) !== 3
+  });
+  h.at(off, () => {
+    h.settings({ enabled: false });
+    h.input({ kind: 'helper', up: false });
+  });
+  if (moved) {
+    h.at(VISIT7.guest, () => h.car.driveTo('SLV', 33300, h.t));
+    h.at(VISIT7.back, () => h.car.driveTo('SLV', 33000, h.t));
+    h.at(VISIT7.guestAgain, () => h.car.driveTo('SLV', 33300, h.t));
+    h.at(VISIT7.backAgain, () => h.car.driveTo('SLV', 33000, h.t));
+  }
+  h.at(on, () => h.settings({ enabled: true }));
+  h.at(on + 100, () => h.input({ kind: 'helper', up: true }));
+  return h;
+}
+
+test('visit 7 P replayed with easy exit off and on across the profile changes: the car moved the seat by profile ' +
+  'recall, so it is not at its out position and the sitting position is dropped, no motor job; with the seat left ' +
+  'still Out is kept and the buckle returns it to 33000', () => {
+  const off = VISIT7.guest - 1000;
+  const moved = replayVisit7OffOn(true);
+  moved.run(VISIT7.end + 20000);
+  assert.deepStrictEqual(moved.car.jobs.filter((j) => j.t >= off), [], 'no motor job after easy exit is off');
+  assert.ok(moved.logs.some((l) => /not at its out position/.test(l)), moved.logs.join('\n'));
+  assert.strictEqual(moved.state.sitting, null);
+  assert.strictEqual(moved.status, 'ready', moved.logs.join('\n'));
+  assert.deepStrictEqual(moved.persists[moved.persists.length - 1].value, { automatic: true }, 'dropped from the saved state');
+  const kept = replayVisit7OffOn(false);
+  kept.run(VISIT7.end + 1500);
+  assert.ok(kept.logs.some((l) => /still at its out position: Out kept/.test(l)), kept.logs.join('\n'));
+  assert.strictEqual(kept.status, 'out', kept.logs.join('\n'));
+  kept.run(VISIT7.end + 20000);
+  assert.ok(Math.abs(kept.seat().SLV - 33000) <= TOLERANCE, 'returned to 33000: ' + kept.seat().SLV);
+  assert.strictEqual(kept.status, 'ready', kept.logs.join('\n'));
+});
+
 // Visit 8's K (fixtures/visit8-switch-values.tsv, its header has the timeline): every press of both seats' switches
 // as the car sent it, each with its own release after the time it was held. Each press is replayed into a running
 // move of its own seat: the driver's exit and return, the passenger's exit.
@@ -2296,7 +2341,9 @@ test('the automatic memory stays when the return finishes; Out is still restored
   h.at(25000, () => h.car.set({ beltDR: 1 }, h.t));
   h.run(40000);
   assert.deepStrictEqual(h.persists.map((p) => Object.keys(p.value).sort().join()), ['automatic,out,sitting', 'automatic']);
-  const r = new Harness({ core: { saved: h.persists[0].value }, car: { car: { cond: DRIVING, gear: P, speedKmh: 0 } } });
+  const saved = h.persists[0].value;
+  const r = new Harness({ core: { saved: saved },
+    car: { seat: { SLV: saved.out.SLV }, car: { cond: DRIVING, gear: P, speedKmh: 0 } } });
   r.run(3000);
   assert.deepStrictEqual(r.statuses, ['out']);
 });
@@ -4221,14 +4268,14 @@ test('passenger: saved positions restore per seat, old files still load, and a w
   const saved = { automatic: true, sitting: { SLV: 33000 }, out: { SLV: 32800 },
     passenger: { sitting: { SLV: 33000 }, out: { SLV: 32800 } } };
   const h = new Harness({ core: { saved: saved }, settings: { enabled: true, passenger: { enabled: true } },
-    car: { car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 1, beltPS: 1, occPS: 3, doorDR: 0, doorPS: 0 } } });
+    car: { seat: { SLV: 32800 }, car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 1, beltPS: 1, occPS: 3, doorDR: 0, doorPS: 0 } } });
   h.run(2000);
   assert.strictEqual(h.status, 'out: buckle again');
   assert.strictEqual(h.pstatus, 'out: buckle again');
   assert.deepStrictEqual(h.car.jobs, [], 'nothing moved on restore');
   const old = new Harness({ core: { saved: { automatic: true, sitting: { SLV: 33000 }, out: { SLV: 32800 } } },
     settings: { enabled: true, passenger: { enabled: false } },
-    car: { car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 1, beltPS: 1, occPS: 3 } } });
+    car: { seat: { SLV: 32800 }, car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 1, beltPS: 1, occPS: 3 } } });
   old.run(1000);
   assert.strictEqual(old.state.passenger.sitting, null, 'no passenger part in an old file');
   assert.strictEqual(old.status, 'out: buckle again');
@@ -4271,6 +4318,200 @@ test('shared gateway link: one request over both seats, an answer only for the s
   assert.strictEqual(out.helper.length, 2);
   assert.ok(/ urgent$/.test(out.helper[1]) && out.helper[1].indexOf(Proto.udsRequest(Proto.PASSENGER_SEAT, Proto.motorStop('SLV'))) >= 0,
     'the passenger STOP goes before the queued passenger read: ' + out.helper[1]);
+});
+
+// --- the out position check: Out is kept after easy exit was off only if the seat is still where the exit left it --
+
+// The three ways the driver's easy exit goes off and on again. Like the shell, the helper stops while easy exit is
+// off (nothing else is on) and starts again after it comes back on.
+const OFF_WAYS = {
+  'Driver seat unticked': { off: (h) => h.settings(Object.assign({}, h.section, { enabled: false })),
+    on: (h) => h.settings(Object.assign({}, h.section, { enabled: true })) },
+  'the master switch': { off: (h) => h.master(false), on: (h) => h.master(true) },
+  'Comfort\'s easy exit': { off: (h) => h.comfort(true), on: (h) => h.comfort(false) },
+};
+
+// Out (the seat 200 back, the driver back in, unbuckled, the door shut); easy exit goes off at 21 s, `whileOff` runs
+// at 22 s, it comes back on at 26 s (the helper up 100 ms later) and the driver buckles at 30 s.
+function offAndOn(way, whileOff, opts) {
+  const h = outReady(opts);
+  h.at(21000, () => { OFF_WAYS[way].off(h); h.input({ kind: 'helper', up: false }); });
+  if (whileOff) h.at(22000, () => whileOff(h));
+  h.at(26000, () => OFF_WAYS[way].on(h));
+  h.at(26100, () => h.input({ kind: 'helper', up: true }));
+  h.at(30000, () => h.car.set({ beltDR: 1 }, h.t));
+  return h;
+}
+
+function positionReads(h, from) {
+  const read = Proto.udsRequest(Proto.DRIVER_SEAT, Proto.READ_POSITIONS).toLowerCase();
+  return h.sent.filter((s) => s.t >= from && s.line.toLowerCase().indexOf(read) >= 0);
+}
+
+Object.keys(OFF_WAYS).forEach((way) => {
+  test('out position check, ' + way + ': the seat moved while easy exit was off (a profile recall), on again: ' +
+    'the sitting position is forgotten, ready, the buckle moves nothing', () => {
+    const h = offAndOn(way, (x) => x.car.driveTo('SLV', 32500, x.t));
+    h.run(29000);
+    assert.strictEqual(positionReads(h, 26000).length, 1, 'one position read: ' + h.logs.join('\n'));
+    assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+    assert.strictEqual(h.state.sitting, null);
+    assert.deepStrictEqual(h.persists[h.persists.length - 1].value, { automatic: true }, 'dropped from the saved state');
+    assert.ok(h.logs.some((l) => /not at its out position/.test(l)), h.logs.join('\n'));
+    h.run(45000);
+    assert.ok(h.car.jobs.every((j) => j.t < 21000), 'nothing moves after easy exit is back on');
+    assert.ok(Math.abs(h.seat().SLV - 32500) <= 1, 'the seat stays where it is: ' + h.seat().SLV);
+  });
+
+  test('out position check, ' + way + ': the seat still at the out position: Out kept, the buckle returns it', () => {
+    const h = offAndOn(way);
+    h.run(29000);
+    assert.strictEqual(positionReads(h, 26000).length, 1, 'one position read');
+    assert.strictEqual(h.status, 'out', h.logs.join('\n'));
+    assert.ok(h.logs.some((l) => /still at its out position: Out kept/.test(l)), h.logs.join('\n'));
+    h.run(45000);
+    assert.ok(Math.abs(h.seat().SLV - 33000) <= TOLERANCE, 'returned: ' + h.seat().SLV);
+    assert.strictEqual(h.status, 'ready');
+  });
+
+  test('out position check, ' + way + ': the seat module does not answer the read: forgotten, nothing moves', () => {
+    const h = offAndOn(way, (x) => { x.car.o.silentGateway = true; });
+    h.at(29500, () => { h.car.o.silentGateway = false; });   // after the read's 3 s deadline (resends included)
+    h.run(45000);
+    assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+    assert.strictEqual(h.state.sitting, null);
+    assert.ok(h.logs.some((l) => /out position check failed/.test(l)), h.logs.join('\n'));
+    assert.ok(h.car.jobs.every((j) => j.t < 21000), 'nothing moves');
+  });
+});
+
+test('out position check: within the tolerance (10 counts on each axis the exit moved) Out is kept; 11 off is moved', () => {
+  [[8, 'out'], [-10, 'out'], [11, 'ready'], [-12, 'ready']].forEach((c) => {
+    const h = offAndOn('Driver seat unticked', (x) => {
+      const at = x.seat().SLV;
+      x.car.driveTo('SLV', at + c[0], x.t);
+    });
+    h.run(29000);
+    assert.strictEqual(h.status, c[1], c[0] + ' counts: ' + h.logs.join('\n'));
+  });
+});
+
+test('out position check, Fixed with every axis: a height change alone while off is a move', () => {
+  const settings = { enabled: true, exitMode: 'fixed', exitPosition: { SLV: 32800, SHV: 32400 } };
+  const h = offAndOn('Driver seat unticked', (x) => x.car.driveTo('SHV', 32600, x.t), { settings: settings });
+  h.run(29000);
+  assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+  assert.strictEqual(h.state.sitting, null);
+});
+
+test('out position check: no check while easy exit stays on, and none after it comes back on Idle', () => {
+  const h = outReady();
+  h.run(29000);
+  assert.deepStrictEqual(positionReads(h, 9000), [], 'Out reached by the exit: no check');
+  const i = standingInPBuckled();
+  i.at(3000, () => i.settings({ enabled: false }));
+  i.at(5000, () => i.settings({ enabled: true }));
+  i.run(10000);
+  assert.deepStrictEqual(positionReads(i, 0), [], 'nothing saved: no check');
+  assert.strictEqual(i.status, 'ready');
+});
+
+test('out position check at a service start with a saved Out: the seat moved while the service was down: forgotten ' +
+  'and the saved state cleared, no hint; still at the out position: the hint, as before', () => {
+  const moved = outHintHarness({ seat: { SLV: 33000 } });
+  moved.run(20000);
+  assert.strictEqual(moved.status, 'ready', moved.logs.join('\n'));
+  assert.deepStrictEqual(moved.persists.map((p) => p.value), [{ automatic: true }]);
+  assert.strictEqual(positionReads(moved, 0).length, 1);
+  moved.at(21000, () => moved.car.set({ beltDR: 0 }, moved.t));
+  moved.at(22000, () => moved.car.set({ beltDR: 1 }, moved.t));
+  moved.run(35000);
+  assert.deepStrictEqual(moved.car.jobs, [], 'the buckle moves nothing');
+  const kept = outHintHarness();
+  kept.run(20000);
+  assert.strictEqual(kept.status, BUCKLE_AGAIN, kept.logs.join('\n'));
+  assert.deepStrictEqual(kept.statuses, ['out', 'out'], 'plain Out while the read runs, then the hint');
+  assert.deepStrictEqual(kept.persists, []);
+});
+
+test('out position check at a service start: a profile change heard at the start drops Out and the check with it; ' +
+  'a later exit\'s Out is not checked', () => {
+  const saved = { automatic: true, sitting: { SLV: 33000 }, out: { SLV: 32900 }, profile: 0 };
+  const h = new Harness({ core: { saved: saved }, car: { seat: { SLV: 32900 },
+    car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 1, doorDR: 0, profile: 1 } } });
+  h.run(3000);
+  assert.strictEqual(h.state.sitting, null, h.logs.join('\n'));
+  assert.strictEqual(h.state.outCheck, null, 'no check left armed');
+  switchOffAt(h, 4000);
+  h.run(15000);
+  assert.strictEqual(h.status, 'out', h.logs.join('\n'));
+  assert.ok(!h.logs.some((l) => /out position/.test(l)), 'no out position check: ' + h.logs.join('\n'));
+});
+
+test('out position check at a service start: the read fails because the helper goes away: forgotten', () => {
+  const h = outHintHarness({ silentGateway: true });
+  h.at(1000, () => h.input({ kind: 'helper', up: false }));
+  h.run(5000);
+  assert.strictEqual(h.state.sitting, null, h.logs.join('\n'));
+  assert.strictEqual(h.state.phase, 'idle');
+  assert.deepStrictEqual(h.persists.map((p) => p.value), [{ automatic: true }]);
+});
+
+test('out position check at a service start: the passenger\'s Out is restored as before, without a read', () => {
+  const h = outPassengerHintHarness({ seat: { SLV: 32000 } });
+  h.run(20000);
+  assert.strictEqual(h.pstatus, BUCKLE_AGAIN, h.logs.join('\n'));
+  assert.ok(h.state.passenger.sitting, 'the passenger\'s sitting position kept');
+  const read = Proto.udsRequest(Proto.PASSENGER_SEAT, Proto.READ_POSITIONS).toLowerCase();
+  assert.ok(!h.sent.some((s) => s.line.toLowerCase().indexOf(read) >= 0), 'no read of the passenger seat');
+  assert.deepStrictEqual(positionReads(h, 0), [], 'no driver sitting position: no driver read');
+});
+
+test('out position check: a buckle or a switch-on while the read is pending waits for its answer, then returns, or ' +
+  'not when the seat moved', () => {
+  const events = {
+    buckle: (h) => h.car.set({ beltDR: 1 }, h.t),
+    'switch-on': (h) => h.car.set({ cond: READY }, h.t),
+  };
+  Object.keys(events).forEach((name) => {
+    [false, true].forEach((moved) => {
+      const what = name + (moved ? ', moved' : ', at out');
+      // the module answers slowly: the event comes while the read is still unanswered
+      const h = outReady({ car: { car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 1, doorDR: 0 }, udsMs: 200 } });
+      h.at(21000, () => h.settings({ enabled: false }));
+      if (moved) h.at(22000, () => h.car.driveTo('SLV', 32500, h.t));
+      h.at(26000, () => { h.car.o.udsMs = 2000; h.settings({ enabled: true }); });
+      h.at(26500, () => events[name](h));
+      h.at(28100, () => { h.car.o.udsMs = 200; });
+      h.run(27900);
+      assert.ok(positionReads(h, 26000).length >= 1, what + ': the read (resent while unanswered)');
+      assert.ok(h.car.jobs.every((j) => j.t < 21000), what + ': nothing moves before the answer');
+      assert.ok(h.logs.some((l) => /waits for the out position check/.test(l)), what + ': ' + h.logs.join('\n'));
+      h.run(60000);
+      if (moved) {
+        assert.ok(h.car.jobs.every((j) => j.t < 21000), what + ': nothing moves');
+        assert.strictEqual(h.status, 'ready', what);
+      } else {
+        assert.ok(Math.abs(h.seat().SLV - 33000) <= TOLERANCE, what + ': returned: ' + h.seat().SLV);
+        assert.strictEqual(h.status, 'ready', what);
+      }
+    });
+  });
+});
+
+test('out position check: a return stopped by unticking keeps where it stopped as the out position, so ticking ' +
+  'again keeps Out and the next buckle finishes the return', () => {
+  const h = outReady();
+  h.at(25000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.at(26500, () => h.settings({ enabled: false }));
+  h.at(31000, () => h.settings({ enabled: true }));
+  h.run(34000);
+  assert.strictEqual(h.status, 'out', h.logs.join('\n'));
+  assert.ok(33000 - h.seat().SLV > 20, 'stopped part way: ' + h.seat().SLV);
+  h.at(35000, () => h.car.set({ beltDR: 0 }, h.t));
+  h.at(36000, () => h.car.set({ beltDR: 1 }, h.t));
+  h.run(50000);
+  assert.ok(Math.abs(h.seat().SLV - 33000) <= TOLERANCE, 'returned: ' + h.seat().SLV);
 });
 
 let passed = 0;
