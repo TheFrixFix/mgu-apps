@@ -16,6 +16,9 @@ check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 wait_for() { i=0; while ! grep -q "$2" "$1" 2>/dev/null; do i=$((i+1)); [ $i -gt 100 ] && return 1; sleep 0.1; done; }
 steps() { grep -c '^volumeStep' "$T/am.log" 2>/dev/null || true; }
 send() { $B/send_dgram "$SOCK" "$@"; }
+press() { $B/send_dgram "$SOCK.press" "$@"; }
+# the mute calls the AudioManager got, in order: "muted 1,unmuted 1,"
+mutes() { grep -E '^(un)?muted|^property' "$T/am.log" 2>/dev/null | tr '\n' ,; }
 
 cleanup() { exec 3>&- 2>/dev/null; kill $HELPER $AM $ROUTER 2>/dev/null; wait 2>/dev/null; rm -rf "$T"; }
 HELPER=; AM=; ROUTER=
@@ -128,6 +131,70 @@ wait_for "$T/helper.log" 'CommandControl available'
 send 52 07 80 , 52 07 7f , 52 07 80; sleep 1
 check "  ...with --accel medium, two clicks back to back: 2, 3" "[ \"\$(last_steps 2)\" = '2,3,' ]"
 stop_helper
+
+# the press as a mute: off by default, live over stdin, then --mute at the start
+restart_am() {
+  if [ -n "$AM" ]; then kill $AM; wait $AM 2>/dev/null; fi
+  : > "$T/am.log"
+  $B/fake_audiomanager "$@" > "$T/am.log" 2>>"$T/am.err" & AM=$!
+  wait_for "$T/am.log" "audiomanager up"
+}
+restart_am
+exec 3<> "$T/ctl"
+: > "$T/helper.log"
+$B/roller-remap-helper --socket "$SOCK" --verbose --control-stdin < "$T/ctl" 2> "$T/helper.log" & HELPER=$!
+wait_for "$T/helper.log" 'CommandControl available'
+check "mute off by default: logged, no press socket" "grep -q 'press mutes off' $T/helper.log && [ ! -e $SOCK.press ]"
+echo "mute on" >&3
+check "live 'mute on': logged, the press socket is there" "wait_for '$T/helper.log' 'press mutes on' && [ -S $SOCK.press ]"
+check "  ...owned by uid 5000 (the HMI), mode 600" "[ \"\$(stat -c '%u %a' $SOCK.press)\" = '5000 600' ]"
+press 52 08 00; sleep 0.5
+check "a 00 with no 01 before it: no call" "[ -z \"\$(mutes)\" ]"
+press 52 08 01; sleep 0.2
+check "no call before the release" "[ -z \"\$(mutes)\" ]"
+press 52 08 00; sleep 0.5
+check "a short press: one mute call on sink 1" "[ \"\$(mutes)\" = 'muted 1,' ]"
+check "  ...answered E_OK" "grep -q 'mute toggle E_OK' $T/helper.log"
+press 52 08 01; sleep 0.2; press 52 08 00; sleep 0.5
+check "the next press unmutes" "[ \"\$(mutes)\" = 'muted 1,unmuted 1,' ]"
+press 52 08 01; sleep 1; press 52 08 00; sleep 0.5
+check "a long press (1 s): no call" "[ \"\$(mutes)\" = 'muted 1,unmuted 1,' ]"
+n=$(steps); press 52 08 01; sleep 0.1; send 52 07 80 , 52 07 7f , 52 07 7e; sleep 0.1; press 52 08 00; sleep 0.5
+check "turns while held: no step, and the press still mutes" \
+  "[ \$(steps) -eq $n ] && [ \"\$(mutes)\" = 'muted 1,unmuted 1,muted 1,' ]"
+send 52 07 80; sleep 0.5
+check "  ...after the release turns step again" "[ \$(steps) -eq $((n+1)) ]"
+press 52 08 01; sleep 0.2; send 52 07 80; sleep 5.2; send 52 07 80; sleep 0.5
+check "a lost release: turns step again after 5 s" "[ \$(steps) -eq $((n+2)) ]"
+press 52 08 01; sleep 0.2; press 52 08 00; sleep 0.5
+check "  ...and the next press is one call" "[ \"\$(mutes)\" = 'muted 1,unmuted 1,muted 1,unmuted 1,' ]"
+press 52 08 01; sleep 0.1; echo "mute off" >&3; echo "mute maybe" >&3
+check "live 'mute off': logged, the press socket is gone; a bad value is ignored" \
+  "wait_for '$T/helper.log' 'ignored command: mute maybe' && [ ! -e $SOCK.press ] && tail -2 $T/helper.log | grep -q 'press mutes off'"
+send 52 07 80; sleep 0.5
+check "  ...and the press open meanwhile no longer holds the turns" "[ \$(steps) -eq $((n+3)) ]"
+echo "mute on" >&3; sleep 0.5; press 52 08 00; sleep 0.5
+check "on again: the 00 of a press from before is no press" "[ \"\$(mutes)\" = 'muted 1,unmuted 1,muted 1,unmuted 1,' ]"
+kill $AM; wait $AM 2>/dev/null; AM=; sleep 0.5
+wait_for "$T/helper.log" 'CommandControl not available'
+press 52 08 01; sleep 0.1; press 52 08 00; sleep 0.5
+check "no AudioManager: the press is dropped and logged" "grep -q 'press dropped' $T/helper.log"
+restart_am; sleep 2
+check "  ...and not sent when it is back" "[ -z \"\$(mutes)\" ]"
+exec 3>&-
+stop_helper
+check "SIGTERM removes the press socket too" "[ ! -e $SOCK.press ] && [ ! -e $SOCK ]"
+
+# no answer to the call: it may have been carried out, so it is never sent again
+restart_am --mute-silent
+: > "$T/helper.log"
+$B/roller-remap-helper --socket "$SOCK" --verbose --mute 2> "$T/helper.log" & HELPER=$!
+check "--mute: logged at start" "wait_for '$T/helper.log' 'press mutes on'"
+wait_for "$T/helper.log" 'CommandControl available'
+press 52 08 01; sleep 0.2; press 52 08 00; sleep 7
+check "no answer: still one call after 7 s" "[ \"\$(mutes)\" = 'muted 1,' ] && ! grep -q 'mute toggle E_OK' $T/helper.log"
+stop_helper
+restart_am
 
 # without --control-stdin stdin is never read (a hand run streamed over SSH must not eat its script)
 : > "$T/helper.log"

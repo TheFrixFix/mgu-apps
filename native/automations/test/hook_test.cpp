@@ -17,6 +17,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <string>
+
+#include "protocol.h"
 
 namespace CommonAPI {
 namespace SomeIP {
@@ -60,13 +63,13 @@ static bool deliver(const std::shared_ptr<vsomeip::message> &m) {
     return fake_capi_count() == before + 1;
 }
 
-static int bind_helper_socket() {
+static int bind_helper_socket(const std::string &path) {
     int fd = socket(AF_UNIX, SOCK_DGRAM, 0);
     sockaddr_un a;
     memset(&a, 0, sizeof a);
     a.sun_family = AF_UNIX;
-    strncpy(a.sun_path, g_path, sizeof a.sun_path - 1);
-    unlink(g_path);
+    strncpy(a.sun_path, path.c_str(), sizeof a.sun_path - 1);
+    unlink(path.c_str());
     if (bind(fd, reinterpret_cast<sockaddr *>(&a), sizeof a) != 0) {
         perror("bind");
         exit(1);
@@ -97,6 +100,64 @@ static void drain(int fd) {
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
 }
 
+// The roller's press with the helper's press socket opened, closed and gone at every point of it.
+static void test_press() {
+    const std::string path = roller_remap::press_socket(g_path);
+    const auto press = [](int value) { return deliver(msg(0xB505, 0x8008, value)); };
+    unlink(path.c_str());
+
+    CHECK(press(0x00), "press, mute off: the value at subscribe (00) passes");
+    CHECK(press(0x01) && press(0x00), "  ...and so does a press, 01 and 00");
+
+    int fd = bind_helper_socket(path);
+    CHECK(press(0x00), "press, mute on: a 00 with no 01 before it passes");
+    CHECK(recv_hex(fd).empty(), "  ...and isn't sent to the helper");
+    CHECK(!press(0x01) && recv_hex(fd) == "52 08 01", "01 kept from the HMI, sent as 52 08 01");
+    CHECK(!press(0x00) && recv_hex(fd) == "52 08 00", "00 kept from the HMI, sent as 52 08 00");
+    CHECK(press(0x00), "  ...a second 00 passes");
+    CHECK(deliver(msg(0xB505, 0x8008, 0x01, vsomeip::message_type_e::MT_RESPONSE)), "b505/8008 as a response passes");
+    CHECK(deliver(msg(0xB505, 0x8008, -1)), "a press with an empty payload passes");
+    CHECK(press(0x03), "an unknown value passes");
+    CHECK(recv_hex(fd).empty(), "  ...none of these went to the helper");
+
+    // the helper gone between down and up, its socket file left behind (a crash) or removed (mute off)
+    CHECK(!press(0x01), "01 taken, then the helper crashes");
+    close(fd);
+    CHECK(!press(0x00), "  ...its 00 is kept from the HMI all the same");
+    CHECK(press(0x01) && press(0x00), "  ...and the next press passes whole");
+    fd = bind_helper_socket(path);
+    CHECK(!press(0x01), "01 taken, then the mute is switched off");
+    close(fd);
+    unlink(path.c_str());
+    CHECK(!press(0x00), "  ...its 00 is kept from the HMI all the same");
+
+    // the mute switched on between down and up
+    CHECK(press(0x01), "01 passed, then the mute is switched on");
+    fd = bind_helper_socket(path);
+    CHECK(press(0x00), "  ...its 00 passes");
+    CHECK(recv_hex(fd).empty(), "  ...and isn't sent to the helper");
+    CHECK(!press(0x01) && !press(0x00), "  ...and the next press is the helper's");
+    drain(fd);
+
+    // lost releases
+    CHECK(!press(0x01) && !press(0x01) && !press(0x00), "a lost 00 of a taken press: the next press is taken whole");
+    drain(fd);
+    close(fd);
+    unlink(path.c_str());
+    CHECK(press(0x01), "01 passed, its 00 lost, the mute switched on");
+    fd = bind_helper_socket(path);
+    CHECK(press(0x01) && press(0x00), "  ...the HMI gets the next press whole, so its open one ends");
+    CHECK(!press(0x01) && !press(0x00), "  ...and the one after is the helper's");
+    drain(fd);
+
+    errno = 4321;
+    press(0x01);
+    press(0x00);
+    CHECK(errno == 4321, "errno unchanged by a forwarded press");
+    close(fd);
+    unlink(path.c_str());
+}
+
 int main() {
     g_path = getenv("ROLLER_REMAP_SOCKET");
     if (!g_path) {
@@ -113,7 +174,7 @@ int main() {
     fake_capi_last(&s, &m, &b);
     CHECK(s == W && m == 0x8007 && b == 0x80, "  ...unchanged (b505/8007 80)");
 
-    int fd = bind_helper_socket();
+    int fd = bind_helper_socket(g_path);
     CHECK(!deliver(msg(W, 0x8007, 0x80)), "helper up: roller turn 80 kept from the HMI");
     CHECK(recv_hex(fd) == "52 07 80", "  ...and sent to the helper as 52 07 80");
     CHECK(!deliver(msg(W, 0x8007, 0x7f)), "roller idle 7f kept from the HMI");
@@ -121,7 +182,8 @@ int main() {
     CHECK(!deliver(msg(W, 0x8007, 0x79)), "fast spin 79 (6 down) kept from the HMI");
     CHECK(recv_hex(fd) == "52 07 79", "  ...and sent as 52 07 79");
 
-    CHECK(deliver(msg(W, 0x8008, 0x01)), "roller press passes (stage 1)");
+    CHECK(deliver(msg(W, 0x8008, 0x01)), "mute off (no press socket): roller press passes");
+    CHECK(deliver(msg(W, 0x8008, 0x00)), "  ...and its release");
     CHECK(deliver(msg(W, 0x8002, 0x01)), "wheel volume button passes");
     CHECK(deliver(msg(W, 0x8005, 0x01)), "list button passes");
     CHECK(deliver(msg(0xB504, 0x8007, 0x80)), "other service, same event id, passes");
@@ -134,6 +196,7 @@ int main() {
     deliver(msg(W, 0x8007, 0x80));
     CHECK(errno == 4321, "errno unchanged by a forwarded turn");
     drain(fd);
+    test_press();
 
     // Helper alive but not reading: once its queue is full the turns pass, and nothing blocks.
     int passed = 0;

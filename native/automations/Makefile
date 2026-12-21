@@ -5,7 +5,7 @@
 #   ./build.sh [target]     on the Mac: runs make in the build container (image built when missing)
 #   make                    in the container: build/libroller-remap-hook.so, build/roller-remap-helper,
 #                           build/easy-exit-helper
-#   make test               in the container: accel_test, hook_test (plain, and with mgu-inputgate.so before and
+#   make test               in the container: accel_test, press_test, hook_test (plain, and with mgu-inputgate.so before and
 #                           after it), helper_test, easy_exit_test
 #
 # CAR_LIBS: a folder with the car's libvsomeip3.so.3.1.34, libvsomeip3-cfg.so.3.1.34 (the configuration
@@ -32,7 +32,7 @@ $(B)/libroller-remap-hook.so: src/hook.cpp src/protocol.h src/hook.map | $(B)
 	$(CXX) $(CXXFLAGS) $(V2) -fPIC -fvisibility=hidden -shared -Wl,-z,defs -Wl,--version-script=src/hook.map \
 	  -o $@ src/hook.cpp -ldl -lpthread
 
-$(B)/roller-remap-helper: src/helper.cpp src/protocol.h src/accel.h | $(L)/.done
+$(B)/roller-remap-helper: src/helper.cpp src/protocol.h src/accel.h src/press.h | $(L)/.done
 	$(CXX) $(CXXFLAGS) $(V3) $(UNIT_LD) -o $@ src/helper.cpp -L$(L) -lvsomeip3 -lpthread -Wl,-rpath-link,$(L)
 
 $(B)/easy-exit-helper: src/easy_exit_helper.cpp | $(L)/.done
@@ -54,7 +54,7 @@ $(L)/.done: test/dlt_stub.c | $(B)
 $(B)/libfake-capi.so: test/fake_capi.cpp | $(L)/.done
 	$(CXX) $(CXXFLAGS) $(V2) -fPIC -fvisibility=hidden -shared -o $@ $< -L$(L) -lvsomeip
 
-$(B)/hook_test: test/hook_test.cpp $(B)/libfake-capi.so
+$(B)/hook_test: test/hook_test.cpp src/protocol.h $(B)/libfake-capi.so
 	$(CXX) $(CXXFLAGS) $(V2) -o $@ $< -L$(B) -lfake-capi -L$(L) -lvsomeip -Wl,-rpath-link,$(L)
 
 $(B)/fake_audiomanager: test/fake_audiomanager.cpp | $(L)/.done
@@ -64,6 +64,9 @@ $(B)/fake_car: test/fake_car.cpp | $(L)/.done
 	$(CXX) $(CXXFLAGS) $(V3) -o $@ $< -L$(L) -lvsomeip3 -lpthread -Wl,-rpath-link,$(L)
 
 $(B)/accel_test: test/accel_test.cpp src/accel.h | $(B)
+	$(CXX) $(CXXFLAGS) -Isrc -o $@ $<
+
+$(B)/press_test: test/press_test.cpp src/press.h | $(B)
 	$(CXX) $(CXXFLAGS) -Isrc -o $@ $<
 
 $(B)/send_dgram: test/send_dgram.c | $(B)
@@ -80,9 +83,11 @@ check-symbol: $(B)/libroller-remap-hook.so
 HOOK = $(abspath $(B)/libroller-remap-hook.so)
 IG   = $(abspath $(CAR_LIBS))/mgu-inputgate.so
 RUN_HOOK = LD_LIBRARY_PATH=$(B):$(L) ROLLER_REMAP_SOCKET=/tmp/rr-hook-test.sock
-test: all check-symbol $(B)/accel_test $(B)/hook_test $(B)/fake_audiomanager $(B)/send_dgram $(B)/fake_car
+test: all check-symbol $(B)/accel_test $(B)/press_test $(B)/hook_test $(B)/fake_audiomanager $(B)/send_dgram $(B)/fake_car
 	@echo "== accel_test"
 	timeout -s KILL 30 $(B)/accel_test
+	@echo "== press_test"
+	timeout -s KILL 30 $(B)/press_test
 	@echo "== hook_test"
 	timeout -s KILL 30 env $(RUN_HOOK) LD_PRELOAD=$(HOOK) $(B)/hook_test
 	@echo "== hook_test, preloaded before mgu-inputgate.so"

@@ -53,7 +53,7 @@ const OnlineApp = require('oap-sdk/src/core/OnlineApp.js');
 const logging = require('oap-sdk/src/logging/logging');
 const { BackendClient } = require('./backend_client.js');
 const filelog = require('./filelog.js');
-const { HELP, LONG_LABELS, paneText, withStatus, rollerView, masterView, accelView, doubleStepsView, easyExitView,
+const { HELP, LONG_LABELS, paneText, withStatus, rollerView, masterView, accelView, doubleStepsView, pressMutesView, easyExitView,
     passengerEasyExitView, rearBlockView, returnIfMovedView, exitPositionView, ACCEL_LEVELS, EXIT_MODES, MOVE_BACKS } = require('./view.js');
 
 const logger = logging.getSDKLogger();
@@ -71,7 +71,9 @@ const MASTER_STATUS_NAME = 'autoMasterStatus';
 const ROLLER_NAME = 'autoRoller';
 const ACCEL_NAME = 'autoRollerAccel';
 const DOUBLE_NAME = 'autoRollerDouble';
+const PRESS_NAME = 'autoRollerPress';
 const ROLLER_LABEL = 'Roller for volume';
+const PRESS_LABEL = 'Roller press mutes';
 const EASY_EXIT_LABEL = 'Easy exit';
 /* the preview a focusable row names (half width only): its pane */
 const paneOf = (name) => `${name}Pane`;
@@ -186,7 +188,7 @@ class AutomationsApp extends OnlineApp {
         const stateNames = [STATE_NAME].concat(Object.keys(PAGES).map((k) => PAGES[k]));
         this._states = stateNames.map((name) => rhmi.getByName(name));
         this._state = this._states[0];
-        const names = [MASTER_NAME, MASTER_STATUS_NAME, ROLLER_NAME, ACCEL_NAME, DOUBLE_NAME].concat(Object.keys(ENTRIES));
+        const names = [MASTER_NAME, MASTER_STATUS_NAME, ROLLER_NAME, ACCEL_NAME, DOUBLE_NAME, PRESS_NAME].concat(Object.keys(ENTRIES));
         Object.keys(SEATS).forEach((seat) => Object.keys(SEATS[seat]).filter((k) => k !== 'view')
             .forEach((k) => names.push(SEATS[seat][k])));
         /* half width: every focusable row but an entry row has its pane */
@@ -201,6 +203,7 @@ class AutomationsApp extends OnlineApp {
         presses[MASTER_NAME] = () => this._onPress(MASTER_NAME, masterView, (v) => this._client.set('master', !v.checked));
         presses[ROLLER_NAME] = () => this._onPress(ROLLER_NAME, rollerView, (v) => this._client.set('rollerRemap', !v.checked));
         presses[DOUBLE_NAME] = () => this._onPress(DOUBLE_NAME, doubleStepsView, (v) => this._client.setDoubleSteps(!v.checked));
+        presses[PRESS_NAME] = () => this._onPress(PRESS_NAME, pressMutesView, (v) => this._client.setPressMutes(!v.checked));
         Object.keys(ENTRIES).forEach((name) => { presses[name] = () => this._openState(name, ENTRIES[name]); });
         Object.keys(SEATS).forEach((seat) => {
             const s = SEATS[seat];
@@ -401,6 +404,10 @@ class AutomationsApp extends OnlineApp {
         this._renderPane(ROLLER_NAME, paneText(roller.live, HELP.roller));
         this._renderDropDown(ACCEL_NAME, accelView(state));
         this._renderBox(DOUBLE_NAME, doubleStepsView(state));
+        const press = pressMutesView(state);
+        this._renderBox(PRESS_NAME, press);
+        this._renderStatusRow(PRESS_NAME, PRESS_LABEL, press);
+        this._renderPane(PRESS_NAME, paneText(press.live, HELP.press));
         Object.keys(SEATS).forEach((seat) => this._renderSeat(seat, state));
     }
 

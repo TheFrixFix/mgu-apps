@@ -92,9 +92,11 @@ function fakeProc(dir, hmi) {
   }
   return proc;
 }
-function setMaps(proc, withHook) {
+// version: the hook's, as the Store's folder names it (null: a path with no version in it)
+function setMaps(proc, withHook, version) {
   const lines = ['7f0000000000-7f0000001000 r-xp 00000000 b3:07 12 /var/opt/mgu-inputgate/versions/1.2.1/mgu-inputgate.so'];
-  if (withHook) lines.push('7f0000002000-7f0000003000 r-xp 00000000 b3:0a 34 /var/opt/automations/versions/0.1.0/libroller-remap-hook.so');
+  if (withHook) lines.push('7f0000002000-7f0000003000 r-xp 00000000 b3:0a 34 /var/opt/automations-roller-hook/' +
+    (version === null ? '' : 'versions/' + (version || '0.1.0') + '/') + 'libroller-remap-hook.so');
   fs.writeFileSync(path.join(proc, '1234', 'maps'), lines.join('\n') + '\n');
 }
 
@@ -245,7 +247,7 @@ test('first start: state sent on connect, roller off at medium, socket mode 0666
   await waitFor(() => (fs.statSync(t.b.sock).mode & 0o777) === 0o666, 'socket mode 0666');
   const c = t.client();
   await c.waitFirstState();
-  assert.deepStrictEqual(c.last(), { version: 1, master: { enabled: true, hookLoaded: true, restartNeeded: false }, rollerRemap: { enabled: false, status: 'off', detail: '', acceleration: 'medium', accelerationApplied: null, doubleSteps: false },
+  assert.deepStrictEqual(c.last(), { version: 1, master: { enabled: true, hookLoaded: true, restartNeeded: false }, rollerRemap: { enabled: false, status: 'off', detail: '', acceleration: 'medium', accelerationApplied: null, doubleSteps: false, pressMutes: false, pressSupported: false },
     easyExit: { enabled: false, status: 'off', detail: '', exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null, rearBlock: true, returnIfMoved: true, shadow: true,
       passenger: { enabled: false, status: 'off', detail: '', exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null, rearBlock: true, returnIfMoved: true } } });
   assert.ok(!fs.existsSync(t.b.flag), 'no flag file');
@@ -281,7 +283,7 @@ test('version-1 settings: low becomes medium, medium and high become medium, a m
   d.send({ cmd: 'set', id: 2, feature: 'rollerRemap', enabled: true });
   await d.waitStatus('active');
   const saved = JSON.parse(fs.readFileSync(t.b.settings, 'utf8'));
-  assert.deepStrictEqual([saved.version, saved.rollerRemap], [3, { enabled: true, acceleration: 'medium', doubleSteps: false }]);
+  assert.deepStrictEqual([saved.version, saved.rollerRemap], [3, { enabled: true, acceleration: 'medium', doubleSteps: false, pressMutes: false }]);
   assert.ok(/^args \d+ --accel medium --control-stdin$/m.test(fs.readFileSync(t.b.helperLog, 'utf8')));
   await t.b.stop();
   // version 2: low is the new low, and a missing enabled is the default (off)
@@ -299,7 +301,7 @@ test('set on: ok reply, starting then active; setting saved atomically', async (
   c.send({ cmd: 'set', id: 7, feature: 'rollerRemap', enabled: true });
   assert.deepStrictEqual(await t.c(c).reply(7), { ok: true, id: 7 });
   await c.waitStatus('active');
-  assert.deepStrictEqual(JSON.parse(fs.readFileSync(t.b.settings, 'utf8')).rollerRemap, { enabled: true, acceleration: 'medium', doubleSteps: false });
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(t.b.settings, 'utf8')).rollerRemap, { enabled: true, acceleration: 'medium', doubleSteps: false, pressMutes: false });
   assert.deepStrictEqual(fs.readdirSync(path.dirname(t.b.settings)), ['settings.json']);
   assert.strictEqual(t.b.helperPids('start').length, 1);
 });
@@ -627,7 +629,7 @@ test('double steps: live to the running helper, passed at the next start, saved,
   assert.strictEqual(c.last().rollerRemap.acceleration, 'low', 'the level stays');
   c.send({ cmd: 'set', id: 2, feature: 'rollerRemap', doubleSteps: 1 });
   assert.strictEqual((await c.reply(2)).ok, false);
-  assert.deepStrictEqual(JSON.parse(fs.readFileSync(t.b.settings, 'utf8')).rollerRemap, { enabled: true, acceleration: 'low', doubleSteps: true });
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(t.b.settings, 'utf8')).rollerRemap, { enabled: true, acceleration: 'low', doubleSteps: true, pressMutes: false });
   await t.b.stop();
   await t.b.start();
   const c2 = t.client();
@@ -637,6 +639,55 @@ test('double steps: live to the running helper, passed at the next start, saved,
   assert.deepStrictEqual(await c2.reply(3), { ok: true, id: 3 });
   await waitFor(() => /^cmd \d+ double off$/m.test(log()) && /^cmd \d+ accel medium$/m.test(log()), 'both changes sent');
   await waitFor(() => c2.last().rollerRemap.doubleSteps === false && c2.last().rollerRemap.acceleration === 'medium', 'both in the state');
+});
+
+test('press mutes: off by default, live to the running helper, passed at the next start, saved, bad values refused', async (t) => {
+  fs.mkdirSync(path.join(t.dir, 'var'));
+  fs.writeFileSync(t.b.settings, JSON.stringify({ version: 3, rollerRemap: { enabled: true, acceleration: 'low', pressMutes: 1 } }));
+  await t.b.start();
+  const c = t.client();
+  await c.waitStatus('active');
+  assert.strictEqual(c.last().rollerRemap.pressMutes, false, 'only a real true is on');
+  const log = () => fs.readFileSync(t.b.helperLog, 'utf8');
+  assert.ok(/^args \d+ --accel low --control-stdin$/m.test(log()), 'off: no --mute');
+  const pid = t.b.helperPids('start')[0];
+  c.send({ cmd: 'set', id: 1, feature: 'rollerRemap', pressMutes: true });
+  assert.deepStrictEqual(await c.reply(1), { ok: true, id: 1 });
+  await waitFor(() => c.last().rollerRemap.pressMutes === true, 'on in the state');
+  await waitFor(() => new RegExp('^cmd ' + pid + ' mute on$', 'm').test(log()), 'sent over stdin');
+  assert.deepStrictEqual(t.b.helperPids('start'), [pid], 'same helper, no restart');
+  c.send({ cmd: 'set', id: 2, feature: 'rollerRemap', pressMutes: 'yes' });
+  assert.deepStrictEqual(await c.reply(2), { ok: false, id: 2, error: 'pressMutes must be true or false' });
+  c.send({ cmd: 'set', id: 3, feature: 'rollerRemap', enabled: false });
+  await c.waitStatus('off');
+  assert.strictEqual(c.last().rollerRemap.pressMutes, true, 'kept while the roller is off');
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(t.b.settings, 'utf8')).rollerRemap,
+    { enabled: false, acceleration: 'low', pressMutes: true, doubleSteps: false });
+  await t.b.stop();
+  await t.b.start();
+  const c2 = t.client();
+  c2.send({ cmd: 'set', id: 4, feature: 'rollerRemap', enabled: true });
+  await c2.waitStatus('active');
+  assert.ok(/^args \d+ --accel low --control-stdin --mute$/m.test(log()), 'passed at the start');
+  c2.send({ cmd: 'set', id: 5, feature: 'rollerRemap', pressMutes: false });
+  await waitFor(() => /^cmd \d+ mute off$/m.test(log()) && c2.last().rollerRemap.pressMutes === false, 'off again, live');
+});
+
+test('pressSupported: whether the loaded hook takes the press, by its version; the volume works with an old one', async (t) => {
+  await t.b.start();   // the fake HMI has hook 0.1.0
+  const c = t.client();
+  c.send({ cmd: 'set', id: 1, feature: 'rollerRemap', enabled: true, pressMutes: true });
+  await c.waitStatus('active');
+  assert.strictEqual(c.last().rollerRemap.pressSupported, false, '0.1.0 forwards only the turns; the roller is active all the same');
+  const steps = [['0.2.0', true], ['0.1.9', false], ['0.10.0', true], [null, false], ['1.0.0', true]];
+  for (let i = 0; i < steps.length; i++) {
+    setMaps(t.proc, true, steps[i][0]);
+    await waitFor(() => c.last().rollerRemap.pressSupported === steps[i][1], 'hook ' + steps[i][0] + ': ' + steps[i][1]);
+  }
+  assert.strictEqual(c.last().rollerRemap.status, 'active');
+  setMaps(t.proc, false);
+  await c.waitStatus('no-hook');
+  assert.strictEqual(c.last().rollerRemap.pressSupported, false, 'no hook, no press');
 });
 
 // The feature interface (lib/backend.js), in-process with two fake feature modules: the master switch and `set`

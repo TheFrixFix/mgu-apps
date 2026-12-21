@@ -3,16 +3,21 @@
 
 The detail behind [`native/automations/README.md`](../native/automations/README.md); file paths below are inside `native/automations/` unless they start at the repo root.
 
-The steering-wheel roller steps the volume exactly like the center-console knob (stage 1: volume only; the roller press is untouched), in two pieces; and easy exit's car helper is a third program:
+The steering-wheel roller steps the volume exactly like the center-console knob and, as an option, its press mutes like the knob's, in two pieces; and easy exit's car helper is a third program:
 
 - **`libroller-remap-hook.so`** (`src/hook.cpp`): preloaded into the HMI (`HmiMain3D`).
   Overrides `CommonAPI::SomeIP::Connection::handleProxyReceive` and sends each roller turn notification (`0xB505`/`0x8007`) as a 3-byte datagram (`'R'`, `0x07`, value; `src/protocol.h`) to `/run/roller-remap/roller.sock`, non-blocking.
   If the send fails (no helper, socket gone, queue full) the message goes on to the HMI as stock.
+  Each roller press (`0x8008`: `01` down, `00` up) goes the same way (`'R'`, `0x08`, value) to a second socket, `/run/roller-remap/roller.sock.press`, which exists only while the mute is on.
+  A press goes whole to one side: whoever got its `01` gets its `00`, also when the helper went away or the mute was switched in between, so the HMI never sees half a press; a `00` with no `01` before it (the value at subscribe) is the HMI's.
   Chains with `mgu-inputgate.so` through `RTLD_NEXT`; exports only that one symbol (`src/hook.map`).
 - **`roller-remap-helper`** (`src/helper.cpp`): a vsomeip 3 app.
   Each datagram becomes `CommandControl.volumeStep(sink 1, value - 0x7f)` (`0xB020`, instance 1, method 4), the call the knob ends in, scaled by the acceleration (`src/accel.h`): `--accel off|low|medium` (default off = exactly the clicks), and with `--control-stdin` a line `accel LEVEL` on stdin changes it live; it logs `acceleration LEVEL` at start and after each change.
   With `--double` (or a line `double on` / `double off`; logged as `double steps on` / `off`) every click is two steps and the acceleration adds less.
   A slow click is always one step (two with `--double`); faster turning multiplies, with caps per notification and an upward budget per second (the numbers and the visit-4 data behind them: the workspace's `car-docs/steering-wheel-remap.md`).
+  With `--mute` (or a line `mute on` / `mute off`; logged as `press mutes on` / `off`) it listens on the press socket too, and a short press (`src/press.h`: up to 729 ms, the knob's limit) sends one `CommandControl.setMainSinkSoundProperty(sink 1, {27, 1})` (method 6), on the release.
+  That call toggles the mute, so it is sent once per press and never repeated, also when no answer comes; a longer press does nothing.
+  Turns are ignored while the roller is held, for at most 5 s (a lost release).
   Logs `AudioManager CommandControl available` / `not available` on stderr (the Automations backend reads these).
   Run by `tools/automations/`.
   Sets its own core-file limit to 1 byte first thing (`setrlimit`), so a crash ends only itself and leaves no core for the crash handler to act on.
@@ -41,9 +46,10 @@ The build is reproducible (same sha256 from a fresh build folder), so `check-pre
 
 Tests (`make test`):
 - `accel_test`: the acceleration curve (slow clicks 1, fast spin multiplied, caps, upward budget, reversal and pause reset, Off exact, the same with double steps) and a replay of the visit-4 fast spin's timing.
+- `press_test`: the press's timing (the 729 ms limit, a `00` with no `01`, a lost release).
 - `check-symbol`: the hook exports the car's mangled symbol and nothing else.
-- `hook_test` against a fake CommonAPI, three times: alone, preloaded before and after the car's `mgu-inputgate.so`.
-- `helper_test.sh`: the helper against `fake_audiomanager` on the car's own libvsomeip3, including its core-file limit, `--accel` and `--double`, the live `accel` and `double` commands over stdin, and stdin left alone without `--control-stdin`.
+- `hook_test` against a fake CommonAPI, three times: alone, preloaded before and after the car's `mgu-inputgate.so`; the press with the mute on, off, and switched or the helper gone between down and up.
+- `helper_test.sh`: the helper against `fake_audiomanager` on the car's own libvsomeip3, including its core-file limit, `--accel` and `--double`, the live `accel`, `double` and `mute` commands over stdin, the press (short, long, turns while held, a lost release, no AudioManager, one call only when no answer comes), and stdin left alone without `--control-stdin`.
 - `easy_exit_test.sh`: `easy-exit-helper` against `fake_car` (VehicleCondition `0x1531`, speed and brake `0xb519` with two methods, and the diagnostic gateway `0xf8a6` instance 128: method 1, then the module's answer as event `0x8001`; a reply delay, a silent mode, services stopped and offered again), on the car's own libvsomeip3: subscriptions answered and their values delivered, calls answered (and refused), diagnostic requests carried and answered, a STOP sent while a request is out and another held goes out before the held one, `no reply`, `not there`, a lost service reported (`down`, its calls failed) and back (`up`, values again without a new `sub`), bad lines, a second client beside it on the gateway (as Comfort's helper is on the car), EOF and SIGTERM.
 
 ## Status
@@ -52,4 +58,5 @@ Tests (`make test`):
 
 Bench-tested (2026-12-12, plus `check-prebuilt`; 2026-12-14, levels off/low/medium; 2026-12-15, with easy exit's helper).
 Car-tested once by hand at visit 4 (2026-12-13): the hook loaded beside inputgate and the roller stepped the volume 1:1; acceleration was added after.
+The press as a mute is bench-tested only (2026-12-21); its call was sent by hand on the car, where it muted and unmuted in step with the knob.
 Installing through the mgu-store (`mgu-repo.json`) was used at visit 5 (2026-12-14), with the acceleration; the hand install (`tools/automations/preload/`, `tools/automations/visit/`) is kept as files only.

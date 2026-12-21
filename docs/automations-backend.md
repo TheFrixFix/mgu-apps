@@ -57,6 +57,7 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
   On stop: SIGTERM, SIGKILL after 3 s.
   Started as `roller-remap-helper --accel <level> --control-stdin`; a level changed while it runs goes to its stdin as `accel <level>` (no restart), and its `acceleration <level>` line is reported back as `accelerationApplied`.
   `rollerRemap.doubleSteps` (default off) adds `--double`, and goes to a running helper as `double on` / `double off`.
+  `rollerRemap.pressMutes` (default off) likewise: `--mute`, `mute on` / `mute off`.
 - Master switch (`master.enabled`, default on; old settings files without it read as on): off stops the helper, then writes the flag file `/var/opt/automations/hook-disabled` atomically (`AUTOMATIONS_HOOK_FLAG` for tests), and refuses feature `set`s (`master off`); every feature reports `master-off`.
   On removes the flag and starts the enabled features.
   `master.hookLoaded` comes from the HMI's maps; `restartNeeded` is on but not loaded.
@@ -64,6 +65,7 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
   A feature toggle never needs a restart.
 - `lib/hook.js`: `HookWatcher` (`master.hookLoaded`, and `rollerRemap`'s `no-hook`): `no-hook` unless `/proc/<HmiMain3D pid>/maps` lists `libroller-remap-hook.so` (re-read every 5 s; no HMI process also counts as `no-hook`).
   It wins over `error`/`starting`/`active`; the helper runs anyway.
+  `rollerRemap.pressSupported`: the maps name the hook's real path (`/var/opt/automations-roller-hook/versions/<version>/…`), so the loaded hook's version is read from there; the press needs 0.2.0 (`PRESS_SINCE`).
 
 ## Test
 
@@ -175,5 +177,5 @@ Hand-installed once for the first car test (visit 4, 2026-12-13) and removed the
 Installed from the Store at visit 5 (2026-12-14, the roller remap).
 Easy exit (0.2.0) decided right in shadow mode on the car and moved the seat there and back, but stops on purpose came about 3 s late; 0.2.1 fixes that and passed the parked motion test on the car (visit 7, 2026-12-15).
 0.2.2 (the belt memory) and 0.3.0 (the seat switch signal, the memory 1 fix, the passenger seat), 0.3.1 (both seats' switch signals acting per seat, memory 2), 0.3.2 (the return after a missed event: a switch-on after a sleep, the door shut last, a belt through unknown), 0.3.3 (a driver-profile change cancels the return), 0.3.4 (the "buckle again" hint while Out), 0.3.6 (the driver's Out kept after easy exit was off, or over a service start, only while the seat is still at its out position), 0.4.0 (each seat's own rear block and return-if-moved), 0.4.1 (a front backrest fold during the exit stops it), 0.4.2 (a return waits while the seat module moves the seat after a fold), 0.4.3 (a sleep told by `/proc/uptime`, so a wall-clock step keeps the readings) and 0.4.4 (the driver's exit on unbuckling with the door open in P) are tested off the car only.
-So are 0.4.5 (the roller's option for two volume steps per click) and 0.4.6 (the exit on unbuckling at once instead of after 1 s, and a seat position of exactly 32768 no longer failing a move).
+So are 0.4.5 (the roller's option for two volume steps per click), 0.4.6 (the exit on unbuckling at once instead of after 1 s, and a seat position of exactly 32768 no longer failing a move) and 0.4.7 (the roller's press as a mute).
 Shadow mode is still the default on a fresh install: real seat motion needs `easyExit.shadow` set to `false`; an update keeps the setting.

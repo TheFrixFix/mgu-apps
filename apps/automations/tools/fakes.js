@@ -121,6 +121,9 @@ class FakeBackend extends EventEmitter {
         } else if (m.cmd === 'set' && m.feature === 'rollerRemap' && m.doubleSteps !== undefined) {
             this._send(sock, { ok: true, id: m.id });
             this.push({ doubleSteps: m.doubleSteps });
+        } else if (m.cmd === 'set' && m.feature === 'rollerRemap' && m.pressMutes !== undefined) {
+            this._send(sock, { ok: true, id: m.id });
+            this.push({ pressMutes: m.pressMutes });
         } else if (m.cmd === 'set' && m.feature === 'rollerRemap') {
             this._send(sock, { ok: true, id: m.id });
             const r = this.state.rollerRemap;

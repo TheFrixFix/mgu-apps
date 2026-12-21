@@ -69,6 +69,11 @@ class BackendClient extends EventEmitter {
         return this._send({ cmd: 'set', id: this._nextId++, feature: 'rollerRemap', doubleSteps: on });
     }
 
+    /* Sends {"cmd":"set","feature":"rollerRemap","pressMutes":on}; its id, or null while not connected. */
+    setPressMutes(on) {
+        return this._send({ cmd: 'set', id: this._nextId++, feature: 'rollerRemap', pressMutes: on });
+    }
+
     /* Sends {"cmd":"set","feature":"easyExit",...fields} (exitMode, moveBack, saveAllAxes, rearBlock,
      * returnIfMoved, or passenger: { enabled, exitMode, moveBack, saveAllAxes }); its id, or null. */
     setEasyExit(fields) {

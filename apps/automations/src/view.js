@@ -12,7 +12,8 @@
  *
  * Parts: masterView, rollerView (checkbox: { available, checked, status,
  * short, live }), accelView (drop-down: { available, selected }),
- * doubleStepsView (checkbox: { available, checked });
+ * doubleStepsView (checkbox: { available, checked }), pressMutesView (a
+ * checkbox with a status, as rollerView);
  * easyExitView and passengerEasyExitView (each seat's "Easy exit", via
  * seatExitView and exitLive), rearBlockView and returnIfMovedView (each
  * seat's own flag, via seatFlagView), exitPositionView (a seat's exit
@@ -40,7 +41,8 @@ const HELP = {
         'Needs a head-unit restart: hold the volume knob for 30 s after enabling.',
     accel: '• Off: the same step for every click.\n• Low, Medium: fast turns take bigger steps.',
     double: '• On: two volume steps per click, about a short press of the volume buttons. Fast turns speed up less.\n' +
-        '• Off: one step per click.'
+        '• Off: one step per click.',
+    press: 'Remap a press of the roller to mute/unmute audio. Same as pressing the volume knob. Roller will no longer select in the instrument cluster\'s lists.'
 };
 
 /* A half-width row's label -> its full-width label (the rows whose label differs). */
@@ -156,6 +158,23 @@ function doubleStepsView(state) {
         return { available: false, checked: false };
     }
     return { available: rollerView(state).available, checked: r.doubleSteps };
+}
+
+const PRESS_NO_HOOK_LIVE = badLive('Update "Automations: roller hook" in the Store, then restart the head unit.');
+
+/* "Roller press mutes": usable only while the roller remap is on (it mutes
+ * only with it), its tick kept meanwhile; greyed and unticked with a backend
+ * without the field (older). Ticked with a loaded hook that doesn't take the
+ * press yet, it says so. */
+function pressMutesView(state) {
+    const r = state && state.rollerRemap;
+    if (!r || typeof r.pressMutes !== 'boolean') {
+        return { available: false, checked: false, status: '', short: '', live: null };
+    }
+    const available = rollerView(state).available && r.enabled;
+    const waits = available && r.pressMutes && r.pressSupported === false;
+    return { available, checked: r.pressMutes, status: waits ? STATUS_TEXT['no-hook'] : '', short: waits ? ROLLER_SHORT['no-hook'] : '',
+        live: waits ? PRESS_NO_HOOK_LIVE : null };
 }
 
 /* Easy exit (docs/automations-protocol.md, easyExit.status). */
@@ -347,4 +366,4 @@ function exitPositionView(state, saveError, seat) {
     };
 }
 
-module.exports = { HELP, LONG_LABELS, paneText, withStatus, returnIfMovedView, rearBlockView, exitPositionView, EXIT_MODES, MOVE_BACKS, NO_EXIT_POSITION, easyExitView, passengerEasyExitView, EASY_EXIT_TEXT, NEEDS_NEWER_SERVICE, rollerView, masterView, accelView, doubleStepsView, ACCEL_LEVELS, STATUS_TEXT, NO_SERVICE, MASTER_OFF_STILL_LOADED, MASTER_ON_NOT_LOADED };
+module.exports = { HELP, LONG_LABELS, paneText, withStatus, returnIfMovedView, rearBlockView, exitPositionView, EXIT_MODES, MOVE_BACKS, NO_EXIT_POSITION, easyExitView, passengerEasyExitView, EASY_EXIT_TEXT, NEEDS_NEWER_SERVICE, rollerView, masterView, accelView, doubleStepsView, pressMutesView, ACCEL_LEVELS, STATUS_TEXT, NO_SERVICE, MASTER_OFF_STILL_LOADED, MASTER_ON_NOT_LOADED };
