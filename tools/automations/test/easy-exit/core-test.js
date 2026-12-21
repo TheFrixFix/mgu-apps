@@ -2421,6 +2421,94 @@ test('visit 10 E replayed: out at the switch-off; the car\'s short wake, the sle
   assertMotorsStopped(h);
 });
 
+// Visit 11's D: the exit on unbuckling with the door open, the car on in P throughout. The first motor job sent at or
+// after `from`, which must come within a job's round trips of it.
+const VISIT11_SIGNALS = ['cond', 'gear', 'speed', 'brake', 'belt', 'door'];
+function assertStartsAt(h, from, what) {
+  const first = jobsSent(h).filter((j) => j.t >= from)[0];
+  assert.ok(first && first.t - from < 800, what + ' at ' + from + ': ' + JSON.stringify(first) + '\n' + h.logs.join('\n'));
+}
+function assertNoJobs(h, from, to, what) {
+  assert.deepStrictEqual(jobsSent(h).filter((j) => j.t >= from && j.t < to), [], what + ': ' + h.logs.join('\n'));
+}
+
+// Visit 11's D4 and D5 (fixtures/visit11-buckle-in-exit.tsv, its header has the timeline); the simulated car adds the
+// seat and its positions.
+const VISIT11B = { doorOpen: 9907, buckled: 11976, doorShut: 21967, doorOpenAgain: 43789, buckledAgain: 49574,
+  unbuckled: 56976, shutFromOutside: 73789, buckledInside: 96256, end: 105000 };
+test('visit 11 D4 and D5 replayed: the driver\'s buckle stops the exit and the seat returns only once the door shuts; ' +
+  'after the next exit the driver buckles, unbuckles, gets out and shuts the door from outside: the seat stays out ' +
+  'until the buckle inside', () => {
+  const sat = { SLV: 33079, SHV: 32719 };
+  const h = new Harness({ core: AUTOMATIC, settings: VISIT10_FIXED, car: { seat: sat, quiet: VISIT11_SIGNALS } });
+  h.replay(loadRecording(path.join(__dirname, 'fixtures', 'visit11-buckle-in-exit.tsv')).events);
+  h.run(VISIT11B.doorShut - 1);
+  assertNoJobs(h, 0, VISIT11B.doorOpen + HOLD_MS, 'nothing before the door has been open for 1 s');
+  assertStartsAt(h, VISIT11B.doorOpen + HOLD_MS, 'the exit');
+  assertNoJobs(h, VISIT11B.buckled + 300, VISIT11B.doorShut, 'nothing after the buckle while the door is open');
+  assert.ok(h.seat().SLV > VISIT10_FIXED.exitPosition.SLV + 50, 'stopped on the way: ' + h.seat().SLV);
+  assert.strictEqual(h.status, 'out: returns when the door shuts');
+  h.run(VISIT11B.doorOpenAgain);
+  assertStartsAt(h, VISIT11B.doorShut, 'the return');
+  assertAt(h, sat, 'returned');
+  assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+  h.run(VISIT11B.unbuckled - 1);
+  assertStartsAt(h, VISIT11B.doorOpenAgain + HOLD_MS, 'the second exit');
+  assert.strictEqual(h.status, 'out: returns when the door shuts', 'buckled with the door open');
+  h.run(VISIT11B.buckledInside - 1);
+  assert.strictEqual(h.status, 'out', 'the return no longer waits once unbuckled');
+  assertNoJobs(h, VISIT11B.buckledAgain + 300, VISIT11B.buckledInside, 'the door shut from outside moves nothing');
+  h.run(VISIT11B.end);
+  assertStartsAt(h, VISIT11B.buckledInside, 'the last return');
+  assertAt(h, sat, 'returned to where the driver sat first');
+  assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+  assertMotorsStopped(h);
+});
+
+// Visit 11's D9 (fixtures/visit11-fold-ready.tsv, its header has the timeline); the car's own positions are replayed and
+// the simulated car's seat is driven as the module drove it.
+const VISIT11F = { doorOpen: 8381, unbuckled: 36488, foldedAgain: 44690, forward: 46100, raised: 53990, back: 54200,
+  buckled: 67491, end: 75000 };
+test('visit 11 D9 replayed: unbuckled with the door open and the backrest folded, the seat not out: no exit, neither ' +
+  'then nor at the raise, the next fold and raise; the module\'s own drives and the buckle move nothing more', () => {
+  const sat = { SLV: 33087, SHV: 32711 };
+  const h = new Harness({ core: AUTOMATIC, settings: VISIT10_FIXED,
+    car: { seat: sat, quiet: VISIT11_SIGNALS.concat(['interlock', 'checkControl']) } });
+  h.replay(loadRecording(path.join(__dirname, 'fixtures', 'visit11-fold-ready.tsv')).events);
+  h.at(VISIT11F.forward, () => h.car.driveTo('SLV', 33283, h.t));
+  h.at(VISIT11F.back, () => h.car.driveTo('SLV', sat.SLV, h.t));
+  h.run(VISIT11F.foldedAgain);
+  assert.ok(h.logs.some((l) => /unbuckled with the door open in P for 1\.0 s, the backrest is folded: no exit$/.test(l)),
+    h.logs.join('\n'));
+  h.run(VISIT11F.end);
+  assert.deepStrictEqual(jobsSent(h), [], h.logs.join('\n'));
+  assertAt(h, sat, 'where the module put it back');
+  assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+});
+
+// Visit 11's D10 (fixtures/visit11-profile-exit.tsv, its header has the timeline); the car's own positions are replayed
+// and the simulated car's seat is driven to the other profile's place as the module drove it.
+const VISIT11P = { profile: 25791, lastMoved: 26597, buckled: 43216, end: 55500 };
+test('visit 11 D10 replayed: the door opened just after a profile change: the exit waits until the seat has been still ' +
+  'for 2 s, and the buckle returns it to the new profile\'s place, not to the one before', () => {
+  const guest = { SLV: 33240, SHV: 32742 };
+  const h = new Harness({ core: AUTOMATIC, settings: VISIT10_FIXED, car: { seat: { SLV: 33218, SHV: 32711 },
+    quiet: VISIT11_SIGNALS.concat(['interlock', 'checkControl', 'profile']) } });
+  h.replay(loadRecording(path.join(__dirname, 'fixtures', 'visit11-profile-exit.tsv')).events);
+  h.at(VISIT11P.profile + 200, () => Object.keys(guest).forEach((axis) => h.car.driveTo(axis, guest[axis], h.t)));
+  h.run(VISIT11P.buckled - 1);
+  assert.ok(h.logs.some((l) => /1\.0 s: the exit waits for the seat module to stop moving the seat$/.test(l)), h.logs.join('\n'));
+  assertNoJobs(h, 0, VISIT11P.lastMoved + 2000, 'nothing until the seat has been still for 2 s');
+  assertStartsAt(h, VISIT11P.lastMoved + 2000, 'the exit');
+  assertAt(h, VISIT10_FIXED.exitPosition, 'out');
+  assert.strictEqual(h.status, 'out', h.logs.join('\n'));
+  h.run(VISIT11P.end);
+  assertStartsAt(h, VISIT11P.buckled, 'the return');
+  assertAt(h, guest, 'returned');
+  assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+  assertMotorsStopped(h);
+});
+
 // Visit 7's P (fixtures/visit7-profile-change.tsv, its header has the timeline): four profile changes on the screen,
 // the car on in P; the car's own condition, gear, speed, parking brake, doors and profile number replayed; the
 // simulated car adds the seat and the belts (the driver buckled). Easy exit was unticked there, so the core starts
