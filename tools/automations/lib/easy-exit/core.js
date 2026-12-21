@@ -42,8 +42,9 @@
 //   inputs                                        onHelper, onLine, onSettings, onComfort, onTick, onSavePosition
 //   car events (signals.js edges)                 onEdge: switch-off exit, switch-on stops, faults cleared,
 //                                                 rear belt memories cleared
-//   the exit                                      startExit, exitTargets (Fixed / Automatic, MOVE_BACK),
+//   the exit                                      driverExit, startExit, exitTargets (Fixed / Automatic, MOVE_BACK),
 //                                                 rearBlock, rearBlocked, rearBlockedNow, rearCheck
+//   the driver's exit on unbuckling, door open    gettingOutCheck (GETTING_OUT_MS), moduleHoldsExit, buckledDuringExit
 //   the return                                    onReturnEvent, startReturn (moved while out: MOVED_COUNTS),
 //                                                 doorWaitCheck, forgetDoorWait, resume, cancelResume, mayRearward
 //   a return waiting for the seat module          returnOrWait, moduleWaitCheck (MODULE_WAIT_MS), forgetModuleWait
@@ -93,6 +94,9 @@ const MAX_FAILURES = 3;   // failed moves in a row before Fault
 // backrest fold or raise takes about 8 s); still moving then, the event is dropped.
 const MODULE_WAIT_MS = 20000;
 const REAR_PASSENGER = 'rear passenger';
+// How long the driver must be unbuckled with the door open, in P with the car on or a remote start active, before the
+// seat moves out
+const GETTING_OUT_MS = 1000;
 
 function validPosition(p) {
   return !!p && typeof p === 'object' && P.AXES.every((a) => p[a] === undefined ||
@@ -205,11 +209,19 @@ function init(opts) {
     outCheck: null,
     outCheckSeq: 0,
     outCheckEvent: null,
+    gettingOut: freshGettingOut(),
+    exitOnUnbuckling: false,          // the driver's exit began at gettingOutCheck, not at a switch-off
+    exitBuckle: null,                 // the driver's buckle that stopped such an exit: returns once it has ended
     savePending: false                // a write asked for, held until no move runs
   }, freshSeat(saved.sitting, saved.out, saved.rearBelt, saved.profile));
   s.passenger = freshSeat(saved.passenger.sitting, saved.passenger.out, saved.passenger.rearBelt);
   return s;
 }
+
+// The driver getting out without switching off (gettingOutCheck), not persisted: since when it holds (null: it doesn't),
+// since when its exit waits for the seat module (null: it doesn't), and whether it is used up, as at first, until
+// something is heard to end it: a start or a wake into it moves nothing.
+function freshGettingOut() { return { since: null, waitSince: null, used: true }; }
 
 function enabled(s, seat) { return seatSettings(s, seat).enabled === true && s.master && !s.comfort; }
 function linkReady(s) { return s.link.up && s.subsLeft === 0; }
@@ -302,6 +314,7 @@ function step(prev, input) {
   SEATS.forEach((seat) => resume(s, seat, ctx));
   doorWaitCheck(s, ctx);
   SEATS.forEach((seat) => moduleWaitCheck(s, seat, ctx));
+  gettingOutCheck(s, ctx);
   passengerCheck(s, ctx);
   linkLib.pump(s.link, ctx);
 
@@ -325,11 +338,20 @@ function step(prev, input) {
       if (idle !== null && idle > input.mono) w = Math.min(w, idle);
     }
   });
-  // while a move runs, or the Out hint is shown, a tick when the gear heard last goes stale: standing is lost
-  // then without an event
+  // while a move runs, the Out hint is shown or the driver may be getting out, a tick when the gear heard last goes
+  // stale: standing is lost then without an event
   const stale = signals.staleAt(s.car, s.automatic);
   const hint = out.status.detail === BUCKLE_AGAIN || out.passengerStatus.detail === BUCKLE_AGAIN;
-  if ((anyMotion(s) || hint) && stale > input.mono) w = Math.min(w, stale);
+  const holding = s.gettingOut.since !== null && !s.gettingOut.used;
+  const due = s.gettingOut.since + GETTING_OUT_MS;
+  if (holding && due > input.mono) w = Math.min(w, due);
+  else if (holding && s.gettingOut.waitSince !== null) {
+    // when the seat module's quiet time ends, or the wait gives up
+    const idle = signals.exitIdleAt(s.car);
+    w = Math.min(w, s.gettingOut.waitSince + MODULE_WAIT_MS);
+    if (idle !== null && idle > input.mono) w = Math.min(w, idle);
+  }
+  if ((anyMotion(s) || hint || holding) && stale > input.mono) w = Math.min(w, stale);
   out.wakeAt = w === Infinity ? null : w;
   return { state: s, out: out };
 }
@@ -355,7 +377,7 @@ function resume(s, seat, ctx) {
 }
 
 // The driver's return event that came with the door not shut, returned when the door is heard shut: the driver
-// still heard buckled or the car on, and no remote start heard active; otherwise it is forgotten. Leaving
+// still heard buckled or the car on; otherwise it is forgotten. Leaving
 // Out (a return started by another event, Disabled) forgets it too; a held seat switch or memory button forgets it
 // in seatSwitchCheck, before this runs.
 function doorWaitCheck(s, ctx) {
@@ -363,7 +385,6 @@ function doorWaitCheck(s, ctx) {
   if (s.phase !== 'out' || s.motion) { s.doorWait = false; return; }
   if (!linkReady(s) || !signals.doorShut(s.car, 'driver')) return;
   s.doorWait = false;
-  if (s.car.remoteStart === true) { ctx.log('the driver\'s door shut during a remote start: no return'); return; }
   if (s.car.beltDR !== 1 && !signals.switchedOn(s.car)) {
     ctx.log('the driver\'s door shut, but the driver is no longer buckled and the car is off: no return');
     return;
@@ -387,7 +408,7 @@ function returnOrWait(s, seat, ctx, what) {
 }
 
 // A return event waiting for the seat module: once the module has stopped moving the seat, the return starts if the
-// event's conditions still hold as heard now (the driver: no remote start, still buckled or the car on; the
+// event's conditions still hold as heard now (the driver: still buckled or the car on; the
 // passenger: still buckled; that seat's door shut, else the driver's door wait; its switch not held); otherwise, or
 // after MODULE_WAIT_MS, it is dropped and nothing moves. Leaving Out forgets it (forgetModuleWait for the rest).
 function moduleWaitCheck(s, seat, ctx) {
@@ -403,7 +424,6 @@ function moduleWaitCheck(s, seat, ctx) {
   if (!linkReady(s)) return;
   d.moduleWait = null;
   const stopped = 'the seat module has stopped moving the seat';
-  if (seat === 'driver' && s.car.remoteStart === true) { ctx.log(stopped + ' during a remote start: no return'); return; }
   if (seat === 'driver' && s.car.beltDR !== 1 && !signals.switchedOn(s.car)) {
     ctx.log(stopped + ', but the driver is no longer buckled and the car is off: no return');
     return;
@@ -430,9 +450,14 @@ function forgetModuleWait(s, seat, ctx, why) {
   logSeat(seat, ctx, why + ': the return no longer waits for the seat module');
 }
 
-// Also drops a return event held for the out position check, and one waiting for the seat module.
+// Also drops a return event held for the out position check or for a stopped exit's end, and one waiting for the seat
+// module.
 function forgetDoorWait(s, ctx, why) {
   forgetModuleWait(s, 'driver', ctx, why);
+  if (s.exitBuckle) {
+    s.exitBuckle = null;
+    ctx.log(why + ': the buckle during the exit is dropped');
+  }
   if (s.outCheckEvent) {
     s.outCheckEvent = null;
     ctx.log(why + ': the return event held for the out position check is dropped');
@@ -648,6 +673,7 @@ function wakeCheck(s, ctx) {
     const remote = s.car.remoteStart;
     s.car = signals.init();
     s.car.remoteStart = remote;
+    s.gettingOut = freshGettingOut();
     clearPassengerWait(s, ctx, 'woke from a sleep');
     forgetDoorWait(s, ctx, 'woke from a sleep');
   }
@@ -699,6 +725,7 @@ function enable(s, seat, ctx) {
 }
 
 function onHelper(s, ctx, up) {
+  s.gettingOut = freshGettingOut();
   if (up) {
     s.link = linkLib.init();
     s.link.up = true;
@@ -745,6 +772,7 @@ function onLine(s, ctx, line) {
     if (msg.key === P.EV.profile) profileCheck(s, ctx);
     guard(s, ctx);
     edges.forEach((e) => onEdge(s, ctx, e));
+    if (s.car.beltDR === 0) s.exitBuckle = null;   // unbuckled again before the stopped exit has ended: no return
     // by level too: the belt may go through unknown (no edge) and still be heard as exactly 0 or 1
     passengerBeltLevel(s, ctx);
     SEATS.forEach((seat) => rearCheck(s, seat, ctx));
@@ -894,35 +922,112 @@ function onEdge(s, ctx, e) {
   }
   if (e.type === 'buckled') {
     const seat = e.seat === 'passenger' ? 'passenger' : 'driver';
-    if (seat === 'driver') { onReturnEvent(s, ctx, 'driver', e); return; }
+    if (seat === 'driver') {
+      if (s.phase === 'exiting' && s.motion && s.exitOnUnbuckling) buckledDuringExit(s, ctx, e);
+      else onReturnEvent(s, ctx, 'driver', e);
+      return;
+    }
     onPassengerBuckled(s, ctx);
     return;
   }
   if (e.type === 'unbuckled') {
+    // the driver is leaving: a return event still waiting (for the door, the seat module, ...) is forgotten
     if (e.seat === 'passenger') onPassengerUnbuckled(s, ctx);
+    else forgetDoorWait(s, ctx, 'the driver unbuckled');
     return;
   }
   if (e.type !== 'switched-off') return;
   if (s.phase !== 'idle' || !linkReady(s) || s.motion) return;
   if (!signals.standing(s.car, ctx.now, s.automatic)) { ctx.log('switched off, not standing: no exit'); return; }
+  driverExit(s, ctx, 'switched off while standing', false);
+}
+
+// The driver buckling during the exit that unbuckling started: it stops, and the buckle is the return event once it
+// has ended (moveDone). A switch-off's exit goes on: there a buckle means nothing until the seat is Out.
+function buckledDuringExit(s, ctx, e) {
+  if (!s.motion.aborted) ctx.log('the driver buckled during the exit: stop');
+  s.exitBuckle = { type: e.type, late: !!e.late };
+  motion.abort(s.motion, s.link, seatCtx(s, 'driver', ctx), 'driver buckled');
+}
+
+// The driver's exit at a trigger (what, for the log), the seat Idle and the car standing: it starts, unless a rear
+// passenger blocks it, nothing is saved for Fixed or the seat switch is held. onUnbuckling: gettingOutCheck's, which
+// also needs the seat not moved by the car itself (moduleHoldsExit).
+function driverExit(s, ctx, what, onUnbuckling) {
+  s.blocked = '';
   if (rearBlocked(s, 'driver')) {
     s.blocked = REAR_PASSENGER;
-    ctx.log('switched off while standing, the rear-left belt ' +
+    ctx.log(what + ', the rear-left belt ' +
       (signals.rearLeftBuckled(s.car) ? 'buckled' : 'was buckled during the drive') + ': blocked, no exit');
     return;
   }
   const targets = exitTargets(s, 'driver');
-  if (!targets) { ctx.log('switched off while standing: Fixed, but no exit position saved: no exit'); return; }
-  if (signals.seatHeld(s.car, 'driver')) {
-    ctx.log('switched off while standing, the seat switch held: no exit');
-    return;
-  }
-  ctx.log('switched off while standing: exit');
+  if (!targets) { ctx.log(what + ': Fixed, but no exit position saved: no exit'); return; }
+  if (signals.seatHeld(s.car, 'driver')) { ctx.log(what + ', the seat switch held: no exit'); return; }
+  if (onUnbuckling && moduleHoldsExit(s, ctx, what)) return;
+  ctx.log(what + ': exit');
   s.phase = 'exiting';
+  s.exitOnUnbuckling = onUnbuckling;
   s.exitTargets = targets;
   s.profile = signals.knownProfile(s.car.profile) ? s.car.profile : null;
   startExit(s, 'driver', ctx);
 }
+
+// Whether the driver's exit on unbuckling can't start now because of the seat module: skipped with the backrest heard
+// folded, or MODULE_WAIT_MS after it began to wait; otherwise, while the module moves the seat or the driver profile
+// has just changed, it waits (not used up: gettingOutCheck asks again).
+function moduleHoldsExit(s, ctx, what) {
+  const g = s.gettingOut;
+  if (signals.folded(s.car, 'driver')) { ctx.log(what + ', the backrest is folded: no exit'); return true; }
+  const idle = signals.exitIdleAt(s.car);
+  if (idle === null || ctx.now >= idle) {
+    if (g.waitSince === null || ctx.now - g.waitSince <= MODULE_WAIT_MS) return false;
+    ctx.log(what + ', over ' + MODULE_WAIT_MS / 1000 + ' s after the exit began to wait for the seat module: no exit');
+    return true;
+  }
+  if (g.waitSince === null) {
+    g.waitSince = ctx.now;
+    ctx.log(what + ': the exit waits for the seat module to stop moving the seat');
+  }
+  if (ctx.now - g.waitSince >= MODULE_WAIT_MS) {
+    ctx.log(what + ', the seat module still moves the seat after the exit waited ' + MODULE_WAIT_MS / 1000 + ' s: no exit');
+    return true;
+  }
+  g.used = false;
+  return true;
+}
+
+// The driver's exit without a switch-off: once each time the driver has been getting out (signals.gettingOut) for
+// GETTING_OUT_MS without a break, and the seat module doesn't move the seat. Used up whatever comes of it (blocked,
+// Out already, Disabled) until it is heard to end. One that ends sooner is logged with its length and what ended it.
+function gettingOutCheck(s, ctx) {
+  const g = s.gettingOut;
+  const now = signals.gettingOut(s.car, ctx.now, s.automatic);
+  if (!now.holds) {
+    if (g.since !== null && !g.used) {
+      // a switch-off may have ended it and started its own exit in this very step
+      ctx.log('unbuckled with the door open for ' + seconds(ctx.now - g.since) +
+        (g.waitSince !== null ? ', waiting for the seat module' : '') +
+        (s.phase === 'exiting' ? ': the switch-off\'s exit runs (' : ': no exit (') + (now.why || 'no longer heard') + ')');
+    }
+    g.since = null;
+    if (now.why) {   // only unheard for a moment, it has not ended: the wait's time runs on
+      g.waitSince = null;
+      g.used = false;
+    }
+    return;
+  }
+  if (g.since === null) g.since = ctx.now;
+  if (s.phase === 'disabled') g.used = true;
+  if (g.used || ctx.now - g.since < GETTING_OUT_MS) return;
+  g.used = true;
+  const what = 'unbuckled with the door open in P for ' + seconds(ctx.now - g.since);
+  if (s.phase !== 'idle' || s.motion) { ctx.log(what + ', the seat ' + s.phase + ': no exit'); return; }
+  if (!linkReady(s)) { ctx.log(what + ', not every signal heard yet: no exit'); return; }
+  driverExit(s, ctx, what, true);
+}
+
+function seconds(ms) { return (ms / 1000).toFixed(1) + ' s'; }
 
 // By the belt's value now (whether or not an edge was seen): a buckled passenger drops a waiting exit and stops a
 // running exit; an unbuckled passenger stops a running return and cancels the waiting rearward rest, the exit
@@ -1068,8 +1173,8 @@ function exitTargets(s, seat, baseSitting) {
   return { SLV: { by: -MOVE_BACK[level] } };
 }
 
-// Out -> Returning: the driver's belt newly buckled (also through unknown) or a non-remote
-// switch-on (only a heard "active" is remote), the passenger's belt newly buckled only; with that seat's door
+// Out -> Returning: the driver's belt newly buckled (also through unknown) or a switch-on (a remote start is none: it
+// keeps the condition at standby), the passenger's belt newly buckled only; with that seat's door
 // shut at that moment. Only edges heard while Out count. The driver's event with the door not shut is remembered
 // until the door shuts (doorWaitCheck).
 function onReturnEvent(s, ctx, seat, e) {
@@ -1078,7 +1183,6 @@ function onReturnEvent(s, ctx, seat, e) {
   if (seat === 'passenger' && !signals.passengerBuckled(s.car)) return;   // only while the belt is heard buckled
   const what = e.type === 'buckled' ? (seat === 'passenger' ? 'passenger buckled' : 'driver buckled' +
     (e.late ? ' (through unknown belt values)' : '')) : 'switched on';
-  if (seat === 'driver' && e.type === 'switched-on' && e.remote) { ctx.log(what + ' during a remote start: no return'); return; }
   if (seat === 'driver' && s.outCheck) {
     s.outCheckEvent = { type: e.type, late: !!e.late };
     ctx.log(what + ': waits for the out position check');
@@ -1151,10 +1255,15 @@ function movedOut(s, seat, ctx, pos) {
 // count over.
 function moveDone(s, d, seat, ctx, r) {
   const moving = d.moving;
+  const startedAt = d.motion.startedAt;
   d.motion = null;
   d.moving = null;
   if (r.learned) d.learned = r.learned;
+  const exitBuckle = seat === 'driver' ? s.exitBuckle : null;
+  if (exitBuckle) s.exitBuckle = null;
   logSeat(seat, ctx, 'move ' + (r.ok ? 'done' : (r.aborted ? 'stopped: ' : 'failed: ') + r.why) + ' at ' + JSON.stringify(r.pos));
+  // a finished return's position changes were its own, not the seat module's: an exit on unbuckling needn't wait
+  if (seat === 'driver' && moving === 'return' && r.ok) signals.forgetMovedSince(s.car, startedAt);
   const failed = !r.ok && !r.aborted;
   if (r.ok && !r.held.length && !r.notAt) d.failures = 0;
   if (failed) d.failures++;
@@ -1304,16 +1413,24 @@ function moveDone(s, d, seat, ctx, r) {
   // The passenger buckled while the exit ran, whatever ended it (that buckle, a switch-on, a rear buckle, a failure,
   // or it was just finishing): the new buckle returns the seat as it would while Out (onReturnEvent: the door shut).
   if (seat === 'passenger' && d.buckleEdge) onReturnEvent(s, ctx, 'passenger', { type: 'buckled' });
+  // The driver's buckle during the exit on unbuckling (onLine drops it at an unbuckling), unless the driver moved the
+  // seat meanwhile. The position changes heard since the exit began were its own, not the seat module's: no wait.
+  if (exitBuckle && !r.switched) {
+    signals.forgetMovedSince(s.car, startedAt);
+    onReturnEvent(s, ctx, 'driver', exitBuckle);
+  }
 }
 
 // A failed move is tried again only where it could start now: the driver's exit while the
-// car stands, isn't switched on, no rear passenger is heard and no driver seat switch is held; the passenger's
+// car stands, isn't switched on (the exit on unbuckling: the driver heard unbuckled; the car may be on), no rear
+// passenger is heard and no driver seat switch is held; the passenger's
 // while the car stands, no rear-right passenger is heard and no passenger seat switch is held (the car being on is
 // fine for it); the return with its door shut and no seat switch of that seat held (a rearward drive in it is held
 // as in any return).
 function mayExitAgain(s, seat, ctx) {
   if (seat === 'passenger') return linkReady(s) && isStanding(s, ctx) && signals.passengerUnbuckled(s.car) && !rearBlocked(s, 'passenger') && !signals.seatHeld(s.car, 'passenger');
-  return linkReady(s) && isStanding(s, ctx) && !signals.switchedOn(s.car) && !rearBlocked(s, 'driver') && !signals.seatHeld(s.car, 'driver');
+  const leaving = s.exitOnUnbuckling ? s.car.beltDR === 0 : !signals.switchedOn(s.car);
+  return linkReady(s) && isStanding(s, ctx) && leaving && !rearBlocked(s, 'driver') && !signals.seatHeld(s.car, 'driver');
 }
 function mayReturnAgain(s, seat, ctx) {
   if (seat === 'passenger') return linkReady(s) && signals.passengerBuckled(s.car) && signals.doorShut(s.car, 'passenger') && !signals.seatHeld(s.car, 'passenger');

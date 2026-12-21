@@ -5,7 +5,7 @@ The detail behind [`tools/automations/README.md`](../tools/automations/README.md
 
 The service serves the control socket of [`docs/automations-protocol.md`](automations-protocol.md) and carries out the **master switch** and its features:
 - `rollerRemap`: while on, it runs `roller-remap-helper` (`native/automations/`) as a child process, with the user's volume acceleration level (`rollerRemap.acceleration`: off, low, medium (default)).
-- `easyExit`: the driver's seat moves back when the car is switched off while it stands, and returns when the driver is back; the passenger's seat (`easyExit.passenger`, off by default) follows the passenger's belt.
+- `easyExit`: the driver's seat moves back when the car is switched off while it stands, or when the driver unbuckles and opens the door in P, and returns when the driver is back; the passenger's seat (`easyExit.passenger`, off by default) follows the passenger's belt.
   What is car-tested: "Status" below.
   What the backend does with the car, its files and settings: the protocol doc's "How the backend carries out `easyExit`".
 
@@ -93,6 +93,7 @@ Easy exit's behaviour is tested at its **core seam**: `lib/easy-exit/core.js` dr
 - `fixtures/visit4-remote-start.tsv`: the visit-4 remote start capture, trimmed to the signals the core subscribes to (its header has the timeline);
 - `fixtures/visit2-drive.tsv`: the visit-2 drive: condition, gear, speed (thinned above 2 km/h), parking brake and doors (its header has the timeline);
 - `fixtures/visit2-fold.tsv` and `fixtures/visit8-fold-off.tsv`: front backrest folds with the car on (visit 2) and after a switch-off (visit 8): condition, the seat module's own positions and the Check Control list (their headers have the timelines);
+- `fixtures/visit8-remote-start.tsv`: a remote start with the driver getting in and switching the car on while it is still reported active (visit 8; its header has the timeline);
 - `fixtures/visit10-fold-return.tsv`: a whole stop with a fold while Out and the buckle right after the raise (visit 10): the signals the core subscribes to, without the seat switches, the park functions and the profile;
 - `fixtures/visit10-belts-stop.tsv`: the car stopping the gear and the belts about 60 s after a switch-off, until the next switch-on (visit 10);
 - `fixtures/visit10-remote-start.tsv`: a stop with a lock, a sleep and a remote start, then a switch-off and a switch-on in P (visit 10);
@@ -171,5 +172,5 @@ Streamed over SSH, nothing copied to the unit first.
 Hand-installed once for the first car test (visit 4, 2026-12-13) and removed the same day.
 Installed from the Store at visit 5 (2026-12-14, the roller remap).
 Easy exit (0.2.0) decided right in shadow mode on the car and moved the seat there and back, but stops on purpose came about 3 s late; 0.2.1 fixes that and passed the parked motion test on the car (visit 7, 2026-12-15).
-0.2.2 (the belt memory) and 0.3.0 (the seat switch signal, the memory 1 fix, the passenger seat), 0.3.1 (both seats' switch signals acting per seat, memory 2), 0.3.2 (the return after a missed event: a switch-on after a sleep, the door shut last, a belt through unknown), 0.3.3 (a driver-profile change cancels the return), 0.3.4 (the "buckle again" hint while Out), 0.3.6 (the driver's Out kept after easy exit was off, or over a service start, only while the seat is still at its out position), 0.4.0 (each seat's own rear block and return-if-moved), 0.4.1 (a front backrest fold during the exit stops it), 0.4.2 (a return waits while the seat module moves the seat after a fold) and 0.4.3 (a sleep told by `/proc/uptime`, so a wall-clock step keeps the readings) are tested off the car only.
+0.2.2 (the belt memory) and 0.3.0 (the seat switch signal, the memory 1 fix, the passenger seat), 0.3.1 (both seats' switch signals acting per seat, memory 2), 0.3.2 (the return after a missed event: a switch-on after a sleep, the door shut last, a belt through unknown), 0.3.3 (a driver-profile change cancels the return), 0.3.4 (the "buckle again" hint while Out), 0.3.6 (the driver's Out kept after easy exit was off, or over a service start, only while the seat is still at its out position), 0.4.0 (each seat's own rear block and return-if-moved), 0.4.1 (a front backrest fold during the exit stops it), 0.4.2 (a return waits while the seat module moves the seat after a fold), 0.4.3 (a sleep told by `/proc/uptime`, so a wall-clock step keeps the readings) and 0.4.4 (the driver's exit on unbuckling with the door open in P) are tested off the car only.
 Shadow mode is still the default on a fresh install: real seat motion needs `easyExit.shadow` set to `false`; an update keeps the setting.
