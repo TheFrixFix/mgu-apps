@@ -49,16 +49,16 @@ const SEATS = ['driver', 'passenger'];
 const MOVING = ['exiting', 'returning'];
 
 // The core's log line for the driver's exit on unbuckling with the door open.
-const UNBUCKLED_EXIT = /^unbuckled with the door open in P for \d+\.\d s: exit$/;
+const UNBUCKLED_EXIT = /^unbuckled with the door open in P(?: for \d+\.\d s)?: exit$/;
 
 function seatState(st, seat) { return seat === 'driver' ? st : st.passenger; }
 
-// What the driver getting out is told by, as last heard (null: not since the readings started), since when it holds and
-// since when its exit waits for the seat module. remoteSure: the remote start, or the car on, heard since the readings
-// started (a value kept from before a sleep may be old).
+// What the driver getting out is told by, as last heard (null: not since the readings started), since when its exit
+// waits for the seat module, and whether it is used up. remoteSure: the remote start, or the car on, heard since the
+// readings started (a value kept from before a sleep may be old).
 function freshLeave(remote) {
   return { on: null, remote: remote, remoteSure: false, speed: null, gear: null, gearAt: null, door: null, belt: null,
-    since: null, waitSince: null, used: true };
+    waitSince: null, used: true };
 }
 
 // mulberry32: small, seedable, the same on every Node
@@ -96,8 +96,8 @@ const INVARIANTS = [
     },
   },
   {
-    // a remote start alone never moves a seat: no move starts on its signal (but the exit on unbuckling, whose second
-    // may end at that very line: its own invariant below), and the driver's return starts only with the driver heard
+    // a remote start alone never moves a seat: no move starts on its signal (but the exit on unbuckling, which
+    // that very line may complete: its own invariant below), and the driver's return starts only with the driver heard
     // buckled or the car heard on (the waiting rest of a return apart)
     name: 'a remote start alone never starts a move',
     step(run, input, before, r) {
@@ -118,9 +118,10 @@ const INVARIANTS = [
   },
   {
     // the driver's exit starts at a switch-off, or once the driver has been heard unbuckled with the door open, in P,
-    // still, the car on or a remote start active, for 1 s without a break, on a car that has reported P: once after
-    // each time something is heard to rule that out (since a helper start or a wake). Decoded here from the raw lines
-    name: 'the driver\'s exit starts only at a switch-off or 1 s after unbuckling with the door open in P',
+    // still, the car on or a remote start active, on a car that has reported P: once after each time something is heard
+    // to rule that out (since a helper start or a wake), and in that very step, unless it is skipped or waits for the
+    // seat module. Decoded here from the raw lines
+    name: 'the driver\'s exit starts only at a switch-off or at once after unbuckling with the door open in P',
     step(run, input, before, r) {
       const now = run.h.t;
       if (input.kind === 'helper') run.leave = freshLeave(null);
@@ -142,28 +143,32 @@ const INVARIANTS = [
         (v.gear !== null && v.gear !== GEAR.P) || (v.speed !== null && v.speed >= 0.5)) { v.used = false; v.waitSince = null; }
       const holds = v.belt === 0 && v.door === 1 && (v.on === true || v.remote === true) && v.speed !== null && v.speed < 0.5 &&
         v.gear === GEAR.P && now - v.gearAt <= 2000 && r.state.automatic;
-      if (!holds) v.since = null;
-      else if (v.since === null) v.since = now;
       const start = r.out.log.filter((l) => UNBUCKLED_EXIT.test(l))[0];
       if (start) {
-        assert.ok(v.since !== null && now - v.since >= 1000, start + ': held since ' + v.since + ', now ' + now);
+        assert.ok(holds, start + ': the driver isn\'t getting out: ' + JSON.stringify(v));
+        assert.strictEqual(/ for \d/.test(start), v.waitSince !== null, start + ': waited since ' + v.waitSince);
         assert.ok(!v.used, start + ': a second exit, or one with nothing heard to rule it out before');
         assert.ok(v.waitSince === null || now - v.waitSince <= 20000, start + ': waited since ' + v.waitSince + ', now ' + now);
         run.leaveExits++;
       }
       // an exit, or one skipped (blocked, the switch held, Out already): used up either way
       // (one that only waits for the seat module is not)
-      if (r.out.log.some((l) => /^unbuckled with the door open in P for .*(: exit|: no exit|: blocked, no exit)$/.test(l))) v.used = true;
+      if (r.out.log.some((l) => /^unbuckled with the door open in P.*(: exit|: no exit|: blocked, no exit)$/.test(l))) v.used = true;
       if (r.out.log.some((l) => /: the exit waits for the seat module/.test(l))) {
         assert.strictEqual(v.waitSince, null, 'the wait for the seat module began again');
         v.waitSince = now;
         run.leaveWaits++;
       }
       const bd = seatState(before, 'driver'), ad = seatState(r.state, 'driver');
+      if (holds && ad.phase === 'disabled') v.used = true;
+      if (holds && input.kind === 'line') {
+        assert.ok(v.used || v.waitSince !== null, 'the driver is getting out, and no exit, skip or wait came of it: ' +
+          JSON.stringify(v));
+      }
       if (bd.phase !== 'exiting' && ad.phase === 'exiting') {
         assert.ok(start || (msg && msg.key === P.EV.cond && v.on === false), 'a driver exit at neither: ' + (input.line || input.kind));
       }
-      if (r.out.log.some((l) => /^unbuckled with the door open for .*: no exit/.test(l))) run.leaveShort++;
+      if (r.out.log.some((l) => /^unbuckled with the door open for \d+\.\d s, waiting for the seat module: no exit/.test(l))) run.leaveDropped++;
       if (r.out.log.indexOf('the driver buckled during the exit: stop') >= 0) run.leaveBuckles++;
     },
   },
@@ -1123,7 +1128,7 @@ function makeRun(seed) {
     }
     else if (kind === 'getOut') {
       // parked with the car on or a remote start running, the driver unbuckles and opens the door, in either order;
-      // sometimes for under 1 s, and sometimes the door shuts or the driver buckles again as the seat moves
+      // sometimes the door shuts or the driver buckles again within 1 s, sometimes later
       if (quiet.speed || quiet.gear) continue;
       const both = pick([[{ beltDR: 0 }, { doorDR: 1 }], [{ doorDR: 1 }, { beltDR: 0 }]]);
       const from = 300 + Math.round(between(100, 2000));
@@ -1385,7 +1390,7 @@ function makeRun(seed) {
     waitingExits: 0, buckleDuringExit: 0, unbuckleDuringReturn: 0, bothMoving: 0, psUnknownBelts: 0, quickStoppingBelts: 0,
     doorWaits: 0, doorReturns: 0, zeroAt: null, lateBuckles: 0, buckleAgainDR: 0, buckleAgainPS: 0,
     wallSeen: 0, bootSeen: 0, slept: false, stepped: false, wakes: 0, steps: 0, stepsNearWake: 0, stepOffs: stepOffs, stepExits: 0,
-    leave: freshLeave(null), leaveWakes: 0, leaveExits: 0, leaveShort: 0, leaveBuckles: 0, leaveWaits: 0,
+    leave: freshLeave(null), leaveWakes: 0, leaveExits: 0, leaveDropped: 0, leaveBuckles: 0, leaveWaits: 0,
     profileHeard: null, profileWallShift: 0, exitProfile: null, profileBlocked: false, profileDrops: 0, unknownProfilesOut: 0 };
   run.truth = () => {
     const c = h.car.c;
@@ -1443,7 +1448,7 @@ const COUNTERS = ['exits', 'returns', 'rearStops', 'blocked', 'faults', 'rearRet
   'rearMemoryBlocks', 'seatPresses', 'bothMoving', 'waitingExits', 'buckleDuringExit', 'unbuckleDuringReturn', 'psExits',
   'psReturns', 'psUnknownBelts', 'quickStoppingBelts', 'doorWaits', 'doorReturns', 'lateBuckles', 'buckleAgainDR',
   'buckleAgainPS', 'profileDrops', 'unknownProfilesOut', 'foldStops', 'moduleWaits', 'moduleReturns', 'foldHeardStops',
-  'steps', 'stepsNearWake', 'stepExits', 'leaveExits', 'leaveShort', 'leaveBuckles', 'leaveWaits'];
+  'steps', 'stepsNearWake', 'stepExits', 'leaveExits', 'leaveDropped', 'leaveBuckles', 'leaveWaits'];
 
 function zero() { const t = {}; COUNTERS.forEach((k) => { t[k] = 0; }); return t; }
 function add(t, more) { COUNTERS.forEach((k) => { t[k] += more[k]; }); return t; }
@@ -1457,7 +1462,7 @@ function tally(t, run) {
   ['faults', 'rearReturns', 'disabledMoves', 'failingStops', 'seatPresses', 'bothMoving', 'waitingExits', 'buckleDuringExit',
     'unbuckleDuringReturn', 'psExits', 'psReturns', 'psUnknownBelts', 'quickStoppingBelts', 'doorWaits', 'doorReturns',
     'lateBuckles', 'buckleAgainDR', 'buckleAgainPS', 'profileDrops', 'unknownProfilesOut', 'foldStops', 'moduleWaits',
-    'moduleReturns', 'foldHeardStops', 'steps', 'stepsNearWake', 'stepExits', 'leaveExits', 'leaveShort',
+    'moduleReturns', 'foldHeardStops', 'steps', 'stepsNearWake', 'stepExits', 'leaveExits', 'leaveDropped',
     'leaveBuckles', 'leaveWaits'].forEach((k) => { t[k] += run[k]; });
 }
 
@@ -1493,9 +1498,9 @@ function coverage(t, runs) {
     [t.foldHeardStops > runs / 200, 'too few moves stopped by a heard fold: ' + t.foldHeardStops],
     [t.steps > runs / 2 && t.stepsNearWake > runs / 20 && t.stepExits > runs / 50, 'too few wall-clock steps: ' +
       t.steps + ' (' + t.stepsNearWake + ' near a wake), ' + t.stepExits + ' exits after one'],
-    [t.leaveExits > runs / 10 && t.leaveShort > runs / 10 && t.leaveBuckles > runs / 100 && t.leaveWaits > runs / 50,
-      'too few exits on unbuckling: ' + t.leaveExits + ', ' + t.leaveShort + ' under 1 s, ' + t.leaveBuckles +
-      ' stopped by a buckle, ' + t.leaveWaits + ' waiting for the seat module'],
+    [t.leaveExits > runs / 10 && t.leaveBuckles > runs / 100 && t.leaveWaits > runs / 50 && t.leaveDropped > runs / 200,
+      'too few exits on unbuckling: ' + t.leaveExits + ', ' + t.leaveBuckles + ' stopped by a buckle, ' + t.leaveWaits +
+      ' waiting for the seat module, ' + t.leaveDropped + ' dropped while waiting'],
   ].filter((c) => !c[0]).map((c) => c[1]);
 }
 
@@ -1514,8 +1519,8 @@ function summary(t, runs, first) {
     ' not known), ' + t.foldStops + ' exits met by a fold, ' + t.moduleWaits + ' return events waiting for the seat ' +
     'module (' + t.moduleReturns + ' returned after it), ' + t.foldHeardStops + ' moves stopped by a heard fold, ' +
     t.steps + ' wall-clock steps (' + t.stepsNearWake + ' near a wake, ' + t.stepExits + ' exits after one), ' +
-    t.leaveExits + ' exits on unbuckling (' + t.leaveShort + ' under 1 s, ' + t.leaveBuckles + ' stopped by a buckle, ' +
-    t.leaveWaits + ' waiting for the seat module), ' + t.faults + ' faults';
+    t.leaveExits + ' exits on unbuckling (' + t.leaveBuckles + ' stopped by a buckle, ' + t.leaveWaits +
+    ' waiting for the seat module, ' + t.leaveDropped + ' dropped while waiting), ' + t.faults + ' faults';
 }
 
 // The test hook: AUTOMATIONS_RANDOM_FAIL_SEEDS=7,12,crash:9

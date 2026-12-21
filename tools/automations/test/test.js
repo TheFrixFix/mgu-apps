@@ -2214,6 +2214,10 @@ test('easy exit shadow allowlist: only canonical sub lines and exact driver-seat
   const tr = S.transformLine(s4, posLine, 0);
   const parsed = P.parsePositions(P.parseUdsReply(P.parseLine(tr).hex).uds);
   assert.deepStrictEqual([parsed.SLV, parsed.SHV, parsed.LNV, parsed.SNV], [32800, 32710, 32500, 32700]);
+  // 32768 is a position like any other
+  const middle = 'ev 0xf8a6 0x8001 ' + S.gatewayEventHex([0x62, 0xd7, 0x02, 0x80, 0, 0x80, 0, 0x80, 0, 0x80, 0]);
+  assert.deepStrictEqual(P.parsePositions(P.parseUdsReply(P.parseLine(S.transformLine(s4, middle, 0)).hex).uds),
+    { SLV: 32568, SHV: 32778, LNV: 32768, SNV: 32768 });
   assert.strictEqual(S.transformLine(s4, 'ev 0x1536 0x8004 03', 0), 'ev 0x1536 0x8004 03');
   // a helper restart mid-move leaves no motors, actions or answers stuck
   const s5 = S.init({ now: 1000 });

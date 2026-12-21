@@ -44,7 +44,7 @@
 //                                                 rear belt memories cleared
 //   the exit                                      driverExit, startExit, exitTargets (Fixed / Automatic, MOVE_BACK),
 //                                                 rearBlock, rearBlocked, rearBlockedNow, rearCheck
-//   the driver's exit on unbuckling, door open    gettingOutCheck (GETTING_OUT_MS), moduleHoldsExit, buckledDuringExit
+//   the driver's exit on unbuckling, door open    gettingOutCheck, moduleHoldsExit, buckledDuringExit
 //   the return                                    onReturnEvent, startReturn (moved while out: MOVED_COUNTS),
 //                                                 doorWaitCheck, forgetDoorWait, resume, cancelResume, mayRearward
 //   a return waiting for the seat module          returnOrWait, moduleWaitCheck (MODULE_WAIT_MS), forgetModuleWait
@@ -94,9 +94,6 @@ const MAX_FAILURES = 3;   // failed moves in a row before Fault
 // backrest fold or raise takes about 8 s); still moving then, the event is dropped.
 const MODULE_WAIT_MS = 20000;
 const REAR_PASSENGER = 'rear passenger';
-// How long the driver must be unbuckled with the door open, in P with the car on or a remote start active, before the
-// seat moves out
-const GETTING_OUT_MS = 1000;
 
 function validPosition(p) {
   return !!p && typeof p === 'object' && P.AXES.every((a) => p[a] === undefined ||
@@ -218,10 +215,10 @@ function init(opts) {
   return s;
 }
 
-// The driver getting out without switching off (gettingOutCheck), not persisted: since when it holds (null: it doesn't),
-// since when its exit waits for the seat module (null: it doesn't), and whether it is used up, as at first, until
-// something is heard to end it: a start or a wake into it moves nothing.
-function freshGettingOut() { return { since: null, waitSince: null, used: true }; }
+// The driver getting out without switching off (gettingOutCheck), not persisted: whether it holds as heard now, since
+// when its exit waits for the seat module (null: it doesn't), and whether it is used up, as at first, until something
+// is heard to end it: a start or a wake into it moves nothing. Holding and not used up, its exit waits.
+function freshGettingOut() { return { holds: false, waitSince: null, used: true }; }
 
 function enabled(s, seat) { return seatSettings(s, seat).enabled === true && s.master && !s.comfort; }
 function linkReady(s) { return s.link.up && s.subsLeft === 0; }
@@ -338,20 +335,18 @@ function step(prev, input) {
       if (idle !== null && idle > input.mono) w = Math.min(w, idle);
     }
   });
-  // while a move runs, the Out hint is shown or the driver may be getting out, a tick when the gear heard last goes
+  // while a move runs, the Out hint is shown or the exit on unbuckling waits, a tick when the gear heard last goes
   // stale: standing is lost then without an event
   const stale = signals.staleAt(s.car, s.automatic);
   const hint = out.status.detail === BUCKLE_AGAIN || out.passengerStatus.detail === BUCKLE_AGAIN;
-  const holding = s.gettingOut.since !== null && !s.gettingOut.used;
-  const due = s.gettingOut.since + GETTING_OUT_MS;
-  if (holding && due > input.mono) w = Math.min(w, due);
-  else if (holding && s.gettingOut.waitSince !== null) {
+  const waiting = s.gettingOut.holds && !s.gettingOut.used;
+  if (waiting) {
     // when the seat module's quiet time ends, or the wait gives up
     const idle = signals.exitIdleAt(s.car);
     w = Math.min(w, s.gettingOut.waitSince + MODULE_WAIT_MS);
     if (idle !== null && idle > input.mono) w = Math.min(w, idle);
   }
-  if ((anyMotion(s) || hint || holding) && stale > input.mono) w = Math.min(w, stale);
+  if ((anyMotion(s) || hint || waiting) && stale > input.mono) w = Math.min(w, stale);
   out.wakeAt = w === Infinity ? null : w;
   return { state: s, out: out };
 }
@@ -997,31 +992,31 @@ function moduleHoldsExit(s, ctx, what) {
   return true;
 }
 
-// The driver's exit without a switch-off: once each time the driver has been getting out (signals.gettingOut) for
-// GETTING_OUT_MS without a break, and the seat module doesn't move the seat. Used up whatever comes of it (blocked,
-// Out already, Disabled) until it is heard to end. One that ends sooner is logged with its length and what ended it.
+// The driver's exit without a switch-off: once each time the driver is getting out (signals.gettingOut), at once, or
+// when the seat module has stopped moving the seat. Used up whatever comes of it (blocked, Out already, Disabled) until
+// it is heard to end. A wait that ends because a signal does is logged with its length and which one.
 function gettingOutCheck(s, ctx) {
   const g = s.gettingOut;
+  if (s.phase === 'disabled' && g.waitSince !== null) g.used = true;   // drops the wait, also while a signal is unheard
   const now = signals.gettingOut(s.car, ctx.now, s.automatic);
   if (!now.holds) {
-    if (g.since !== null && !g.used) {
+    if (g.holds && !g.used) {
       // a switch-off may have ended it and started its own exit in this very step
-      ctx.log('unbuckled with the door open for ' + seconds(ctx.now - g.since) +
-        (g.waitSince !== null ? ', waiting for the seat module' : '') +
+      ctx.log('unbuckled with the door open for ' + seconds(ctx.now - g.waitSince) + ', waiting for the seat module' +
         (s.phase === 'exiting' ? ': the switch-off\'s exit runs (' : ': no exit (') + (now.why || 'no longer heard') + ')');
     }
-    g.since = null;
+    g.holds = false;
     if (now.why) {   // only unheard for a moment, it has not ended: the wait's time runs on
       g.waitSince = null;
       g.used = false;
     }
     return;
   }
-  if (g.since === null) g.since = ctx.now;
+  g.holds = true;
   if (s.phase === 'disabled') g.used = true;
-  if (g.used || ctx.now - g.since < GETTING_OUT_MS) return;
+  if (g.used) return;
   g.used = true;
-  const what = 'unbuckled with the door open in P for ' + seconds(ctx.now - g.since);
+  const what = 'unbuckled with the door open in P' + (g.waitSince !== null ? ' for ' + seconds(ctx.now - g.waitSince) : '');
   if (s.phase !== 'idle' || s.motion) { ctx.log(what + ', the seat ' + s.phase + ': no exit'); return; }
   if (!linkReady(s)) { ctx.log(what + ', not every signal heard yet: no exit'); return; }
   driverExit(s, ctx, what, true);

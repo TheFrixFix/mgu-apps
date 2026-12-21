@@ -288,7 +288,7 @@ function transformLine(st, line, now) {
     const k = 3 + 2 * i;
     if (k + 1 >= ulen) return;
     const real = (b[9 + k] << 8) | b[9 + k + 1];
-    if (!(real >= 8192 && real <= 57344) || real === 0x8000) return;
+    if (!P.validCount(real)) return;
     const v = Math.max(0, Math.min(65535, real + off[a]));
     b[9 + k] = (v >> 8) & 255;
     b[9 + k + 1] = v & 255;
