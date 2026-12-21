@@ -4,7 +4,7 @@
 The background service behind the [Automations app](../../apps/automations/).
 It runs as root on the head unit, keeps the app's settings, and does the actual work:
 
-- **Roller as volume knob:** runs the volume helper while the feature is on, with the chosen acceleration (Off, Low, Medium).
+- **Roller as volume knob:** runs the volume helper while the feature is on, with the chosen acceleration (Off, Low, Medium) and one or two volume steps per click.
 - **Easy exit:** moves the driver's seat back when the car is switched off, or when the driver unbuckles and opens the door in P, and returns it when the driver is back; the passenger's seat (off by default) follows the passenger's belt.
   Shadow mode is on by default: it decides what it would do and logs it, but sends no motor command until turned off.
 
@@ -38,3 +38,4 @@ It also adds the passenger seat (`easyExit.passenger`, off by default).
 **0.4.2** (not yet tested on a car; works with apps 0.3.0 to 0.4.1): a return waits while the seat module moves that seat by itself after a backrest fold (its own positions `0xB512 0x800a` / `0x8007`, and the fold in the Check Control list `0xB51B 0x801c`, both optional), for at most 20 s; a fold heard during any move of that seat stops it; with one seat on, a move that ran out of time no longer sends its try again beside its last unanswered request.
 **0.4.3** (not yet tested on a car; works with apps 0.3.0 to 0.4.3): a sleep of the head unit is told by `/proc/uptime` against the monotonic clock, so a step of the wall clock (the car sets it by whole seconds, also with no sleep) no longer drops the readings: a switch-off in P after one exits again; the step is logged.
 **0.4.4** (not yet tested on a car; works with apps 0.3.0 to 0.4.3): the driver's seat also moves back when, for 1 s, the driver is unbuckled with the door open in P with the car on or a remote start active, once the car itself isn't moving the seat (a driver profile's position) and not with the backrest folded; buckling during that move brings the seat back, unbuckling forgets a return still waiting, and switching the car on during a remote start returns the seat.
+**0.4.5** (not yet tested on a car; works with apps 0.3.0 to 0.4.4, only 0.4.4 shows it): `rollerRemap.doubleSteps`, off by default: each roller click is two volume steps, and Low and Medium speed a fast turn up less.

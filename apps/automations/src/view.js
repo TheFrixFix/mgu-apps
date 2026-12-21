@@ -11,7 +11,8 @@
  * the row's fixed help (HELP, joined by paneText).
  *
  * Parts: masterView, rollerView (checkbox: { available, checked, status,
- * short, live }), accelView (drop-down: { available, selected });
+ * short, live }), accelView (drop-down: { available, selected }),
+ * doubleStepsView (checkbox: { available, checked });
  * easyExitView and passengerEasyExitView (each seat's "Easy exit", via
  * seatExitView and exitLive), rearBlockView and returnIfMovedView (each
  * seat's own flag, via seatFlagView), exitPositionView (a seat's exit
@@ -37,7 +38,9 @@ const HELP = {
     },
     roller: 'Remaps the roller on the right side of the steering wheel to change the volume instead of scrolling lists.\n' +
         'Needs a head-unit restart: hold the volume knob for 30 s after enabling.',
-    accel: '• Off: one step per click.\n• Low, Medium: fast turns take bigger steps.'
+    accel: '• Off: the same step for every click.\n• Low, Medium: fast turns take bigger steps.',
+    double: '• On: two volume steps per click, about a short press of the volume buttons. Fast turns speed up less.\n' +
+        '• Off: one step per click.'
 };
 
 /* A half-width row's label -> its full-width label (the rows whose label differs). */
@@ -142,6 +145,17 @@ function accelView(state) {
         return { available: false, selected: ACCEL_DEFAULT };
     }
     return { available: rollerView(state).available, selected: i };
+}
+
+/* "Double volume steps" (two steps per roller click): usable whenever the
+ * roller checkbox is, its choice kept while the roller is off; greyed and
+ * unticked with a backend without the field (older). -> { available, checked } */
+function doubleStepsView(state) {
+    const r = state && state.rollerRemap;
+    if (!r || typeof r.doubleSteps !== 'boolean') {
+        return { available: false, checked: false };
+    }
+    return { available: rollerView(state).available, checked: r.doubleSteps };
 }
 
 /* Easy exit (docs/automations-protocol.md, easyExit.status). */
@@ -333,4 +347,4 @@ function exitPositionView(state, saveError, seat) {
     };
 }
 
-module.exports = { HELP, LONG_LABELS, paneText, withStatus, returnIfMovedView, rearBlockView, exitPositionView, EXIT_MODES, MOVE_BACKS, NO_EXIT_POSITION, easyExitView, passengerEasyExitView, EASY_EXIT_TEXT, NEEDS_NEWER_SERVICE, rollerView, masterView, accelView, ACCEL_LEVELS, STATUS_TEXT, NO_SERVICE, MASTER_OFF_STILL_LOADED, MASTER_ON_NOT_LOADED };
+module.exports = { HELP, LONG_LABELS, paneText, withStatus, returnIfMovedView, rearBlockView, exitPositionView, EXIT_MODES, MOVE_BACKS, NO_EXIT_POSITION, easyExitView, passengerEasyExitView, EASY_EXIT_TEXT, NEEDS_NEWER_SERVICE, rollerView, masterView, accelView, doubleStepsView, ACCEL_LEVELS, STATUS_TEXT, NO_SERVICE, MASTER_OFF_STILL_LOADED, MASTER_ON_NOT_LOADED };

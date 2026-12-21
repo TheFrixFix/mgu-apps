@@ -44,7 +44,7 @@ const PKG = path.join(HERE, 'package');
 const EXAMPLE_STATE = {
     version: 1,
     master: { enabled: true, hookLoaded: true, restartNeeded: false },
-    rollerRemap: { enabled: true, status: 'active', detail: '', acceleration: 'medium', accelerationApplied: 'medium' },
+    rollerRemap: { enabled: true, status: 'active', detail: '', acceleration: 'medium', accelerationApplied: 'medium', doubleSteps: false },
     easyExit: {
         enabled: true, status: 'ready', detail: '', exitMode: 'fixed', moveBack: 'medium', saveAllAxes: false,
         exitPosition: { SLV: 32800, SHV: 32500 }, rearBlock: true, returnIfMoved: true, shadow: true,

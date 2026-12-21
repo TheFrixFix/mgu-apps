@@ -967,7 +967,42 @@
           ]
         },
         "74": { "type": "preview", "name": "autoRollerPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
-        "75": { "type": "preview", "name": "autoRollerAccelPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] }
+        "75": { "type": "preview", "name": "autoRollerAccelPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
+        "76": {
+          "type": "checkBox",
+          "name": "autoRollerDouble",
+          "properties": {
+            "Preview": {
+              "value": 77,
+              "type": "UInt"
+            },
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            },
+            "Enabled": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Double volume steps",
+                "type": "Text"
+              },
+              "eParam_RowSelected": {
+                "value": false,
+                "type": "Bool"
+              }
+            }
+          ]
+        },
+        "77": { "type": "preview", "name": "autoRollerDoublePane", "rows": [{ "Description": { "value": "", "type": "Text" } }] }
       }
     }
   }

@@ -186,10 +186,16 @@
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
             </component>
+            <component id="76" type="checkBox" widget="LT_CheckBox_1Row">
+                <property id="2" value="1"/>
+                <property id="3" value="3"/>
+                <property id="4" value="77"/>
+            </component>
         </layoutGroup>
         <layoutGroup id="750" name="ContentPreview">
             <component id="74" type="preview" widget="LT_PreviewTable_1Text"/>
             <component id="75" type="preview" widget="LT_PreviewTable_1Text"/>
+            <component id="77" type="preview" widget="LT_PreviewTable_1Text"/>
         </layoutGroup>
     </container>
 </application>

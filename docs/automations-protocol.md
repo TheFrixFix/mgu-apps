@@ -17,7 +17,7 @@ Change it only together with both sides and their tests (the lists that repeat i
 On connect, and to every client after any change (coalesced, at most every 100 ms), the **whole state**:
 
 ```json
-{"state":{"version":1,"master":{"enabled":true,"hookLoaded":true,"restartNeeded":false},"rollerRemap":{"enabled":true,"status":"active","detail":"","acceleration":"medium","accelerationApplied":"medium"},"easyExit":{"enabled":true,"status":"ready","detail":"","exitMode":"fixed","moveBack":"medium","saveAllAxes":false,"exitPosition":{"SLV":32800,"SHV":32500},"rearBlock":true,"returnIfMoved":true,"shadow":true,"passenger":{"enabled":false,"status":"off","detail":"","exitMode":"automatic","moveBack":"medium","saveAllAxes":false,"exitPosition":null,"rearBlock":true,"returnIfMoved":true}}}}
+{"state":{"version":1,"master":{"enabled":true,"hookLoaded":true,"restartNeeded":false},"rollerRemap":{"enabled":true,"status":"active","detail":"","acceleration":"medium","accelerationApplied":"medium","doubleSteps":false},"easyExit":{"enabled":true,"status":"ready","detail":"","exitMode":"fixed","moveBack":"medium","saveAllAxes":false,"exitPosition":{"SLV":32800,"SHV":32500},"rearBlock":true,"returnIfMoved":true,"shadow":true,"passenger":{"enabled":false,"status":"off","detail":"","exitMode":"automatic","moveBack":"medium","saveAllAxes":false,"exitPosition":null,"rearBlock":true,"returnIfMoved":true}}}}
 ```
 
 | Field | Meaning |
@@ -31,6 +31,7 @@ On connect, and to every client after any change (coalesced, at most every 100 m
 | `rollerRemap.detail` | short English text for logs or a status line; may be empty |
 | `rollerRemap.acceleration` | the user's acceleration level for the roller's volume steps, persisted: `off`, `low` or `medium` (default; also for a settings file without it or with an unknown level). Since service 0.1.2: `medium` is the curve picked on the car at visit 5, which 0.1.1 called `low`; `low` is gentler; there is no `high` (0.1.1's `low`, `medium` and `high` in a saved file read as `medium`). What each level does: `native/automations/src/accel.h` and the workspace's `car-docs/steering-wheel-remap.md` |
 | `rollerRemap.accelerationApplied` | the level the running helper last confirmed (its `acceleration LEVEL` log line), or `null` while no helper runs. Differs from `acceleration` only for the moment a change takes to reach the helper |
+| `rollerRemap.doubleSteps` | two volume steps per roller click instead of one, persisted, default off (anything but `true` in the settings file reads as off). `acceleration` then adds less on top (`native/automations/src/accel.h`). A backend without the field is older: the app greys the row |
 
 | `easyExit.enabled` | the user's setting for easy exit, persisted. Default off; a settings file from before settings version 3 (service before easy exit) reads as off |
 | `easyExit.status` | what easy exit is doing, below |
@@ -89,6 +90,7 @@ Replies to commands:
 {"cmd":"set","id":2,"feature":"rollerRemap","enabled":false}
 {"cmd":"set","id":3,"feature":"master","enabled":false}
 {"cmd":"set","id":4,"feature":"rollerRemap","acceleration":"low"}
+{"cmd":"set","id":14,"feature":"rollerRemap","doubleSteps":true}
 {"cmd":"set","id":5,"feature":"easyExit","enabled":true}
 {"cmd":"set","id":6,"feature":"easyExit","exitMode":"fixed"}
 {"cmd":"set","id":7,"feature":"easyExit","moveBack":"max","saveAllAxes":true}
@@ -110,6 +112,7 @@ Replies to commands:
 - `acceleration` (only with `rollerRemap`) sets the level; `enabled` may then be left out, or sent in the same line.
   A level other than the three: `ok:false`, `error:"acceleration must be one of off, low, medium"`.
   Allowed while the feature is off (kept for its next start).
+- `doubleSteps` (only with `rollerRemap`) sets the steps per click, by the same rules; not a boolean: `ok:false`, `error:"doubleSteps must be true or false"`.
 - `exitMode`, `moveBack`, `saveAllAxes`, `rearBlock`, `returnIfMoved`, `shadow` (only with `easyExit`) set those settings for the driver (`shadow`: shared), alone or together, with or without `enabled`; `passenger` is an object with the passenger seat's own `enabled`, `exitMode`, `moveBack`, `saveAllAxes`, `rearBlock`, `returnIfMoved`, any of them alone or together (its `enabled` is off by default, also for an older file).
   A top-level `rearBlock` or `returnIfMoved` (as an older app sends) sets the driver's only.
   A value other than the listed ones: `ok:false`, `error:"exitMode must be one of fixed, automatic"` (`moveBack must be one of little, medium, max`, `saveAllAxes must be true or false`, `rearBlock must be true or false`, `returnIfMoved must be true or false`, `shadow must be true or false`; passenger fields use `passenger.exitMode must be …`, `passenger.rearBlock must be true or false`, etc.).
@@ -132,7 +135,7 @@ Every key of the state other than `version` and `master` is a **feature**, and `
 In the backend each feature is a module behind one interface (`tools/automations/lib/backend.js` says it), so the rules below hold for every feature alike, and a new feature adds its own key and its own `set` fields without changing them:
 
 - Its state is an object with at least `enabled` (the user's setting, persisted), `status` and `detail`; while the master switch is off, `status` is `master-off` and `detail` empty, whatever the feature would report.
-- `set` with `enabled` (a boolean) and/or the feature's own fields (`rollerRemap`: `acceleration`).
+- `set` with `enabled` (a boolean) and/or the feature's own fields (`rollerRemap`: `acceleration`, `doubleSteps`).
   Fields the feature doesn't know are ignored; a line with neither is refused (`enabled must be true or false`).
   Checks run in this order: unknown feature, `enabled` not a boolean, the feature's own fields, nothing to set, master off.
 - Its settings are a section of the same name in the backend's settings file.
@@ -151,9 +154,10 @@ In the backend each feature is a module behind one interface (`tools/automations
 
 ## How the backend carries out `rollerRemap`
 
-- **On:** runs `roller-remap-helper --accel <acceleration> --control-stdin` (`native/automations/`) as a child process, restarts it with backoff if it exits.
+- **On:** runs `roller-remap-helper --accel <acceleration> --control-stdin` (`native/automations/`), with `--double` while `doubleSteps` is on, as a child process, restarts it with backoff if it exits.
   The helper listens on `/run/roller-remap/roller.sock`; the HMI hook sends roller turns there and steps the volume through it.
 - **Acceleration changed while the helper runs:** the backend writes `accel <level>` to the helper's stdin; the helper switches at once (no restart) and logs `acceleration <level>`, which becomes `accelerationApplied`.
+  `doubleSteps` likewise: `double on` or `double off`, logged as `double steps on` or `double steps off`.
 - **Off:** stops the helper (SIGTERM).
   Its socket disappears, and the HMI hook passes roller turns to the HMI again: **no HMI restart is needed either way.**
 - **`no-hook`:** the hook is loaded when `/proc/<HmiMain3D pid>/maps` lists `libroller-remap-hook.so`.
