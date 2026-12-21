@@ -690,6 +690,7 @@ async function main() {
         sdk.byName.ST_OnlineApps_Automations.emit('visible', { visible: true });
         await until(`get on Back from ${page}`, () => gets() === n + 2);
     }
+    await pastDedupe();
     const ue = sdk.rhmi.openedStates.length;
     sdk.rhmi.emit('userEvent', { eventType: 'ACTION', sourceId: sdk.byName.autoWheel.getId() });
     await until('an entry press as userEvent', () => sdk.rhmi.openedStates.length === ue + 1);
