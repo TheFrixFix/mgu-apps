@@ -23,6 +23,7 @@ These run in the background on the head unit; the Store installs them for the ap
 
 The roller as volume knob: car-tested by hand at visit 4, then installed from the Store and tested again at visit 5.
 Easy exit for the driver's seat passed its parked motion test on the car with service 0.2.1 (visit 7).
+The roller's option for two volume steps per click (service 0.4.5, app 0.4.4) is tested off the car only.
 What 0.2.2 to 0.4.4 add (the rear belt memory, the seat switch signals, the passenger's seat, the return after a missed event, a driver-profile change cancelling the return, the "buckle again" hint while Out, the out position check when easy exit comes back on, each seat's own rear block and return-if-moved, a backrest fold stopping the exit, a return waiting while the seat module moves the seat after a fold, a wall-clock step no longer taken for a sleep, the driver's exit on unbuckling with the door open in P) is tested off the car only.
 
 ## Installing

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Automations backend: the rollerRemap feature module (the interface: lib/backend.js). The steering-wheel roller
 // steps the volume like the center-console knob, through roller-remap-helper (native/automations/), with the
-// acceleration level the user picked (passed as --accel at start, changed live over the helper's stdin).
+// acceleration level and the steps per click the user picked (passed as --accel and --double at start, changed live
+// over the helper's stdin).
 // Node 8 compatible.
 'use strict';
 
@@ -35,21 +36,28 @@ function loadSettings(raw, fileVersion) {
   else r.enabled = r.enabled === true;
   // files from before acceleration, or with a level this version doesn't know: the default
   if (LEVELS.indexOf(r.acceleration) < 0) r.acceleration = DEFAULT_ACCELERATION;
+  // two volume steps per click: only a real true is on
+  r.doubleSteps = r.doubleSteps === true;
   return r;
 }
 
 function parseSet(msg) {
-  const why = settingsLib.notOneOf(msg, 'acceleration', LEVELS);
+  const why = settingsLib.notOneOf(msg, 'acceleration', LEVELS) || settingsLib.notBoolean(msg, 'doubleSteps');
   if (why) return { error: why };
-  return { patch: msg.acceleration === undefined ? {} : { acceleration: msg.acceleration } };
+  const patch = {};
+  if (msg.acceleration !== undefined) patch.acceleration = msg.acceleration;
+  if (msg.doubleSteps !== undefined) patch.doubleSteps = msg.doubleSteps;
+  return { patch: patch };
 }
 
 // opts: { helper (path), env (the helper's environment), hook (lib/hook.js HookWatcher), timing, log }
 function createRollerRemap(opts) {
   const f = new EventEmitter();
   let accel = DEFAULT_ACCELERATION;   // the level the next start gets
-  // each start gets the current level; a change while it runs goes over its stdin (apply)
-  const helper = new HelperRunner({ cmd: opts.helper, args: () => ['--accel', accel, '--control-stdin'], env: opts.env,
+  let doubleSteps = false;            // ... and its steps per click
+  // each start gets the current settings; a change while it runs goes over its stdin (apply)
+  const helper = new HelperRunner({ cmd: opts.helper,
+    args: () => ['--accel', accel, '--control-stdin'].concat(doubleSteps ? ['--double'] : []), env: opts.env,
     log: opts.log, timing: opts.timing });
   helper.on('change', () => f.emit('change'));
 
@@ -67,11 +75,13 @@ function createRollerRemap(opts) {
   f.state = (section) => {
     const s = status(section);
     return { enabled: section.enabled, status: s.status, detail: s.detail, acceleration: section.acceleration,
-      accelerationApplied: helper.acceleration };
+      accelerationApplied: helper.acceleration, doubleSteps: section.doubleSteps };
   };
   f.apply = (section, prev) => {
     accel = section.acceleration;
+    doubleSteps = section.doubleSteps;
     if (prev && prev.acceleration !== section.acceleration) helper.send('accel ' + section.acceleration);
+    if (prev && prev.doubleSteps !== section.doubleSteps) helper.send('double ' + (section.doubleSteps ? 'on' : 'off'));
     if (section.enabled) helper.start();
     else helper.stop();
   };

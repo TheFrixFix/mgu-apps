@@ -6,18 +6,20 @@
 // (car-docs/steering-wheel-remap.md; car-tested as root on 2026-12-11, volume popup included). With acceleration on,
 // the clicks are first scaled by how fast the roller turns (accel.h).
 //
-//   roller-remap-helper [--socket PATH] [--uid UID] [--sink ID] [--accel LEVEL] [--control-stdin] [--verbose]
+//   roller-remap-helper [--socket PATH] [--uid UID] [--sink ID] [--accel LEVEL] [--double] [--control-stdin] [--verbose]
 //
 // --socket  where to listen (default /run/roller-remap/roller.sock, or $ROLLER_REMAP_SOCKET)
 // --uid     owner of the socket, the only user (besides root) that may send to it: the HMI's (default 5000,
 //           hmi_5000). -1 leaves it to the helper's own user
 // --sink    the sink to step (default 1, MainSink, as the knob)
 // --accel   off (default: exactly the clicks, as stage 1 on visit 4), low or medium (accel.h)
+// --double  2 volume steps per click, with a gentler acceleration (accel.h); default 1 step per click
 // --control-stdin  read commands from stdin, one per line (the Automations backend's pipe): "accel LEVEL" changes the
-//           level at once. Without it stdin is never read (a hand run streamed over SSH must not eat the script).
-//           EOF stops the reading, nothing else.
+//           level and "double on" / "double off" the steps per click, at once. Without it stdin is never read (a hand
+//           run streamed over SSH must not eat the script). EOF stops the reading, nothing else.
 //
-// Logs "acceleration LEVEL" at start and after each change (the backend reports it back as accelerationApplied).
+// Logs "acceleration LEVEL" at start and after each change (the backend reports it back as accelerationApplied), and
+// "double steps on|off" likewise.
 // Runs until SIGTERM or SIGINT, then removes its socket. Logs to stderr.
 //
 // First of all it sets its own core-file limit to 1 byte (soft and hard). The head unit's core_pattern pipes every
@@ -62,6 +64,7 @@ struct Options {
     long uid = 5000;
     uint16_t sink = 1;
     roller_remap::Accel accel = roller_remap::Accel::Off;
+    bool double_steps = false;
     bool control_stdin = false;
     bool verbose = false;
 };
@@ -83,7 +86,7 @@ void logf(const char *fmt, ...) {
 
 [[noreturn]] void usage() {
     fprintf(stderr, "usage: roller-remap-helper [--socket PATH] [--uid UID] [--sink ID] [--accel off|low|medium]"
-                    " [--control-stdin] [--verbose]\n");
+                    " [--double] [--control-stdin] [--verbose]\n");
     exit(2);
 }
 
@@ -101,7 +104,8 @@ bool parse(int argc, char **argv) {
         else if (a == "--sink") g_opt.sink = static_cast<uint16_t>(strtoul(next(), nullptr, 0));
         else if (a == "--accel") {
             if (!roller_remap::accel_parse(next(), &g_opt.accel)) usage();
-        } else if (a == "--control-stdin") g_opt.control_stdin = true;
+        } else if (a == "--double") g_opt.double_steps = true;
+        else if (a == "--control-stdin") g_opt.control_stdin = true;
         else if (a == "--verbose" || a == "-v") g_opt.verbose = true;
         else usage();
     }
@@ -169,19 +173,26 @@ void volume_step(int clicks, int step_by) {
     g_app->send(req);
     if (g_opt.verbose) {
         if (step_by == clicks) logf("volumeStep(%u, %+d) sent", sink, step_by);
-        else logf("volumeStep(%u, %+d) sent (%+d click(s), accelerated)", sink, step_by, clicks);
+        else logf("volumeStep(%u, %+d) sent (%+d click(s), %s)", sink, step_by, clicks,
+                  step_by == clicks * g_accel.per_click() ? "doubled" : "accelerated");
     }
 }
 
 void set_accel(roller_remap::Accel a) {
-    g_accel.set(a);
+    g_accel.set(a, g_accel.double_steps());
     logf("acceleration %s", roller_remap::accel_name(a));
+}
+
+void set_double(bool on) {
+    g_accel.set(g_accel.level(), on);
+    logf("double steps %s", on ? "on" : "off");
 }
 
 // One command line from the backend's pipe.
 void on_command(const std::string &line) {
     roller_remap::Accel a;
     if (line.compare(0, 6, "accel ") == 0 && roller_remap::accel_parse(line.c_str() + 6, &a)) set_accel(a);
+    else if (line == "double on" || line == "double off") set_double(line == "double on");
     else logf("ignored command: %.60s", line.c_str());
 }
 
@@ -280,6 +291,7 @@ int main(int argc, char **argv) {
         g_app->stop();
     });
     set_accel(g_opt.accel);
+    set_double(g_opt.double_steps);
     std::thread sock_thread(socket_loop, fd);
     logf("listening on %s, sink %u", g_opt.socket_path.c_str(), g_opt.sink);
 

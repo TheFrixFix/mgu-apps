@@ -16,6 +16,10 @@
 //   - upward only, a budget of extra (accelerated) steps per second, a token bucket that starts full: however long
 //     a fast spin up lasts, acceleration adds at most this many steps a second;
 //   - acceleration never sends fewer steps than the notification's own clicks (Off: exactly the clicks, as before).
+//
+// Double steps: every click is 2 steps, at every level, about what a short press of the wheel's volume button does.
+// The levels then add less on top: half as much again on a fast turn (3 steps per click, not 4), with about half
+// the upward budget; the caps allow for the bigger steps but stay within the knob's own +4 / -7.
 #pragma once
 
 #include <cstdint>
@@ -29,9 +33,10 @@ namespace roller_remap {
 enum class Accel { Off = 0, Low = 1, Medium = 2 };
 
 struct AccelCurve {
-    int brisk_mult;     // gap < kBriskMs
-    int fast_mult;      // gap < kFastMs
-    int cap_up;         // most steps one accelerated notification sends, up
+    int slow_mult;      // steps per click of a slow turn, the least any click gets (2 with double steps)
+    int brisk_mult;     // ... at a gap < kBriskMs
+    int fast_mult;      // ... at a gap < kFastMs
+    int cap_up;        // most steps one accelerated notification sends, up
     int cap_down;       // ... and down
     int up_bonus_per_s; // extra up steps acceleration may add per second (token bucket, starts full)
 };
@@ -39,14 +44,14 @@ struct AccelCurve {
 constexpr int kBriskMs = 300;
 constexpr int kFastMs = 150;
 
-// Off is x1 everywhere: exactly the clicks.
-inline AccelCurve accel_curve(Accel a) {
+// Off is the same everywhere: exactly the clicks, or twice the clicks with double steps.
+inline AccelCurve accel_curve(Accel a, bool double_steps = false) {
     switch (a) {
-    case Accel::Low: return {1, 2, 2, 3, 3};
-    case Accel::Medium: return {1, 2, 3, 4, 6};
+    case Accel::Low: return double_steps ? AccelCurve{2, 2, 3, 3, 4, 2} : AccelCurve{1, 1, 2, 2, 3, 3};
+    case Accel::Medium: return double_steps ? AccelCurve{2, 2, 3, 4, 6, 3} : AccelCurve{1, 1, 2, 3, 4, 6};
     case Accel::Off: break;
     }
-    return {1, 1, 0, 0, 0};
+    return double_steps ? AccelCurve{2, 2, 2, 0, 0, 0} : AccelCurve{1, 1, 1, 0, 0, 0};
 }
 
 inline const char *accel_name(Accel a) {
@@ -68,16 +73,20 @@ inline bool accel_parse(const char *s, Accel *out) {
 
 class Accelerator {
 public:
-    explicit Accelerator(Accel a = Accel::Off) { set(a); }
+    explicit Accelerator(Accel a = Accel::Off, bool double_steps = false) { set(a, double_steps); }
 
-    // A new level resets the history and refills the budget.
-    void set(Accel a) {
+    // A new level, or double steps switched, resets the history and refills the budget.
+    void set(Accel a, bool double_steps = false) {
         level_ = a;
-        curve_ = accel_curve(a);
+        double_steps_ = double_steps;
+        curve_ = accel_curve(a, double_steps);
         have_prev_ = false;
         tokens_milli_ = curve_.up_bonus_per_s * 1000L;
     }
     Accel level() const { return level_; }
+    bool double_steps() const { return double_steps_; }
+    // steps per click without acceleration
+    int per_click() const { return curve_.slow_mult; }
 
     // clicks of one notification (non-zero), its time in ms (monotonic) -> the steps to send.
     int steps(int clicks, int64_t now_ms) {
@@ -94,12 +103,13 @@ public:
         prev_ms_ = now_ms;
         prev_clicks_ = clicks;
 
-        int mult = 1;
-        if (same_dir && gap >= 0) mult = gap < kFastMs ? curve_.fast_mult : gap < kBriskMs ? curve_.brisk_mult : 1;
-        const int n = std::abs(clicks);
-        if (mult <= 1) return clicks;
+        const int slow = curve_.slow_mult;
+        int mult = slow;
+        if (same_dir && gap >= 0) mult = gap < kFastMs ? curve_.fast_mult : gap < kBriskMs ? curve_.brisk_mult : slow;
+        if (mult <= slow) return clicks * slow;
+        const int n = std::abs(clicks) * slow;  // the steps without acceleration
         const int cap = clicks > 0 ? curve_.cap_up : curve_.cap_down;
-        int want = n * mult;
+        int want = std::abs(clicks) * mult;
         if (want > cap) want = cap;
         if (want < n) want = n;
         int bonus = want - n;
@@ -113,7 +123,8 @@ public:
 
 private:
     Accel level_ = Accel::Off;
-    AccelCurve curve_{1, 1, 0, 0, 0};
+    bool double_steps_ = false;
+    AccelCurve curve_{1, 1, 1, 0, 0, 0};
     bool have_prev_ = false;
     int64_t prev_ms_ = 0;
     int prev_clicks_ = 0;

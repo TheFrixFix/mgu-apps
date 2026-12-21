@@ -38,7 +38,9 @@ const HELP = {
         '• Off: the seat doesn\'t return if it was moved while in exit position.',
     roller: 'Remaps the roller on the right side of the steering wheel to change the volume instead of scrolling lists.\n' +
         'Needs a head-unit restart: hold the volume knob for 30 s after enabling.',
-    accel: '• Off: one step per click.\n• Low, Medium: fast turns take bigger steps.'
+    accel: '• Off: the same step for every click.\n• Low, Medium: fast turns take bigger steps.',
+    double: '• On: two volume steps per click, about a short press of the volume buttons. Fast turns speed up less.\n' +
+        '• Off: one step per click.'
 };
 /* The live texts above the help, "! " where they are bad. */
 const NO_SERVICE_PANE = '! The Automations service isn\'t running. Install it from the Store, then restart.';
@@ -157,8 +159,9 @@ function staticChecks() {
         'title SID_AUTO_WHEEL_TITLE',
         'autoHeadRoller LT_Label_Header_1Row 1/0 Roller remap',
         `autoRoller LT_CheckBox_1Row 1/3 ${HALF ? 'Roller for volume' : 'Roller controls volume'} unticked`,
-        `autoRollerAccel ${ddWidget} 1/3 Volume acceleration${colon}: Off/Low/Medium`
-    ], 'the Steering wheel page: the Roller remap header, the roller and its acceleration (items in ACCEL_LEVELS order, no High)');
+        `autoRollerAccel ${ddWidget} 1/3 Volume acceleration${colon}: Off/Low/Medium`,
+        'autoRollerDouble LT_CheckBox_1Row 1/3 Double volume steps unticked'
+    ], 'the Steering wheel page: the Roller remap header, the roller, its acceleration (items in ACCEL_LEVELS order, no High) and its double steps');
     const stateWidget = HALF ? 'LT_State_Regular_ContentHidden' : 'LT_State_Wide';
     assert(new RegExp(`<container id="1" type="state" widget="${stateWidget}">`).test(XML), `the main page is ${stateWidget}`);
     ['ST_OnlineApps_AutomationsDriver', 'ST_OnlineApps_AutomationsPassenger', 'ST_OnlineApps_AutomationsWheel'].forEach((name) => {
@@ -512,7 +515,7 @@ async function main() {
         const unshown = [['autoRollerAccel', HELP.accel], ['autoEeMode', HELP.mode], ['autoEeMoveBack', HELP.moveBack],
             ['autoEePassengerMode', HELP.mode], ['autoEePassengerBack', HELP.moveBack]];
         unshown.forEach(([n, help]) => assert.strictEqual(paneText(n), help, `${n}'s preview, written though no row names it`));
-        const fixed = [['autoEeAllAxes', HELP.allAxes], ['autoEeRearBlock', HELP.rearBlock], ['autoEeReturnIfMoved', HELP.retDriver],
+        const fixed = [['autoRollerDouble', HELP.double], ['autoEeAllAxes', HELP.allAxes], ['autoEeRearBlock', HELP.rearBlock], ['autoEeReturnIfMoved', HELP.retDriver],
             ['autoEePassengerAllAxes', HELP.allAxes], ['autoEePassengerRearBlock', HELP.rearBlock], ['autoEePassengerReturnIfMoved', HELP.retPassenger], ['autoEeSave', HELP.save],
             ['autoEePassengerSave', HELP.save]];
         fixed.forEach(([n, help]) => assert.strictEqual(paneText(n), help, `${n}'s pane`));
@@ -617,6 +620,24 @@ async function main() {
     be2.push({ acceleration: 'medium' });
     await until('medium after high', () => accel.enabled && accel.shown() === 'Volume acceleration: Medium');
 
+    // 7c. double volume steps checkbox
+    const dbl = sdk.byName.autoRollerDouble;
+    const doubleSets = () => be2.received.filter((l) => /"doubleSteps"/.test(l)).map((l) => JSON.parse(l));
+    assert.deepStrictEqual([dbl.enabled, dbl.checked()], [false, false], 'a backend without doubleSteps (older): greyed, unticked');
+    be2.push({ doubleSteps: false });
+    await until('double steps usable', () => dbl.enabled && !dbl.checked());
+    dbl.press();
+    await until('double steps set', () => doubleSets().length === 1);
+    const dset = doubleSets()[0];
+    assert.deepStrictEqual([dset.cmd, dset.feature, dset.doubleSteps, dset.enabled, dset.acceleration], ['set', 'rollerRemap', true, undefined, undefined]);
+    await until('ticked by the state', () => be2.state.rollerRemap.doubleSteps === true && dbl.checked());
+    be2.push({ enabled: false, status: 'off' });
+    await until('roller off', () => !roller.checked());
+    assert.deepStrictEqual([dbl.enabled, dbl.checked()], [true, true], 'usable while the roller is off, its tick kept');
+    be2.push({ enabled: true, status: 'active' });
+    await until('roller on again', () => roller.checked());
+    ok(`"Double volume steps": greyed with an older service; a press sends ${JSON.stringify(dset)}, the state ticks it; kept while the roller is off`);
+
     // 8. master switch
     const master = sdk.byName.autoMaster;
     be2.push({ enabled: true, status: 'active' }, { enabled: true, hookLoaded: true, restartNeeded: false });
@@ -645,6 +666,11 @@ async function main() {
     await until('Medium written back', () => accel.shown() === 'Volume acceleration: Medium');
     assert.strictEqual(be2.received.filter((l) => /"acceleration"/.test(l)).length, nAccel, 'no acceleration set while master off');
     ok('master off: the drop-down is greyed; an item picked anyway sends nothing and the kept level is written back');
+    assert.deepStrictEqual([dbl.enabled, dbl.checked()], [false, true], 'master off: double steps greyed, its tick kept');
+    dbl.press();
+    await until('the tick written back', () => dbl.checked());
+    assert.strictEqual(doubleSets().length, 1, 'no double steps set while master off');
+    ok('master off: "Double volume steps" is greyed and keeps its tick; a press sends nothing');
     be2.push({ status: 'master-off' }, { enabled: false, hookLoaded: false, restartNeeded: false });
     await until('fully off', () => masterSays('', null) && !roller.enabled && rollerSays('Automations are off', 'Off', MASTER_OFF_PANE));
     ok('master off after restart (hook not loaded): no restart text');
@@ -1009,7 +1035,7 @@ async function renderChecks() {
     const layout = render.parseLayout(XML);
     /* each page's components; at half width with one preview per focusable row but the entry rows */
     assert.deepStrictEqual(layout.map((p) => [p.id, p.parent, p.components.length]),
-        HALF ? [['1', null, 7], ['2', '1', 17], ['3', '1', 17], ['4', '1', 6]] : [['1', null, 6], ['2', '1', 10], ['3', '1', 10], ['4', '1', 4]]);
+        HALF ? [['1', null, 7], ['2', '1', 17], ['3', '1', 17], ['4', '1', 8]] : [['1', null, 6], ['2', '1', 10], ['3', '1', 10], ['4', '1', 5]]);
     const pages = await render.capture(render.EXAMPLE_STATE, UI, APPDESC, (sdk) => render.pageModel(layout, UI, sdk, texts));
     const show = (r) => [r.kind, r.text, r.value, r.checked, r.enabled].filter((v) => v !== undefined).join(' ');
     assert.deepStrictEqual(pages.map((p) => [p.title, p.wide, p.pane]), [['Automations', !HALF, HALF], ['Driver seat', !HALF, HALF],
@@ -1044,7 +1070,8 @@ async function renderChecks() {
     assert.deepStrictEqual(pages[3].rows.map(show), [
         'header Roller remap true',
         `checkbox ${L('Roller for volume · On', 'Roller controls volume')} true true`,
-        `dropdown Volume acceleration${dd} Medium true`
+        `dropdown Volume acceleration${dd} Medium true`,
+        'checkbox Double volume steps false true'
     ]);
     const panes = pages.map((p) => p.rows.filter((r) => r.focusable).map((r) => r.pane));
     if (HALF) {

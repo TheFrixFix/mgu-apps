@@ -101,9 +101,32 @@ check "  ...then three clicks back to back: 1, 1, 1 (exactly the clicks)" "[ \"\
 echo "accel low" >&3; echo "accel high" >&3
 check "live 'accel low': logged" "wait_for '$T/helper.log' 'acceleration low'"
 check "a removed level (accel high) is logged and ignored" "wait_for '$T/helper.log' 'ignored command: accel high'"
+# double steps: live over stdin, then --double at the start
+check "double steps off by default (logged at start)" "grep -q 'double steps off' $T/helper.log"
+echo "double on" >&3
+check "live 'double on': logged" "wait_for '$T/helper.log' 'double steps on'"
+sleep 0.4; send 52 07 80; sleep 0.5; send 52 07 7e , 52 07 7f , 52 07 7e; sleep 1
+check "double, low: a slow click 2 steps, a fast one 3: 2, -2, -3" "[ \"\$(last_steps 3)\" = '2,-2,-3,' ]"
+check "  ...logged as doubled, the fast one as accelerated" \
+  "grep -q 'volumeStep(1, +2) sent (+1 click(s), doubled)' $T/helper.log && grep -q 'volumeStep(1, -3) sent (-1 click(s), accelerated)' $T/helper.log"
+: > "$T/helper.log"; echo "accel off" >&3
+wait_for "$T/helper.log" 'acceleration off'
+sleep 0.4; send 52 07 80 , 52 07 7f , 52 07 80 , 52 07 7f , 52 07 81; sleep 1
+check "a new level keeps double steps: off gives exactly twice the clicks: 2, 2, 4" "[ \"\$(last_steps 3)\" = '2,2,4,' ]"
+echo "double off" >&3; echo "double maybe" >&3
+check "live 'double off': logged; a bad value is ignored" \
+  "wait_for '$T/helper.log' 'double steps off' && wait_for '$T/helper.log' 'ignored command: double maybe'"
 exec 3>&-
 sleep 0.4; n=$(steps); send 52 07 80; sleep 1
-check "stdin closed (EOF): the helper keeps stepping" "kill -0 $HELPER && [ \$(steps) -eq \$((n+1)) ]"
+check "stdin closed (EOF): the helper keeps stepping, 1 per click again" \
+  "kill -0 $HELPER && [ \$(steps) -eq \$((n+1)) ] && [ \"\$(last_steps 1)\" = '1,' ]"
+stop_helper
+: > "$T/helper.log"
+$B/roller-remap-helper --socket "$SOCK" --verbose --accel medium --double 2> "$T/helper.log" & HELPER=$!
+check "--double: logged at start" "wait_for '$T/helper.log' 'double steps on'"
+wait_for "$T/helper.log" 'CommandControl available'
+send 52 07 80 , 52 07 7f , 52 07 80; sleep 1
+check "  ...with --accel medium, two clicks back to back: 2, 3" "[ \"\$(last_steps 2)\" = '2,3,' ]"
 stop_helper
 
 # without --control-stdin stdin is never read (a hand run streamed over SSH must not eat its script)

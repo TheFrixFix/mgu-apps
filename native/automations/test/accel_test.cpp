@@ -213,6 +213,54 @@ int main() {
         CHECK("replay, low and medium: every notification 300 ms or more after the last keeps its clicks", slow_kept);
     }
 
+    // double steps: 2 per click, and less acceleration on top
+    {
+        const Accel all[] = {Accel::Off, Accel::Low, Accel::Medium};
+        bool slow2 = true, floor2 = true, less = true;
+        for (Accel l : all) {
+            Accelerator acc(l, true);
+            long t = 0;
+            for (int i = 0; i < 10; ++i, t += 300) slow2 = slow2 && acc.steps(+1, t) == 2;
+            for (int i = 0; i < 10; ++i, t += 300) slow2 = slow2 && acc.steps(-1, t) == -2;
+            Accelerator f(l, true);
+            t = 0;
+            for (int i = 0; i < 200; ++i, t += (i * 37) % 400) {
+                const int c = (i % 9) - 4 ? (i % 9) - 4 : 5, s = f.steps(c, t);
+                floor2 = floor2 && (s > 0) == (c > 0) && std::abs(s) >= 2 * std::abs(c) && std::abs(s) <= 3 * std::abs(c);
+                if (l == Accel::Off) floor2 = floor2 && s == 2 * c;
+            }
+        }
+        CHECK("double: a slow single click is exactly 2 steps at every level", slow2);
+        CHECK("double: never under 2 nor over 3 steps per click; off is exactly 2", floor2);
+        for (Accel l : levels) {
+            const roller_remap::AccelCurve one = roller_remap::accel_curve(l), two = roller_remap::accel_curve(l, true);
+            less = less && two.fast_mult * one.slow_mult < one.fast_mult * two.slow_mult && two.up_bonus_per_s < one.up_bonus_per_s;
+            less = less && two.cap_up <= 4 && two.cap_down <= 7;
+        }
+        CHECK("double: low and medium multiply less, with a smaller up budget, capped within the knob's +4 / -7", less);
+        Accelerator m(Accel::Medium, true), lo(Accel::Low, true);
+        m.steps(-2, 0);
+        lo.steps(-2, 0);
+        CHECK("double: -2 back to back is -6 on medium, -4 on low", m.steps(-2, 100) == -6 && lo.steps(-2, 100) == -4);
+        Accelerator r(Accel::Medium, true);
+        r.steps(+1, 0);
+        CHECK("double: fast is 3, a reversal resets to 2", r.steps(+1, 100) == 3 && r.steps(-1, 200) == -2);
+        long t = 0;
+        int me = 0, le = 0;
+        Accelerator mu(Accel::Medium, true), lu(Accel::Low, true);
+        for (int i = 0; i <= 50; ++i, t += 100) { me += mu.steps(+1, t) - 2; le += lu.steps(+1, t) - 2; }
+        CHECK("double: 5 s of +1 every 100 ms adds at most 3 + 5 x 3 = 18 on medium, 2 + 5 x 2 = 12 on low",
+              me <= 18 && me >= 15 && le <= 12 && le >= 10);
+        int sums[3];
+        for (int i = 0; i < 3; ++i) {
+            Accelerator acc(all[i], true);
+            sums[i] = 0;
+            for (const Ev &e : kSpin) sums[i] += std::abs(acc.steps(e.clicks, e.t));
+        }
+        std::printf("     replay, double: off %d, low %d, medium %d steps\n", sums[0], sums[1], sums[2]);
+        CHECK("replay, double: off 56, low 59, medium 61 steps", sums[0] == 56 && sums[1] == 59 && sums[2] == 61);
+    }
+
     std::printf("%s: %d ok, %d failure(s)\n", g_fail ? "FAILED" : "PASSED", g_ok, g_fail);
     return g_fail ? 1 : 0;
 }

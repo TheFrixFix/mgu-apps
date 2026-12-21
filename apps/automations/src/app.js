@@ -23,7 +23,8 @@
  * to the chosen exit mode are greyed (the oap-sdk's drop-down can't be hidden).
  *
  * Steering wheel page: under a "Roller remap" header, "Roller controls volume" with
- * its status after a "·", and "Volume acceleration" (Off, Low, Medium).
+ * its status after a "·", "Volume acceleration" (Off, Low, Medium) and
+ * "Double volume steps".
  *
  * That is the full-width layout. The package ships the half-width one it is
  * derived from (ui/half, tools/layout.js): each page a narrow list with a
@@ -52,8 +53,8 @@ const OnlineApp = require('oap-sdk/src/core/OnlineApp.js');
 const logging = require('oap-sdk/src/logging/logging');
 const { BackendClient } = require('./backend_client.js');
 const filelog = require('./filelog.js');
-const { HELP, LONG_LABELS, paneText, withStatus, rollerView, masterView, accelView, easyExitView, passengerEasyExitView,
-    rearBlockView, returnIfMovedView, exitPositionView, ACCEL_LEVELS, EXIT_MODES, MOVE_BACKS } = require('./view.js');
+const { HELP, LONG_LABELS, paneText, withStatus, rollerView, masterView, accelView, doubleStepsView, easyExitView,
+    passengerEasyExitView, rearBlockView, returnIfMovedView, exitPositionView, ACCEL_LEVELS, EXIT_MODES, MOVE_BACKS } = require('./view.js');
 
 const logger = logging.getSDKLogger();
 
@@ -69,12 +70,13 @@ const MASTER_NAME = 'autoMaster';
 const MASTER_STATUS_NAME = 'autoMasterStatus';
 const ROLLER_NAME = 'autoRoller';
 const ACCEL_NAME = 'autoRollerAccel';
+const DOUBLE_NAME = 'autoRollerDouble';
 const ROLLER_LABEL = 'Roller for volume';
 const EASY_EXIT_LABEL = 'Easy exit';
 /* the preview a focusable row names (half width only): its pane */
 const paneOf = (name) => `${name}Pane`;
-/* the fixed help of the wheel page's drop-down (the main page's entry rows have no help: their pane shows the page they open) */
-const MAIN_HELP = { autoRollerAccel: HELP.accel };
+/* the fixed help of the wheel page's setting rows (the main page's entry rows have no help: their pane shows the page they open) */
+const MAIN_HELP = { autoRollerAccel: HELP.accel, autoRollerDouble: HELP.double };
 /* each seat page's rows, and the view of its "Easy exit" row */
 const SEATS = {
     driver: { on: 'autoEeOn', mode: 'autoEeMode', save: 'autoEeSave', saved: 'autoEeSaved', all: 'autoEeAllAxes',
@@ -184,7 +186,7 @@ class AutomationsApp extends OnlineApp {
         const stateNames = [STATE_NAME].concat(Object.keys(PAGES).map((k) => PAGES[k]));
         this._states = stateNames.map((name) => rhmi.getByName(name));
         this._state = this._states[0];
-        const names = [MASTER_NAME, MASTER_STATUS_NAME, ROLLER_NAME, ACCEL_NAME].concat(Object.keys(ENTRIES));
+        const names = [MASTER_NAME, MASTER_STATUS_NAME, ROLLER_NAME, ACCEL_NAME, DOUBLE_NAME].concat(Object.keys(ENTRIES));
         Object.keys(SEATS).forEach((seat) => Object.keys(SEATS[seat]).filter((k) => k !== 'view')
             .forEach((k) => names.push(SEATS[seat][k])));
         /* half width: every focusable row but an entry row has its pane */
@@ -198,6 +200,7 @@ class AutomationsApp extends OnlineApp {
         const presses = {};
         presses[MASTER_NAME] = () => this._onPress(MASTER_NAME, masterView, (v) => this._client.set('master', !v.checked));
         presses[ROLLER_NAME] = () => this._onPress(ROLLER_NAME, rollerView, (v) => this._client.set('rollerRemap', !v.checked));
+        presses[DOUBLE_NAME] = () => this._onPress(DOUBLE_NAME, doubleStepsView, (v) => this._client.setDoubleSteps(!v.checked));
         Object.keys(ENTRIES).forEach((name) => { presses[name] = () => this._openState(name, ENTRIES[name]); });
         Object.keys(SEATS).forEach((seat) => {
             const s = SEATS[seat];
@@ -397,6 +400,7 @@ class AutomationsApp extends OnlineApp {
         this._renderStatusRow(ROLLER_NAME, ROLLER_LABEL, roller);
         this._renderPane(ROLLER_NAME, paneText(roller.live, HELP.roller));
         this._renderDropDown(ACCEL_NAME, accelView(state));
+        this._renderBox(DOUBLE_NAME, doubleStepsView(state));
         Object.keys(SEATS).forEach((seat) => this._renderSeat(seat, state));
     }
 

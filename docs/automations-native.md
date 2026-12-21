@@ -11,7 +11,8 @@ The steering-wheel roller steps the volume exactly like the center-console knob 
   Chains with `mgu-inputgate.so` through `RTLD_NEXT`; exports only that one symbol (`src/hook.map`).
 - **`roller-remap-helper`** (`src/helper.cpp`): a vsomeip 3 app.
   Each datagram becomes `CommandControl.volumeStep(sink 1, value - 0x7f)` (`0xB020`, instance 1, method 4), the call the knob ends in, scaled by the acceleration (`src/accel.h`): `--accel off|low|medium` (default off = exactly the clicks), and with `--control-stdin` a line `accel LEVEL` on stdin changes it live; it logs `acceleration LEVEL` at start and after each change.
-  A slow click is always one step; faster turning multiplies, with caps per notification and an upward budget per second (the numbers and the visit-4 data behind them: the workspace's `car-docs/steering-wheel-remap.md`).
+  With `--double` (or a line `double on` / `double off`; logged as `double steps on` / `off`) every click is two steps and the acceleration adds less.
+  A slow click is always one step (two with `--double`); faster turning multiplies, with caps per notification and an upward budget per second (the numbers and the visit-4 data behind them: the workspace's `car-docs/steering-wheel-remap.md`).
   Logs `AudioManager CommandControl available` / `not available` on stderr (the Automations backend reads these).
   Run by `tools/automations/`.
   Sets its own core-file limit to 1 byte first thing (`setrlimit`), so a crash ends only itself and leaves no core for the crash handler to act on.
@@ -39,10 +40,10 @@ The build is reproducible (same sha256 from a fresh build folder), so `check-pre
 `CAR_LIBS` must hold the car's `libvsomeip3.so.3.1.34`, `libvsomeip3-cfg.so.3.1.34`, `libvsomeip3-sd.so.3.1.34`, `libvsomeip2.so`, `libCommonAPI-SomeIP.so.3.1.12` and `mgu-inputgate.so`, copied from a car (not in git; the default folder is in `build.sh`).
 
 Tests (`make test`):
-- `accel_test`: the acceleration curve (slow clicks 1, fast spin multiplied, caps, upward budget, reversal and pause reset, Off exact) and a replay of the visit-4 fast spin's timing.
+- `accel_test`: the acceleration curve (slow clicks 1, fast spin multiplied, caps, upward budget, reversal and pause reset, Off exact, the same with double steps) and a replay of the visit-4 fast spin's timing.
 - `check-symbol`: the hook exports the car's mangled symbol and nothing else.
 - `hook_test` against a fake CommonAPI, three times: alone, preloaded before and after the car's `mgu-inputgate.so`.
-- `helper_test.sh`: the helper against `fake_audiomanager` on the car's own libvsomeip3, including its core-file limit, `--accel` and the live `accel` command over stdin, and stdin left alone without `--control-stdin`.
+- `helper_test.sh`: the helper against `fake_audiomanager` on the car's own libvsomeip3, including its core-file limit, `--accel` and `--double`, the live `accel` and `double` commands over stdin, and stdin left alone without `--control-stdin`.
 - `easy_exit_test.sh`: `easy-exit-helper` against `fake_car` (VehicleCondition `0x1531`, speed and brake `0xb519` with two methods, and the diagnostic gateway `0xf8a6` instance 128: method 1, then the module's answer as event `0x8001`; a reply delay, a silent mode, services stopped and offered again), on the car's own libvsomeip3: subscriptions answered and their values delivered, calls answered (and refused), diagnostic requests carried and answered, a STOP sent while a request is out and another held goes out before the held one, `no reply`, `not there`, a lost service reported (`down`, its calls failed) and back (`up`, values again without a new `sub`), bad lines, a second client beside it on the gateway (as Comfort's helper is on the car), EOF and SIGTERM.
 
 ## Status
