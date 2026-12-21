@@ -73,7 +73,7 @@ No test compares these with each other, so a change to one means a change to all
 | `rollerRemap.status` | `lib/roller-remap.js` (`status`), `master-off` in `lib/backend.js` | `STATUS_TEXT` in `src/view.js` | |
 | `easyExit.status` and the `detail` texts of `blocked` and `out` | `status` in `lib/easy-exit/core.js`; `comfort`, `off`, `error` in `lib/easy-exit.js` | `EASY_EXIT_TEXT`, `EASY_EXIT_DETAIL` in `src/view.js` | |
 
-The app sends a drop-down's pick by its row number, so its three setting lists must also be in the order of the items in `apps/automations/ui/half/uiDescription.json` (the source; `node tools/layout.js --write` copies the order into the package).
+The app sends the pick in a value list (a drop-down at full width) by its row number, so its three setting lists must also be in the order of the items in `apps/automations/ui/half/uiDescription.json` (the source; `node tools/layout.js --write` copies the order into the package).
 The backend's order doesn't matter.
 
 **Stand-ins for the car** (or for its helper):

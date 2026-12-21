@@ -17,25 +17,33 @@
  * session gets 409 and asks for a reload). The server keeps the page stack,
  * since Back is the HMI's own: a page the app opens (rhmi.openedStates) is
  * pushed, the chevron or Esc pops it, and each change fires the states'
- * visible events as the HMI does. It also holds the focus. Each POST answers
+ * visible events as the HMI does. It also holds the focus, and which value
+ * lists are open: opening and closing one is the HMI's own, so the app hears
+ * only of a choice. The lists behave as on the car's Units page: a press on
+ * the row opens it with the focus on the selected choice, a second press on
+ * the header or a choice closes it with the focus on the header, several can
+ * be open at once, and leaving the page closes them. Each POST answers
  * with the page once the rows settle; nothing is pushed to the browser.
  * The rows scroll below the title line (pageHtml's scroll): the browser keeps
  * each page's scroll, brings the focus into view after a key or a page change,
- * and scrolls on a mouse drag, as a finger does on the car's screen. The left
- * arrow is Esc, the right arrow opens what the focused row opens (a page, a
- * drop-down's list), and the whole strip left of the list is the chevron.
+ * and scrolls on a mouse drag, as a finger does on the car's screen. The keys
+ * are the controller (up and down turn it, left and right tilt it, Enter
+ * presses it, Esc is the BACK button), the mouse is a finger, and the focus is
+ * drawn as after whichever came last. The whole strip left of the list is the
+ * chevron.
  *
  *   GET  /                      a new session, and the page
- *   POST /press {name}          presses the row and focuses it
- *   POST /pick  {name, row}     picks a drop-down's item
- *   POST /key   {key}           up, down (focus over enabled rows), enter (press), right (enter, but not on
- *                               a checkbox), esc (back)
+ *   POST /press {name}          presses the row and focuses it; a value list opens or closes, its choice
+ *                               (<list>#<item>) is picked
+ *   POST /pick  {name, row}     picks a drop-down's item (full width)
+ *   POST /key   {key}           up, down (focus over enabled rows), enter (press), right (opens the focused row's
+ *                               page), left (closes the value list the focus is in, else back), esc (back)
  *   POST /back                  the chevron: back to the page's parent
  *   POST /patch {feature?, patch}  a backend-side change: pushFeature(feature, patch), or push(patch)
  *   GET  /health                "ok", with no session started
  *
  * The press dedupe is the car's 400 ms (AUTOMATIONS_PRESS_DEDUPE_MS is left alone).
- * Parts: Preview (the session, page stack and focus: restart, stop, the
+ * Parts: opensPage (which rows Right opens), Preview (the session, page stack and focus: restart, stop, the
  * inputs press, pick, key, back and patch, and view, what a POST answers),
  * serve (the HTTP server), PRESETS, shell and client (the page the browser
  * loads, with its script), start and close (the server's life), arg and the
@@ -53,6 +61,15 @@ const PKG = path.join(HERE, 'package');
 const DEFAULT_PORT = 8740;
 const FONT_FILES = ['BMWTARG.ttf', 'BMWTALG.ttf'];
 
+/* whether a row opens a page: in the half-width source, which has every row, its Preview names a page */
+function opensPage(name) {
+    const pages = layouts.read('half').ui.containers;
+    return Object.keys(pages).some((id) => Object.keys(pages[id].components).some((cid) => {
+        const c = pages[id].components[cid];
+        return c.name === name && !!(c.properties && c.properties.Preview && pages[c.properties.Preview.value]);
+    }));
+}
+
 class Preview {
     /* o: { state, ui, appDesc, layout, texts, fonts } */
     constructor(o) {
@@ -62,16 +79,29 @@ class Preview {
         this.stack = [];
         this.events = [];
         this.consumed = 0;
+        /* the last input was a finger's (the mouse), not the controller's (a key) */
+        this.touch = false;
     }
 
     _pageSpec(id) { return this.o.layout.filter((p) => p.id === id)[0]; }
     _stateName(id) { return this.o.ui.containers[id].name; }
     _top() { return this.stack[this.stack.length - 1]; }
 
-    /* the page shown, as pageModel draws it */
+    _push(id) { this.stack.push({ id, focus: null, open: [] }); }
+
+    /* the page shown, as pageModel draws it, with its open value lists; one that is greyed or hidden closes for good */
     page() {
-        const id = this._top().id;
-        return render.pageModel(this.o.layout, this.o.ui, this.session.sdk, this.o.texts).filter((p) => p.id === id)[0];
+        const top = this._top();
+        const page = render.pageModel(this.o.layout, this.o.ui, this.session.sdk, this.o.texts).filter((p) => p.id === top.id)[0];
+        top.open = top.open.filter((name) => page.rows.some((r) => r.name === name && r.enabled));
+        return render.openLists(page, top.open);
+    }
+
+    /* closes a value list, with the focus on its row */
+    _closeList(name) {
+        const top = this._top();
+        top.open = top.open.filter((n) => n !== name);
+        top.focus = name;
     }
 
     _show(id, visible) {
@@ -88,7 +118,9 @@ class Preview {
         this.events = [];
         this.consumed = this.session.sdk.rhmi.openedStates.length;
         const main = this.o.layout.filter((p) => !p.parent)[0];
-        this.stack = [{ id: main.id, focus: null }];
+        this.stack = [];
+        this._push(main.id);
+        this.touch = false;
         await render.settle(this.session.sdk);
         this._show(main.id, true);
         await this._settled();
@@ -111,17 +143,21 @@ class Preview {
             const spec = this.o.layout.filter((p) => this._stateName(p.id) === name)[0];
             if (!spec || spec.id === this._top().id) continue;
             this._show(this._top().id, false);
-            this.stack.push({ id: spec.id, focus: null });
+            this._top().open = [];
+            this._push(spec.id);
             this._show(spec.id, true);
             await render.settle(this.session.sdk);
         }
     }
 
-    /* the focused row's name: the one kept if it is still on the page, else the first the controller stops on */
+    /* the focused row's name: the one kept if it is still on the page (for a choice whose list has closed, the
+     * list), else the first the controller stops on */
     focus(page) {
         const p = page || this.page();
-        const top = this._top();
-        if (top.focus && p.rows.some((r) => r.name === top.focus && r.focusable && r.enabled)) return top.focus;
+        const has = (name) => p.rows.some((r) => r.name === name && r.focusable && r.enabled);
+        const kept = this._top().focus;
+        if (kept && has(kept)) return kept;
+        if (kept && has(kept.split('#')[0])) return kept.split('#')[0];
         const first = p.rows.filter((r) => r.focusable && r.enabled)[0];
         return first ? first.name : null;
     }
@@ -142,6 +178,22 @@ class Preview {
     async press(name) {
         const why = this._unreachable(name, false);
         if (why) return { ignored: why };
+        const r = this._row(name);
+        if (r.kind === 'valuelist' && !r.open) {
+            this._top().open.push(name);
+            this._top().focus = `${name}#${r.selected}`;
+            return {};
+        }
+        if (r.kind === 'valuelist') {
+            this._closeList(name);
+            return {};
+        }
+        if (r.kind === 'choice') {
+            this._closeList(r.list);
+            this.session.sdk.byName[r.list].pick(r.item);
+            await this._settled();
+            return {};
+        }
         this._top().focus = name;
         this.session.sdk.byName[name].press();
         await this._settled();
@@ -166,7 +218,7 @@ class Preview {
         const left = this.stack.pop();
         const at = this.stack.map((e) => e.id).lastIndexOf(parent);
         if (at >= 0) this.stack.length = at + 1;
-        else this.stack.push({ id: parent, focus: null });
+        else this._push(parent);
         this._show(left.id, false);
         this._show(parent, true);
         await this._settled();
@@ -177,11 +229,16 @@ class Preview {
         if (k === 'esc') return this.back();
         const page = this.page();
         const focus = this.focus(page);
+        const r = page.rows.filter((x) => x.name === focus)[0];
+        if (k === 'left') {
+            if (!r || !(r.open || r.kind === 'choice')) return this.back();
+            this._closeList(r.list || r.name);
+            return {};
+        }
         if (k === 'enter' || k === 'right') {
-            const r = page.rows.filter((x) => x.name === focus)[0];
             if (!r) return { ignored: 'nothing focused' };
             if (r.kind === 'dropdown') return { ignored: 'a drop-down opens its list in the browser' };
-            if (k === 'right' && r.kind === 'checkbox') return { ignored: 'right opens a page or a list; a checkbox takes enter' };
+            if (k === 'right' && !opensPage(r.name)) return { ignored: 'right opens a page; this row takes enter' };
             return this.press(focus);
         }
         if (k !== 'up' && k !== 'down') return { ignored: `no key ${k}` };
@@ -205,15 +262,13 @@ class Preview {
     view(extra) {
         const page = this.page();
         const focus = this.focus(page);
-        const sdk = this.session.sdk;
         const fonts = this.o.fonts;
         return Object.assign({
             session: this.id,
             page: { id: page.id, title: page.title, parent: page.parent, depth: this.stack.length },
             focus,
-            rows: page.rows.map((r) => Object.assign({}, r, r.kind === 'dropdown'
-                ? { items: sdk.byName[r.name].rows.map((x) => x.ItemText) } : {})),
-            html: render.pageHtml(page, { focus: focus || undefined, fonts, fontUrl: (f) => `/fonts/${f}`, scroll: true }),
+            rows: page.rows,
+            html: render.pageHtml(page, { focus: focus || undefined, fonts, fontUrl: (f) => `/fonts/${f}`, scroll: true, touch: this.touch }),
             state: this.session.backend.state,
             events: this.events.slice()
         }, extra || {});
@@ -252,6 +307,7 @@ function serve(preview, opts) {
         if (!preview.session || b.session !== preview.id) {
             return json(res, 409, { error: 'this tab\'s session was replaced: reload the page' });
         }
+        if (url !== '/patch') preview.touch = url !== '/key';
         const r = await inputs[url](b);
         return json(res, 200, preview.view(r));
     }
@@ -346,6 +402,26 @@ function client(first, presets) {
      * at the top */
     var scrolls = {};
     function listEl() { var d = frame.contentDocument; return d && d.querySelector('.list'); }
+    /* runs in the page drawn: puts the list at its scroll, brings the focused row into view with a margin as the
+     * car does, and keeps the scroll bar and the fades at the list's ends in step with the scroll */
+    function placeList(scroll, follow) {
+        var MARGIN = 80;
+        var l = document.querySelector('.list');
+        var bar = document.querySelector('.sbar');
+        var f = l.querySelector('.focus');
+        l.scrollTop = scroll;
+        if (f && follow) {
+            if (f.offsetTop - MARGIN < l.scrollTop) l.scrollTop = f.offsetTop - MARGIN;
+            else if (f.offsetTop + f.offsetHeight + MARGIN > l.scrollTop + l.clientHeight) l.scrollTop = f.offsetTop + f.offsetHeight + MARGIN - l.clientHeight;
+        }
+        function mark() {
+            l.classList.toggle('up', l.scrollTop > 0);
+            l.classList.toggle('down', l.scrollTop + l.clientHeight < l.scrollHeight - 1);
+            if (bar) bar.firstChild.style.marginTop = (bar.clientHeight * l.scrollTop / l.scrollHeight) + 'px';
+        }
+        l.addEventListener('scroll', mark);
+        mark();
+    }
     /* follow: scroll the focused row into view, as the controller does (a key, or another page shown) */
     function draw(v, follow) {
         var l = listEl();
@@ -356,11 +432,7 @@ function client(first, presets) {
         bar.textContent = v.ignored ? 'ignored: ' + v.ignored : '';
         document.getElementById('state').textContent = JSON.stringify(v.state, null, 2);
         /* set in the page itself, so it is never drawn at the top first */
-        var place = '<script>(function(){var l=document.querySelector(".list");if(!l)return;l.scrollTop=' +
-            (scrolls[v.page.id] || 0) + ';var f=l.querySelector(".focus");if(!f||!' + !!(follow || other) + ')return;' +
-            'if(f.offsetTop<l.scrollTop)l.scrollTop=f.offsetTop;' +
-            'else if(f.offsetTop+f.offsetHeight>l.scrollTop+l.clientHeight)l.scrollTop=f.offsetTop+f.offsetHeight-l.clientHeight;' +
-            '})()</' + 'script>';
+        var place = '<script>(' + placeList + ')(' + (scrolls[v.page.id] || 0) + ',' + !!(follow || other) + ')</' + 'script>';
         var at = v.html.lastIndexOf('</body>');
         frame.srcdoc = v.html.slice(0, at) + place + v.html.slice(at);
     }
@@ -412,10 +484,10 @@ function client(first, presets) {
     }
     function onKey(e) {
         if (e.target && e.target.id === 'patch') return;
-        var k = { ArrowUp: 'up', ArrowDown: 'down', Enter: 'enter', Escape: 'esc', ArrowLeft: 'esc', ArrowRight: 'right' }[e.key];
+        var k = { ArrowUp: 'up', ArrowDown: 'down', Enter: 'enter', Escape: 'esc', ArrowLeft: 'left', ArrowRight: 'right' }[e.key];
         if (!k) return;
         e.preventDefault();
-        if (list.style.display === 'block') { if (k === 'esc') closeList(); return; }
+        if (list.style.display === 'block') { if (k === 'esc' || k === 'left') closeList(); return; }
         var focused = view.rows.filter(function (r) { return r.name === view.focus; })[0];
         if ((k === 'enter' || k === 'right') && focused && focused.kind === 'dropdown') { if (focused.enabled) openList(focused); return; }
         post('/key', { key: k });
@@ -427,7 +499,7 @@ function client(first, presets) {
             '#backhit{position:absolute;left:0;top:81px;width:110px;height:639px;cursor:pointer}';
         d.head.appendChild(st);
         draggable(d);
-        Array.prototype.forEach.call(d.querySelectorAll('.row'), function (el, i) {
+        Array.prototype.forEach.call(d.querySelectorAll('.list .row'), function (el, i) {
             el.onclick = function () { onRow(view.rows[i]); };
         });
         /* the strip left of the list, chevron and all, is Back: the chevron alone is a small target */

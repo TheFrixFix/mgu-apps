@@ -17,7 +17,7 @@ The Store installs it as **Automations** (`luca_automations`) and builds it on t
 **Test:** `node scripts/test-all.js --only app` from the repo root (the bench test, on Node 8.16.2 in Docker).
 
 ```sh
-node tools/build.js                                  # dist/luca_automations@0.4.5.src.tgz
+node tools/build.js                                  # dist/luca_automations@0.4.6.src.tgz
 node tools/build.js --sdk <donor.tgz>                # also the OAP tgz (donor from the unit)
 node tools/build.js --layout full                    # the full-width pages instead of the half-width ones
 node tools/layout.js --write                         # after a change to ui/half/: the shipped description in package/
@@ -49,3 +49,5 @@ On the car 0.4.1 didn't open: the HMI refused its half-width page description wh
 The same page description opened on the car in a test build, all four pages (2026-12-20); `tools/build.js --layout full` still builds the full-width pages.
 0.4.4: "Double volume steps" on the Steering wheel page: two volume steps per roller click (greyed with a service before 0.4.5; the app still needs only 0.3.0), not yet seen on the car.
 0.4.5: "Roller press mutes" on the Steering wheel page: a short press of the roller mutes and unmutes like the volume knob's (needs service 0.4.7, and the roller hook 0.2.0 for the press), not yet seen on the car.
+0.4.6: "Exit position", "Auto move distance" and "Volume acceleration" open their choices in place, like the car's own Units menu, and show their help in the pane; "Auto move distance" is hidden while the exit position is Fixed.
+The lists opened and worked on the car in a test build (2026-12-20), without the two rows added in 0.4.4 and 0.4.5.

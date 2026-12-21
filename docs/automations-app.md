@@ -2,7 +2,7 @@
 
 The detail behind [`apps/automations/README.md`](../apps/automations/README.md); file paths below are inside `apps/automations/` unless they start at the repo root.
 
-The app is native BMW list pages (title bar, section headers, checkbox, button and drop-down rows), drawn by the HMI from an RHMI UI description, in the style of "Maps on cluster".
+The app is native BMW list pages (title bar, section headers, checkbox and button rows, and lists of choices that open in place), drawn by the HMI from an RHMI UI description, in the style of "Maps on cluster".
 They are arranged by place in the car (0.4.0): a main page, and under it one page for each seat and one for the steering wheel.
 Each is a half-width list with a help pane on the right, like the car's own settings pages (below, "Half width and full width").
 
@@ -11,7 +11,7 @@ Each is a half-width list with a help pane on the right, like the car's own sett
   Under it, one row per page: "Driver seat", "Passenger seat", "Steering wheel".
 - **Driver seat** and **Passenger seat**, under an *Easy exit* header (0.2.0 with service 0.2.0; the passenger seat 0.3.0 with service 0.3.0): the driver's seat moves back when the car is switched off, or when the driver unbuckles and opens the door in P (service 0.4.4), and returns when the driver is back, and the passenger seat (off by default) moves back when the passenger unbuckles while standing and returns on a new buckle with the passenger door shut.
   Each page has that seat's "Easy exit" on/off row with its status in the row, its exit position (Fixed or Automatic), "Not with rear passengers" and "Return even if moved"; nothing is shared between the two pages (each seat's own rear block and return-if-moved need service 0.4.0).
-- **Steering wheel**, under a *Roller remap* header: "Roller for volume" turns the roller-to-volume remap on or off; "Volume acceleration" is a drop-down, Off / Low / Medium (default): how much a fast roller spin multiplies the volume steps (a slow click is always one step); "Double volume steps" (off by default) makes every click two steps, with less acceleration on top; "Roller press mutes" (off by default) makes a short press of the roller mute and unmute like the volume knob's.
+- **Steering wheel**, under a *Roller remap* header: "Roller for volume" turns the roller-to-volume remap on or off; "Volume acceleration" is a list of choices, Off / Low / Medium (default): how much a fast roller spin multiplies the volume steps (a slow click is always one step); "Double volume steps" (off by default) makes every click two steps, with less acceleration on top; "Roller press mutes" (off by default) makes a short press of the roller mute and unmute like the volume knob's.
   Medium is the level picked on the car at visit 5 (then called Low); Low is gentler.
   There is no High (0.1.6, with service 0.1.2).
 
@@ -28,9 +28,9 @@ The work is done by the backend tool `automations` (`tools/automations/`), reach
 | `ui/half/` | the source description: `application.xml` (layout, widgets, focus) and `uiDescription.json` (names, texts, initial values) of the four pages, half width: the main page (container 1, `ST_OnlineApps_Automations`), and with parent 1 the Driver seat (2, `…AutomationsDriver`), Passenger seat (3, `…AutomationsPassenger`) and Steering wheel (4, `…AutomationsWheel`) pages, each with its pane of previews; the titles are `SID_AUTO_*` texts in `rhmiData/variantGroups/Common/texts/` |
 | `src/main.js` | entry: installs the file log, then starts the app |
 | `src/filelog.js` | the log readable on the car (below) |
-| `src/app.js` | OnlineApp glue: finds the widgets, maps the entry point, an entry row → its page (`ENTRIES`), checkbox press → `set` (the passenger seat's rows nest `passenger`; both seats' rows in one table, `SEATS`), drop-down item → `set …`, state → widgets |
+| `src/app.js` | OnlineApp glue: finds the widgets, maps the entry point, an entry row → its page (`ENTRIES`), checkbox press → `set` (the passenger seat's rows nest `passenger`; both seats' rows in one table, `SEATS`), a choice picked → `set …`, state → widgets |
 | `src/backend_client.js` | socket client, newline JSON, reconnect every 2 s |
-| `src/view.js` | state → `{available, checked, status, short, live}` for the master switch, the roller, easy exit and the passenger seat (`passengerEasyExitView`), `{available, selected}` for the acceleration drop-down, and the per-seat exit position rows (`exitPositionView(state, saveError, seat)`), each seat's rear block and return-if-moved (`rearBlockView`, `returnIfMovedView`), a status row's text (`withStatus`) and a pane's text (`paneText`); each row's help (`HELP`) and the full-width labels (`LONG_LABELS`) (pure) |
+| `src/view.js` | state → `{available, checked, status, short, live}` for the master switch, the roller, easy exit and the passenger seat (`passengerEasyExitView`), `{available, selected}` for the acceleration's choices, and the per-seat exit position rows (`exitPositionView(state, saveError, seat)`), each seat's rear block and return-if-moved (`rearBlockView`, `returnIfMovedView`), a status row's text (`withStatus`) and a pane's text (`paneText`); each row's help (`HELP`) and the full-width labels (`LONG_LABELS`) (pure) |
 | `tools/build.js` | packs `dist/luca_automations@<v>.src.tgz`; with `--sdk <donor>` also the linked OAP tgz; with `--layout full` the full-width pages |
 | `tools/layout.js` | the full-width description made from the half-width one (`fullWidth`), for the package (`--write`; `--check` compares), the build, the test, `render.js` and `preview.js`; `SHIPPED` names the layout the package holds |
 | `tools/vendor/` | `oap_link.js`, `oap_pack.js` vendored unchanged from robertnisipeanu/idrive-apps (GPL-3.0-or-later) |
@@ -44,19 +44,22 @@ The work is done by the backend tool `automations` (`tools/automations/`), reach
 
 The source UI description (`ui/half/`) is half width, the list state the car's own settings pages use.
 The package ships it as it is.
-0.4.1 shipped it with the drop-downs naming a preview, and the HMI refused the whole description when the app started (`RhmiApplication::init()` failed with `INVALID_PARAMETER`), so the app didn't open.
-Without that it opens (a test build on the car, 2026-12-20): all four pages, the list on the left and the pane on the right, showing a checkbox's help, an entry row's page, and nothing for a drop-down.
+The HMI refuses a whole description over one thing it doesn't take (`RhmiApplication::init()` fails with `INVALID_PARAMETER`), and then the app doesn't open: 0.4.1's did, because its drop-downs named a preview.
+0.4.3's opens on the car: drop-downs that name none, and otherwise the pages below.
+The value lists that replace those drop-downs opened and worked on the car in a test build (2026-12-20), each naming its preview; that build lacked "Double volume steps" and "Roller press mutes".
 The half-width description:
 - Each page is `LT_State_Regular_ContentHidden`: the list on the left half, and a `ContentPreview` layout group on the right (the pane) holding one `LT_PreviewTable_1Text` preview per focusable row.
   A row names its preview by property 4 (`Preview` in `uiDescription.json`), and the HMI shows that preview while the row has focus; previews are named after their row (`autoEeOnPane` for `autoEeOn`).
   Headers and the hidden lines under rows take no focus and name none.
-- **A drop-down must not name a preview:** that is what the HMI refused, so the pane is blank while a drop-down has focus.
-  The drop-downs' previews (`autoEeModePane` and the other four) are still in the pane's group, named by no row, and the app still writes their help: that is the exact description that opened on the car.
+- The five settings with choices ("Exit position" and "Auto move distance" on each seat page, "Volume acceleration") are value lists (`valueList`, `LT_ValueList_Regular`), the widget of the car's own Units page: a press opens the choices in place under the row, and the rows below move down.
+  Each item has its text twice: `ItemText` is the choice in the open list, `ItemSelectionText` what the closed row shows as the value.
+  `ItemText` comes first, because the HMI adds the item with it; a list takes at most five items.
+  Opening and closing is the HMI's own; the app hears of a choice as it does from a drop-down, and ignores an action that names no item.
+- **A drop-down (`dropDownMenu`) must not name a preview;** a value list names its own like any other row.
 - The main page's entry rows ("Driver seat", "Passenger seat", "Steering wheel") have no preview of their own: their property 4 names the page they open (2, 3 and 4), so while one has focus the pane shows that page, as BMW's own apps do (the HMI's state preview).
   A previewed page must be a child of the page that shows it, as these are (property 9).
-  The car shows the page there; not yet looked at closely: whether it is dimmed, whole or cut, and with live values.
+  The car shows the page there; on its own settings pages that is the page at full size, a little greyer, without the list's panel and cut at the screen's foot.
 - The rows have short labels: "Save as exit position", "Not with rear passengers", "Return even if moved", "Roller for volume".
-  A drop-down is `LT_DropDownMenu_2Row`, its value under its name, which ends in a colon ("Exit position:").
   Entry rows show no ›.
 - A status row shows a short word after its "·" ("Easy exit · Out", "Roller for volume · Restart"); the pane says what it means and what to do.
 - Each pane shows the row's live text, if it has one, above the row's fixed help (`HELP` in `src/view.js`), one text with a line per `\n`.
@@ -66,7 +69,7 @@ The half-width description:
 - The app writes a pane's text with `setValue(0, 'Description', text, 'Text')` on the preview.
 
 The full-width pages, which 0.4.2 shipped, are the way back; `node tools/build.js --layout full` builds them.
-`tools/layout.js` makes the full-width pages from the half-width description, so they have no rows of their own: each state becomes `LT_State_Wide`, the pane and every row's preview go, a drop-down becomes `LT_DropDownMenu_1Row_2Col3070` without the colon, and the long labels of 0.4.0 come back ("Save current position as exit position", "Disabled with rear passengers", "Return even if the seat was moved", "Roller controls volume").
+`tools/layout.js` makes the full-width pages from the half-width description, so they have no rows of their own: each state becomes `LT_State_Wide`, the pane and every row's preview go, a value list becomes a drop-down (`LT_DropDownMenu_1Row_2Col3070`), and the long labels of 0.4.0 come back ("Save current position as exit position", "Disabled with rear passengers", "Return even if the seat was moved", "Roller controls volume").
 There a status row shows the long status in the row ("Easy exit · Out, returns when the door shuts"), the lines under rows show, and there is no help.
 The app finds its layout at the start by whether the description has the panes (`autoMasterPane`).
 `node tools/layout.js --write` writes the shipped layout into the package after a change to `ui/half/`; `tools/test.js` fails while the package differs.
@@ -85,14 +88,17 @@ node apps/automations/tools/render.js --png --tall --state state.json          #
 node apps/automations/tools/render.js --png --layout full --out /tmp/render-full  # the full-width pages
 ```
 
-- `--state` takes a state as `docs/automations-protocol.md` has it (`{"state":{...}}` or the inner object); `--focus <component name>` picks the focused row, and at half width the pane shows that row's text (nothing for a drop-down), or for an entry row the rows of the page it opens, dimmed and cut at the screen's foot (a guess until the car is seen).
+- `--state` takes a state as `docs/automations-protocol.md` has it (`{"state":{...}}` or the inner object); `--focus <component name>` picks the focused row, and at half width the pane shows that row's text, or for an entry row the page it opens.
+- `--open <component name>,...` draws value lists open; an open list's choice is focused as `--focus <component name>#<item, from 0>`.
 - `--layout full` draws the full-width build's pages; the default is the shipped half width.
 - `--fonts <dir>` names a folder holding the head unit's `BMWTARG.ttf` and `BMWTALG.ttf`, from `/data/hmi/common/font/` on its system image.
   They are BMW's: use them only to draw locally, and never commit them.
   Without them a system sans font stands in.
-- Row height, colours, the focus highlight, separators and text sizes were measured on the head unit's own HMI running in an emulator (its stock list pages), and match within a few pixels with its font.
-  The pane is placed as on those pages (from x 963); its text size (40 px, 52 px lines) is an estimate, about 35 characters a line.
-  Not measured, because no stock page uses them: the full-width page (`LT_State_Wide`, assumed to run to the title line's end), the one-row drop-down (`LT_DropDownMenu_1Row_2Col3070`, its value drawn at 30 % of the width, so a label longer than that would run into it), and the two-row drop-down's height (146 px, the prototype's).
+- Row heights, colours, the focus highlight, separators, text sizes, the scroll bar, the fades at the list's ends, the value lists (closed and open) and a page previewed in the pane were measured on the head unit's own HMI running in an emulator (its settings and Units pages), and match within a few pixels with its font.
+  The HMI draws the focus differently after the controller and after a finger; `render.js` draws the controller's look.
+  The pane's text is placed as on those pages (from x 963); its size (40 px, 52 px lines) is an estimate, about 35 characters a line.
+  Not measured, because no stock page uses them: the full-width page (`LT_State_Wide`, assumed to run to the title line's end), the one-row drop-down (`LT_DropDownMenu_1Row_2Col3070`, its value drawn at 30 % of the width, so a label longer than that would run into it), and how a greyed value list looks.
+  A value list's help also shows while one of its choices has focus, as on the car.
 - Header rows keep the text's own case: the stock header "iDRIVE SETTINGS" has a lowercase i, so its capitals are in the text, not added by the HMI.
 - A published image says what it is in its caption or alt text, for example "Rendered from the app's UI description, not a photo of the car".
 - The README's `apps/automations/docs/preview.png` is the main page in the default state with the head unit's fonts: `node apps/automations/tools/render.js --png --fonts <dir> --out <tmp>`, then copy `<tmp>/page1.png` over it.
@@ -109,8 +115,12 @@ node apps/automations/tools/preview.js --fonts <dir> --state state.json --port 8
 
 - It listens on `127.0.0.1` only, prints its URL and opens nothing; Ctrl-C stops it.
   `--state`, `--fonts` and `--layout` are `render.js`'s.
-- Click a row to press it, and the chevron (or the strip it sits in, left of the list) to go back; the up and down arrows move the focus over the enabled rows, Enter presses, the right arrow opens what the focused row opens (its page, or a drop-down's list) but leaves a checkbox alone, as the controller pushed right does, and Esc or the left arrow goes back.
-  A drop-down opens a plain list of its items, not drawn like the car.
+- The mouse is a finger: click a row to press it, and the chevron (or the strip it sits in, left of the list) to go back.
+  The keys are the controller: up and down move the focus over the enabled rows, Enter presses, right opens an entry row's page, left goes back, and Esc is the BACK button.
+  The focus is drawn as after whichever came last.
+- Value lists behave as on the car's own Units page: a press opens the list with the focus on the selected choice; a choice, or a press on the open row, closes it with the focus back on the row; the left arrow inside an open list closes only that list, while Esc and the chevron leave the page; several can be open at once, and leaving the page closes them.
+  The car does the same with this app's lists.
+- At full width a drop-down opens a plain list of its items, not drawn like the car.
 - The rows scroll below the title line, as on the car: the focus moved by a key stays in view, and a drag with the mouse (or the wheel) scrolls the list without pressing a row.
   Each page keeps its scroll while it is open and when Back returns to it.
 - Each load of the page starts the app afresh from `--state`, on the main page: a reload is the reset, and a tab left open from before says it is stale.
@@ -118,7 +128,7 @@ node apps/automations/tools/preview.js --fonts <dir> --state state.json --port 8
   The backend's state is shown beside it.
 - The preview keeps its own page stack and tells the app each page shown or left (the states' `visible` event), as the HMI does, since Back never reaches the app.
 - A press is taken once per 400 ms, as on the car, so a quick double click is one press.
-- Not drawn: the car's scroll bar and its momentum, the controller's own focus rules, and anything `render.js` doesn't draw.
+- Not drawn: the scroll's momentum, the animation as a list opens, and anything `render.js` doesn't draw.
 - In the research workspace, `scripts/preview.sh [<branch or worktree>]` runs it from any checkout, with the head unit's fonts, and opens the browser.
 
 ## What the pages show
@@ -170,17 +180,18 @@ The "Easy exit" checkbox switches that seat's easy exit (`{"cmd":"set","id":n,"f
 | `comfort`, ours off | unticked | "IterioDev Comfort's easy exit is on" (switching it on is refused) | "Off" | the same |
 | master off (`master-off`) | greyed, showing the kept setting | "Automations are off" | "Off" | "Automations are off." |
 
-Under it, the seat's exit position rows: "Exit position" (a drop-down: Fixed, Automatic) picks `exitMode`; "Save as exit position" (a button; "Save current position as exit position" at full width) sends `{"cmd":"saveExitPosition","id":n,"seat":"driver"|"passenger"}`, and what is saved shows while the seat's rows are usable under Fixed (each seat its own): at full width the line under it says "No exit position saved", "Exit position saved: fore-aft and height" / "…: all axes", or "Not saved: <why>" after a refused save; at half width its pane says "Nothing saved yet: save a position to use Fixed.", "Saved: fore-aft and height." / "Saved: all axes.", or "Not saved: <why>.", above its help; "Save all axes" (a checkbox) sends `saveAllAxes`; "Auto move distance" (a drop-down: A little, Medium, Max) picks `moveBack`.
-Fixed's three rows are hidden while the drop-down shows Automatic; the oap-sdk's drop-down can't be hidden, so "Auto move distance" is greyed under Fixed instead:
+Under it, the seat's exit position rows: "Exit position" (a value list, a drop-down at full width: Fixed, Automatic) picks `exitMode`; "Save as exit position" (a button; "Save current position as exit position" at full width) sends `{"cmd":"saveExitPosition","id":n,"seat":"driver"|"passenger"}`, and what is saved shows while the seat's rows are usable under Fixed (each seat its own): at full width the line under it says "No exit position saved", "Exit position saved: fore-aft and height" / "…: all axes", or "Not saved: <why>" after a refused save; at half width its pane says "Nothing saved yet: save a position to use Fixed.", "Saved: fore-aft and height." / "Saved: all axes.", or "Not saved: <why>.", above its help; "Save all axes" (a checkbox) sends `saveAllAxes`; "Auto move distance" (the same: A little, Medium, Max) picks `moveBack`.
+Fixed's three rows are hidden while "Exit position" shows Automatic, and "Auto move distance" is hidden while it shows Fixed.
+The oap-sdk gives a value list and a drop-down no `setVisible`, so the app writes their `Visible` property, which hid a value list without a gap on the car (a test build, 2026-12-20; a drop-down not yet seen); under Fixed the row is also disabled, so it would be greyed if the HMI ignored that.
 
 | Backend (for that seat) | Exit position | Save current position, its line, Save all axes | Auto move distance |
 |---|---|---|---|
 | no state, or a backend without that seat's `exitMode` (older) | greyed, Automatic shown | hidden | greyed |
-| that seat's "Easy exit" greyed (master off, or the passenger on a backend without `easyExit.passenger`) | greyed | Fixed: greyed, line hidden; Automatic: hidden | greyed |
+| that seat's "Easy exit" greyed (master off, or the passenger on a backend without `easyExit.passenger`) | greyed | Fixed: greyed, line hidden; Automatic: hidden | Fixed: hidden; Automatic: greyed |
 | `exitMode` `automatic` | usable | hidden | usable, the backend's level |
-| `exitMode` `fixed` | usable | usable, line shown | greyed, the kept level |
+| `exitMode` `fixed` | usable | usable, line shown | hidden |
 
-Picks and presses send `{"cmd":"set","id":n,"feature":"easyExit","exitMode"|"moveBack"|"saveAllAxes":…}` for the driver and the same fields nested in `"passenger": {…}` for the passenger; a pick on a greyed drop-down sends nothing and the backend's value is written back.
+Picks and presses send `{"cmd":"set","id":n,"feature":"easyExit","exitMode"|"moveBack"|"saveAllAxes":…}` for the driver and the same fields nested in `"passenger": {…}` for the passenger; a pick on a greyed row sends nothing and the backend's value is written back.
 
 Last, "Not with rear passengers" (`rearBlock`: rear-left blocks the driver, rear-right the passenger; "Disabled with rear passengers" at full width) and "Return even if moved" (`returnIfMoved`; "Return even if the seat was moved"), two checkboxes, each that seat's own (the passenger's "Return even if moved" has its own help): a press sends `{"cmd":"set","id":n,"feature":"easyExit","rearBlock"|"returnIfMoved":<the opposite>}` for the driver, nested as `"passenger":{"rearBlock"|"returnIfMoved":…}` for the passenger.
 
@@ -205,9 +216,9 @@ Under a *Roller remap* header, "Roller for volume" ("Roller controls volume" at 
 | `error` | ticked | "Not working" (`detail` goes to the log only) | "Not working" | ! "The roller helper failed. A head-unit restart may help." |
 | master off (`master-off`) | greyed, showing the kept setting | "Automations are off" | "Off" | "Automations are off." |
 
-Volume acceleration (a native drop-down, `LT_DropDownMenu_2Row` at half width, `LT_DropDownMenu_1Row_2Col3070` at full width as in Waze on cluster; items Off, Low, Medium):
+Volume acceleration (a value list at half width, a drop-down at full width as in Waze on cluster; items Off, Low, Medium):
 
-| Backend | Drop-down |
+| Backend | Volume acceleration |
 |---|---|
 | no connection / no state, a backend without `acceleration`, or a level the app doesn't offer (an older service's `high`) | greyed, Medium (the backend's default) |
 | `acceleration` given | the backend's level; usable whenever the roller checkbox is (also while the roller is off: the level is kept) |
@@ -268,12 +279,11 @@ The Store installs the app from the repo tree (`mgu-repo.json`, `"build": "unit"
 - `setEnabled(false)` really greys an `LT_CheckBox_1Row`, and a press on a greyed row sends no event.
 - The checkbox press arrives as `action` (or `userEvent`), and writing `eParam_RowSelected` fixes the tick.
 - Writing a preview's `Description` while its row has focus redraws the pane, and a text of four lines wraps there as `tools/render.js` draws it.
-- The two-row drop-down (`LT_DropDownMenu_2Row`) shows its value under its name.
-- How an entry row's pane shows the page it opens: dimmed or not, whole or cut, and whether a status written while it shows (the seat's "Easy exit · …") redraws there.
+- `Enabled` greys a value list (`LT_ValueList_Regular`), and it then doesn't open.
+- Whether an entry row's pane shows the page it opens whole or cut (on "Driver seat" it is dimmed, with a status that seems live), and how it looks on "Passenger seat" and "Steering wheel".
 - `setVisible` on the master's line and the save line hides them without a gap.
 - `setVisible` on "Save as exit position" (a button) and "Save all axes" (a checkbox) hides them without a gap and skips them with the controller, and picking Fixed brings them back in place.
 - Writing a checkbox row's `Text` (the status after "·") redraws the row, and in the full-width build a long one ("Easy exit · Out, returns when the door shuts") fits the row.
 - Each entry row's `openState` opens its page filled in, and Back returns to the main page with that entry row focused.
-- The acceleration drop-down: `Enabled` (setProperty) greys it, the pick arrives as `action` with `row` = the item, and `setValue('SelectedItem', n, 'UInt')` moves it (the pattern Waze on cluster uses for its "Show on" drop-down).
 - The app's OAP uid can connect to the backend's `0666` socket under `/run/automations/` (directory must be searchable for that uid; sandbox may block `/run`).
 - Whether the app manager keeps the app running in the background (otherwise it connects only while the page is open, which is enough for this UI).

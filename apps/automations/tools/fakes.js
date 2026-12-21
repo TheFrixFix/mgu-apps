@@ -175,9 +175,9 @@ class FakeComponent extends EventEmitter {
         this.cells = {};
         Object.keys(desc.cells || {}).forEach((k) => { this.cells[k] = desc.cells[k].value; });
         this.writes = [];
-        /* the oap-sdk's DropDown: no setEnabled or setVisible, only setProperty;
-         * its choice is the component cell SelectedItem, moved by the HMI itself */
-        if (this.type === 'dropDownMenu') {
+        /* the oap-sdk's DropDown and ValueList: no setEnabled or setVisible, only setProperty;
+         * the choice is the component cell SelectedItem, moved by the HMI itself */
+        if (this.type === 'dropDownMenu' || this.type === 'valueList') {
             this.setEnabled = this.setVisible = undefined;
         }
     }
@@ -185,9 +185,10 @@ class FakeComponent extends EventEmitter {
     setEnabled(v) { this.enabled = !!v; this.writes.push(['enabled', !!v]); return Promise.resolve(); }
     setVisible(v) { this.visible = !!v; this.writes.push(['visible', !!v]); return Promise.resolve(); }
     setProperty(name, value) {
-        if (name !== 'Enabled') throw new Error(`setProperty ${name}`);
-        this.enabled = value === 1;
-        this.writes.push(['enabled', this.enabled]);
+        const field = { Enabled: 'enabled', Visible: 'visible' }[name];
+        if (!field) throw new Error(`setProperty ${name}`);
+        this[field] = value === 1;
+        this.writes.push([field, this[field]]);
         return Promise.resolve();
     }
     /* setValue(row, cell, value, type) for a row; setValue(cell, value, type) for a component cell */
@@ -201,13 +202,19 @@ class FakeComponent extends EventEmitter {
         }
         return Promise.resolve();
     }
-    /* a drop-down item picked, as the HMI delivers it: the HMI moves the choice first */
+    /* an item of a drop-down or value list picked, as the HMI delivers it: the HMI moves the choice first */
     pick(row) {
         this.cells.SelectedItem = row;
         this.emit('action', { row });
     }
-    /* a drop-down as it shows: its header and its chosen item ("Name: item"; a half-width header carries the colon itself) */
-    shown() { return `${this.cells.HeaderText.replace(/:$/, '')}: ${this.rows[this.cells.SelectedItem].ItemText}`; }
+    /* the chosen item's text as the closed row shows it: a value list's is ItemSelectionText, which the HMI leaves
+     * empty unless the app sends it */
+    value() {
+        const item = this.rows[this.cells.SelectedItem] || {};
+        return (this.type === 'valueList' ? item.ItemSelectionText : item.ItemText) || '';
+    }
+    /* a drop-down or value list as it shows, closed: "Name: item" */
+    shown() { return `${this.cells.HeaderText}: ${this.value()}`; }
     /* a preview's text (the pane of the row that names it) */
     description() { return this.rows[0] && this.rows[0].Description; }
     /* As oap-sdk 4.20.2: a state's updateResources is what sends its components' rows and fixed texts to the

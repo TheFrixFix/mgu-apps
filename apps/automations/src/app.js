@@ -20,20 +20,21 @@
  * "Disabled with rear passengers" and "Return even if the seat was moved".
  * Every row sets that seat's own value: the driver's top-level easyExit
  * fields, the passenger's nested in "passenger". The rows that don't apply
- * to the chosen exit mode are greyed (the oap-sdk's drop-down can't be hidden).
+ * to the chosen exit mode are hidden.
  *
  * Steering wheel page: under a "Roller remap" header, "Roller controls volume" with
- * its status after a "·", "Volume acceleration" (Off, Low, Medium) and
- * "Double volume steps".
+ * its status after a "·", "Volume acceleration" (Off, Low, Medium),
+ * "Double volume steps" and "Roller press mutes".
  *
  * That is the full-width layout. The package ships the half-width one it is
  * derived from (ui/half, tools/layout.js): each page a narrow list with a
  * pane on the right, a preview per focusable row that the HMI shows while
- * the row has focus. A drop-down can't name its preview, so its pane is
- * blank. The main page's entry rows name the page they open instead, so the
- * pane shows that page (the HMI's state preview). At half width
- * the rows have short labels ("Save as exit position", "Not with rear
- * passengers", "Return even if moved", "Roller for volume"), a status row
+ * the row has focus. The main page's entry rows name the page they open
+ * instead, so the pane shows that page (the HMI's state preview). The three
+ * settings with choices are drop-downs at full width and value lists at half
+ * width, which the HMI opens in place; the app drives both the same way.
+ * At half width the rows have short labels ("Save as exit position", "Not with
+ * rear passengers", "Return even if moved", "Roller for volume"), a status row
  * shows a short word after its "·" ("Easy exit · Out"), and each row's pane
  * shows its live text (what the status means, the restart texts, what is
  * saved) above its help; the lines under rows stay hidden. The app knows its
@@ -91,6 +92,8 @@ const SEATS = {
 const LINES = [MASTER_STATUS_NAME, SEATS.driver.saved, SEATS.passenger.saved];
 /* the rows with no preview of their own: those lines, and the entry rows, whose pane is the page they open */
 const NO_PANE = LINES.concat(Object.keys(ENTRIES));
+/* an action event's row when it is about no row (the oap-sdk ignores it too) */
+const NO_ROW = 0xffffffff;
 const PRESS_DEDUPE_MS = 400;
 /* AUTOMATIONS_PRESS_DEDUPE_MS: a shorter window, for the bench test only (tools/test.js); unset on the car. */
 function dedupeMs() {
@@ -223,12 +226,16 @@ class AutomationsApp extends OnlineApp {
                 /* no id: action events only */
             }
         });
-        /* the HMI moves a drop-down's choice itself; the backend's state then decides what it shows */
-        this._components[ACCEL_NAME].on('action', (ev) => this._onAccel(ev && ev.row));
+        /* the HMI moves a list's choice itself; the backend's state then decides what it shows. An action without
+         * an item (a value list opened or closed) is no pick, and must not use up the dedupe window */
+        const onChoice = (name, take) => this._components[name].on('action', (ev) => {
+            if (ev && ev.row !== undefined && ev.row !== NO_ROW) take(ev.row);
+        });
+        onChoice(ACCEL_NAME, (row) => this._onAccel(row));
         Object.keys(SEATS).forEach((seat) => {
             const s = SEATS[seat];
-            this._components[s.mode].on('action', (ev) => this._onPick(s.mode, ev && ev.row, EXIT_MODES, 'exitMode', 'mode', seat));
-            this._components[s.back].on('action', (ev) => this._onPick(s.back, ev && ev.row, MOVE_BACKS, 'moveBack', 'moveBack', seat));
+            onChoice(s.mode, (row) => this._onPick(s.mode, row, EXIT_MODES, 'exitMode', 'mode', seat));
+            onChoice(s.back, (row) => this._onPick(s.back, row, MOVE_BACKS, 'moveBack', 'moveBack', seat));
         });
         /* some HMIs deliver presses only as the application's userEvent */
         rhmi.on('userEvent', (ev) => {
@@ -350,7 +357,7 @@ class AutomationsApp extends OnlineApp {
         return exitPositionView(state, this._saveErrors[seat], seat);
     }
 
-    /* An exit position drop-down's item picked: set that seat's easyExit field to it. viewKey: the drop-down's part of _exitView. */
+    /* A choice picked in one of a seat's exit position lists: set that seat's easyExit field to it. viewKey: the list's part of _exitView. */
     _onPick(name, item, values, field, viewKey, seat) {
         if (!this._fresh(name)) {
             return;
@@ -402,7 +409,7 @@ class AutomationsApp extends OnlineApp {
         this._renderBox(ROLLER_NAME, roller);
         this._renderStatusRow(ROLLER_NAME, ROLLER_LABEL, roller);
         this._renderPane(ROLLER_NAME, paneText(roller.live, HELP.roller));
-        this._renderDropDown(ACCEL_NAME, accelView(state));
+        this._renderChoices(ACCEL_NAME, accelView(state));
         this._renderBox(DOUBLE_NAME, doubleStepsView(state));
         const press = pressMutesView(state);
         this._renderBox(PRESS_NAME, press);
@@ -419,9 +426,10 @@ class AutomationsApp extends OnlineApp {
         this._renderStatusRow(s.on, EASY_EXIT_LABEL, on);
         this._renderPane(s.on, paneText(on.live, ''));
         const ep = this._exitView(state, seat);
-        this._renderDropDown(s.mode, ep.mode);
+        this._renderChoices(s.mode, ep.mode);
         this._renderPane(s.mode, HELP.mode);
-        this._renderDropDown(s.back, ep.moveBack);
+        this._renderChoices(s.back, ep.moveBack);
+        this._renderVisible(s.back, ep.moveBack.visible);
         this._renderPane(s.back, HELP.moveBack);
         this._renderEnabled(s.save, ep.save.available);
         this._renderVisible(s.save, ep.save.visible);
@@ -451,12 +459,12 @@ class AutomationsApp extends OnlineApp {
         this._write(`${paneOf(name)}:text`, text, (v) => pane.setValue(0, 'Description', v, 'Text'));
     }
 
-    /* The drop-down has no setEnabled in the oap-sdk, only the property;
-     * its choice is the component's SelectedItem cell. */
-    _renderDropDown(name, view) {
-        const dd = this._components[name];
+    /* A list of choices (a value list or drop-down) has no setEnabled or setVisible in
+     * the oap-sdk, only the properties; its choice is the component's SelectedItem cell. */
+    _renderChoices(name, view) {
+        const list = this._components[name];
         this._renderEnabled(name, view.available);
-        this._write(`${name}:selected`, view.selected, (v) => dd.setValue('SelectedItem', v, 'UInt'));
+        this._write(`${name}:selected`, view.selected, (v) => list.setValue('SelectedItem', v, 'UInt'));
     }
 
     _renderEnabled(name, available) {
@@ -482,10 +490,11 @@ class AutomationsApp extends OnlineApp {
         this._renderVisible(name, visible);
     }
 
-    /* Whether a row shows (a button, checkbox or label; the drop-down can't be hidden). */
+    /* Whether a row shows. */
     _renderVisible(name, visible) {
         const c = this._components[name];
-        this._write(`${name}:visible`, visible, (v) => c.setVisible(v));
+        this._write(`${name}:visible`, visible, (v) =>
+            (c.setVisible ? c.setVisible(v) : c.setProperty('Visible', v ? 1 : 0, 'UInt')));
     }
 
     /* A row's own text (a status row: its label and status). */
