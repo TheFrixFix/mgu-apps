@@ -3,19 +3,24 @@
 // Node 8 compatible.
 //
 // The car part of the core's state: { cond, gear, gearAt, speedKmh, speedAt, brake, beltDR, beltPS, beltRL, beltRR,
-// occPS, doorDR, doorPS, remoteStart, seatDR, seatPS, seatMemDR, profile, posDR, posPS, posDRAt, posPSAt, foldDR,
-// foldPS, foldDRGoneAt, foldPSGoneAt } (null while unheard; times are the monotonic ms they were heard at). The byte
-// layouts and values of each signal: docs/automations-protocol.md, "What the core subscribes to".
+// occPS, doorDR, doorPS, remoteStart, remoteStartSure, seatDR, seatPS, seatMemDR, beltDRZeroAt, beltDRSure, profile,
+// profileSure, profileAt, posDR, posPS, posDRAt, posPSAt, foldDR, foldPS, foldDRGoneAt, foldPSGoneAt } (null while
+// unheard; times are the monotonic ms they were heard at). The byte layouts and values of each signal:
+// docs/automations-protocol.md, "What the core subscribes to".
 //
 //   onEvent(car, ev, now) -> edges     decodes one helper event into the car part and returns its edges:
-//                                      switched-off, switched-on (remote), buckled (late) / unbuckled, door-opened,
+//                                      switched-off, switched-on, buckled (late) / unbuckled, door-opened,
 //                                      seat-switch-pressed, seat-memory-pressed; a value first heard is no edge
 //   standing, staleAt                  whether the car stands now, and when that reading goes stale
+//   gettingOut                         whether the driver is getting out in P without switching off (unbuckled, the
+//                                      door open, the car on or a remote start active), or what rules it out
 //   doorShut, switchedOn, rearLeftBuckled, rearRightBuckled, passengerUnbuckled, passengerBuckled,
 //   passengerOccupied, seatHeld, memoryPressed, knownProfile, folded
 //                                      the levels the state machine checks, each from the values heard now
 //   moduleBusy, moduleIdleAt           whether the seat module moves a seat by itself now (its backrest folded, or
 //                                      its own fore-aft position changed within MODULE_QUIET_MS), and from when not
+//   exitIdleAt                         the same for the driver's exit on unbuckling, a driver profile change included
+//   forgetMovedSince(car, at)          the driver's position changes heard from then on were our own move's
 //   switchText(bytes)                  readable text of a seat switch payload, for the decision log
 'use strict';
 
@@ -45,13 +50,18 @@ const CC_FOLD_DR = 0x0117;
 const CC_FOLD_PS = 0x0118;
 
 // beltDRZeroAt: when the driver's belt was last heard 0 with only unknown values since, else null.
+// beltDRSure: the driver's belt when last heard exactly 0 or 1. profileSure: the last known driver profile number;
+// profileAt: when it last changed to another (not when first heard).
 // posDR / posPS: the seat module's own fore-aft byte; posDRAt / posPSAt: when it last changed (not when first heard).
 // foldDR / foldPS: that front backrest heard folded; foldDRGoneAt / foldPSGoneAt: when the fold was last heard gone.
+// remoteStartSure: "no remote start" can be relied on: its value, or the car on, was heard since the start or the last
+// wake (a later one is a change, which the car sends). Until then one may be running unheard.
 function init() {
   return { cond: null, gear: null, gearAt: null, speedKmh: null, speedAt: null, brake: null, beltDR: null, beltPS: null,
-    beltRL: null, beltRR: null, occPS: null, doorDR: null, doorPS: null, remoteStart: null, seatDR: null, seatPS: null,
-    seatMemDR: null, beltDRZeroAt: null, profile: null, posDR: null, posPS: null, posDRAt: null, posPSAt: null,
-    foldDR: null, foldPS: null, foldDRGoneAt: null, foldPSGoneAt: null };
+    beltRL: null, beltRR: null, occPS: null, doorDR: null, doorPS: null, remoteStart: null, remoteStartSure: false,
+    seatDR: null, seatPS: null,
+    seatMemDR: null, beltDRZeroAt: null, beltDRSure: null, profile: null, profileSure: null, profileAt: null,
+    posDR: null, posPS: null, posDRAt: null, posPSAt: null, foldDR: null, foldPS: null, foldDRGoneAt: null, foldPSGoneAt: null };
 }
 
 function isOn(cond) { return cond === COND.READY || cond === COND.DRIVING; }
@@ -83,10 +93,11 @@ function onEvent(car, ev, now) {
     if ((prev === COND.READY || prev === COND.DRIVING) && (car.cond === COND.ENDING || car.cond === COND.RESIDING)) {
       edges.push({ type: 'switched-off' });
     }
-    if (prev !== null && !isOn(prev) && isOn(car.cond)) edges.push({ type: 'switched-on', remote: car.remoteStart === true });
+    if (prev !== null && !isOn(prev) && isOn(car.cond)) edges.push({ type: 'switched-on' });
     // the car stops updating the Check Control list once off: a fold heard before cannot be seen going away, so it
     // is forgotten now, as if it went away (only the module's own positions count while off)
     if (!isOn(car.cond)) forgetFolds(car, now);
+    else car.remoteStartSure = true;
   } else if (ev.key === P.EV.gear && b.length >= 1) {
     car.gear = b[0];
     car.gearAt = now;
@@ -114,7 +125,9 @@ function onEvent(car, ev, now) {
       edges.push({ type: 'buckled', seat: 'driver', late: true });
     }
     if (prevPS === BELT_UNBUCKLED && car.beltPS === BELT_BUCKLED) edges.push({ type: 'buckled', seat: 'passenger' });
-    if (prevDR === BELT_BUCKLED && car.beltDR === BELT_UNBUCKLED) edges.push({ type: 'unbuckled', seat: 'driver' });
+    // the driver's also through unknown values
+    if (car.beltDRSure === BELT_BUCKLED && car.beltDR === BELT_UNBUCKLED) edges.push({ type: 'unbuckled', seat: 'driver' });
+    if (car.beltDR === BELT_BUCKLED || car.beltDR === BELT_UNBUCKLED) car.beltDRSure = car.beltDR;
     if (prevPS === BELT_BUCKLED && car.beltPS === BELT_UNBUCKLED) edges.push({ type: 'unbuckled', seat: 'passenger' });
   } else if (ev.key === P.EV.door && b.length >= 3) {
     const prevDR = car.doorDR, prevPS = car.doorPS;
@@ -124,8 +137,13 @@ function onEvent(car, ev, now) {
     if (prevPS !== 'open' && car.doorPS === 'open') edges.push({ type: 'door-opened', seat: 'passenger' });
   } else if (ev.key === P.EV.remote && b.length >= 6) {
     car.remoteStart = b[5] === REMOTE_START_ACTIVE;
+    car.remoteStartSure = true;
   } else if (ev.key === P.EV.profile && b.length >= 1) {
     car.profile = b[0];
+    if (knownProfile(car.profile)) {
+      if (car.profileSure !== null && car.profileSure !== car.profile) car.profileAt = now;
+      car.profileSure = car.profile;
+    }
   } else if ((ev.key === P.EV.interlock || ev.key === P.EV.interlockPS) && b.length >= 2) {
     // StatusSeatBackInterlock DR / PS: byte 1 the fore-aft position; only its change counts
     const sfx = ev.key === P.EV.interlock ? 'DR' : 'PS';
@@ -185,6 +203,21 @@ function doorShut(car, seat) { return (seat === 'passenger' ? car.doorPS : car.d
 // Ready to drive or driving, as last heard.
 function switchedOn(car) { return isOn(car.cond); }
 
+// The driver getting out without switching off, as heard now: the car on or a remote start heard active, standing in P
+// (never on a car that hasn't reported P), the driver's belt exactly 0 and the driver's door open.
+// -> { holds, why }: why names a heard value that rules it out, '' while it holds or something is only unheard.
+function gettingOut(car, now, automatic) {
+  let why = '';
+  if (car.beltDR === BELT_BUCKLED) why = 'buckled';
+  else if (car.doorDR === 'shut') why = 'the door shut';
+  else if (car.cond !== null && !isOn(car.cond) && car.remoteStart !== true && car.remoteStartSure) why = 'the car is off';
+  else if (car.gear !== null && car.gear !== GEAR_P) why = 'not in P';
+  else if (car.speedKmh !== null && !(car.speedKmh < STANDING_KMH)) why = 'rolling';
+  const holds = !why && automatic && car.beltDR === BELT_UNBUCKLED && car.doorDR === 'open' &&
+    (isOn(car.cond) || car.remoteStart === true) && standing(car, now, automatic);
+  return { holds: holds, why: why };
+}
+
 // A rear passenger behind the driver: the rear-left belt heard buckled (1). Not heard (since
 // the start or a wake, or a bad CRC), unbuckled (0), no seat fitted (2; workspace car-docs/vehicle-signals.md) or the
 // undefined 3 is no rear passenger. One who isn't belted can't be seen (this car has no rear occupancy sensor).
@@ -228,6 +261,21 @@ function moduleBusy(car, seat, now) {
   return at !== null && now < at;
 }
 
+// From when the driver's seat may be moved out on unbuckling: as moduleIdleAt, and MODULE_QUIET_MS after the driver
+// profile last changed (the car starts moving the seat to the new profile's position up to 1.2 s after that).
+// null: nothing to wait for.
+function exitIdleAt(car) {
+  const module = moduleIdleAt(car, 'driver');
+  if (car.profileAt === null) return module;
+  const profile = car.profileAt + MODULE_QUIET_MS;
+  return module === null ? profile : Math.max(module, profile);
+}
+
+// The driver's position changes heard since `at` were our own move's: they no longer count as the seat module moving.
+function forgetMovedSince(car, at) {
+  if (car.posDRAt !== null && car.posDRAt >= at) car.posDRAt = null;
+}
+
 // What the seat switch payload holds as human text, comma-separated in byte order; bytes 10-14 are ignored.
 // Known values get their name; any other non-zero value in bytes 0-3/9 is "byte N = xx", and a non-zero byte 4-8
 // is "byte N = xx (unknown)".
@@ -254,7 +302,8 @@ function switchText(bytes) {
 }
 
 module.exports = { init: init, onEvent: onEvent, standing: standing, staleAt: staleAt, doorShut: doorShut, switchedOn: switchedOn,
+  gettingOut: gettingOut,
   rearLeftBuckled: rearLeftBuckled, rearRightBuckled: rearRightBuckled, passengerUnbuckled: passengerUnbuckled,
   passengerBuckled: passengerBuckled, passengerOccupied: passengerOccupied,
   seatHeld: seatHeld, memoryPressed: memoryPressed, knownProfile: knownProfile, folded: folded,
-  moduleIdleAt: moduleIdleAt, moduleBusy: moduleBusy, switchText: switchText, COND: COND, GEAR_P: GEAR_P };
+  moduleIdleAt: moduleIdleAt, moduleBusy: moduleBusy, exitIdleAt: exitIdleAt, forgetMovedSince: forgetMovedSince, switchText: switchText, COND: COND, GEAR_P: GEAR_P };

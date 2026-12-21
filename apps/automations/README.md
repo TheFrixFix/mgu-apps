@@ -6,7 +6,7 @@ It shows native BMW menus and does no work itself; the [Automations service](../
 ![The app's main page: Automations on, Driver seat, Passenger seat and Steering wheel](docs/preview.png) Rendered from the app's UI description, not a photo of the car.
 
 - **Automations on:** the master switch, which stops every automation at once without uninstalling anything.
-- **Driver seat** and **Passenger seat** (a page each), with **Easy exit**: the driver's seat moves back when the car is switched off and returns when the driver is back; the passenger's seat can do the same, following the passenger's belt.
+- **Driver seat** and **Passenger seat** (a page each), with **Easy exit**: the driver's seat moves back when the car is switched off, or when the driver unbuckles and opens the door in P, and returns when the driver is back; the passenger's seat can do the same, following the passenger's belt.
   Each seat has its own settings: its exit position (Fixed or Automatic), "Not with rear passengers" to keep it where it is when someone sits behind it, and "Return even if moved".
 - **Steering wheel** (its own page): let the roller act as the volume knob, with a volume acceleration (Off, Low, Medium).
 
