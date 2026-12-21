@@ -26,7 +26,7 @@ const { ui: UI, xml: XML } = layout.read(LAYOUT);
 
 /* Each row's help and the live texts, as the pane shows them at half width; a line starting "• " is a bullet. */
 const HELP = {
-    master: 'Turns all automations on or off. Settings are kept.',
+    master: 'Turns all automations on or off.\nSettings are kept.',
     mode: '• Fixed: moves to your saved exit position.\n• Automatic: slides back by the configured distance.',
     save: 'Saves the current seat position as the exit position. Only used with Fixed.',
     allAxes: 'Saves the backrest and seat angles in addition to fore-aft and height.',

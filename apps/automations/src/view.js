@@ -23,7 +23,7 @@
  * name its preview); a line starting "• " is a bullet.
  * The main page's entry rows have none: their pane shows the page they open. */
 const HELP = {
-    master: 'Turns all automations on or off. Settings are kept.',
+    master: 'Turns all automations on or off.\nSettings are kept.',
     mode: '• Fixed: moves to your saved exit position.\n• Automatic: slides back by the configured distance.',
     save: 'Saves the current seat position as the exit position. Only used with Fixed.',
     allAxes: 'Saves the backrest and seat angles in addition to fore-aft and height.',
