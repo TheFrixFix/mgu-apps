@@ -105,13 +105,16 @@ function pageOf(stateName) {
     return { id, desc: UI.containers[id] };
 }
 
+/* a setting with choices: a value list, which opens in place, at half width; a drop-down at full width */
+const CHOICES = HALF ? 'valueList' : 'dropDownMenu';
+
 /* A row as the description starts it: "<type> <widget> <visible>/<focus> <text>[: items] [ticked]". */
 function rowLine(desc, id) {
     const c = desc.components[id];
     const m = new RegExp(`<component id="${id}" type="${c.type}"(?: widget="(\\w+)")?>\\s*(?:<property id="2" value="(\\d)"\\/>\\s*<property id="3" value="(\\d)"\\/>)?`).exec(XML);
     assert(m, `component ${id} (${c.name}) in application.xml`);
     if (c.type === 'title') return `title ${c.rows[0].Text.value}`;
-    const text = c.type === 'dropDownMenu' ? `${c.cells.HeaderText.value}: ${c.rows.map((r) => r.ItemText.value).join('/')}` : c.rows[0].Text.value;
+    const text = c.type === CHOICES ? `${c.cells.HeaderText.value}: ${c.rows.map((r) => r.ItemText.value).join('/')}` : c.rows[0].Text.value;
     const tick = c.type === 'checkBox' ? (c.rows[0].eParam_RowSelected.value ? ' ticked' : ' unticked') : '';
     return `${c.name} ${m[1]} ${m[2]}/${m[3]} ${text}${tick}`;
 }
@@ -127,9 +130,7 @@ function staticChecks() {
         const p = pageOf(name);
         return Object.keys(p.desc.components).filter((id) => p.desc.components[id].type !== 'preview').map((id) => rowLine(p.desc, id));
     };
-    /* half width: a drop-down's value under its "Name:"; full width: beside its name */
-    const ddWidget = HALF ? 'LT_DropDownMenu_2Row' : 'LT_DropDownMenu_1Row_2Col3070';
-    const colon = HALF ? ':' : '';
+    const ddWidget = HALF ? 'LT_ValueList_Regular' : 'LT_DropDownMenu_1Row_2Col3070';
     assert.deepStrictEqual(rowsOf('ST_OnlineApps_Automations'), [
         'title SID_AUTO_TITLE',
         'autoMaster LT_CheckBox_1Row 1/3 Automations on unticked',
@@ -141,11 +142,11 @@ function staticChecks() {
     const seatRows = (n) => [
         `${n.head} LT_Label_Header_1Row 1/0 Easy exit`,
         `${n.on} LT_CheckBox_1Row 1/3 Easy exit unticked`,
-        `${n.mode} ${ddWidget} 1/3 Exit position${colon}: Fixed/Automatic`,
+        `${n.mode} ${ddWidget} 1/3 Exit position: Fixed/Automatic`,
         `${n.save} LT_Button_1Row 1/3 ${HALF ? 'Save as exit position' : 'Save current position as exit position'}`,
         `${n.saved} LT_Label_1Row 0/0 `,
         `${n.all} LT_CheckBox_1Row 1/3 Save all axes unticked`,
-        `${n.back} ${ddWidget} 1/3 Auto move distance${colon}: A little/Medium/Max`,
+        `${n.back} ${ddWidget} 1/3 Auto move distance: A little/Medium/Max`,
         `${n.rear} LT_CheckBox_1Row 1/3 ${HALF ? 'Not with rear passengers' : 'Disabled with rear passengers'} ticked`,
         `${n.ret} LT_CheckBox_1Row 1/3 ${HALF ? 'Return even if moved' : 'Return even if the seat was moved'} ticked`
     ];
@@ -160,7 +161,7 @@ function staticChecks() {
         'title SID_AUTO_WHEEL_TITLE',
         'autoHeadRoller LT_Label_Header_1Row 1/0 Roller remap',
         `autoRoller LT_CheckBox_1Row 1/3 ${HALF ? 'Roller for volume' : 'Roller controls volume'} unticked`,
-        `autoRollerAccel ${ddWidget} 1/3 Volume acceleration${colon}: Off/Low/Medium`,
+        `autoRollerAccel ${ddWidget} 1/3 Volume acceleration: Off/Low/Medium`,
         'autoRollerDouble LT_CheckBox_1Row 1/3 Double volume steps unticked',
         'autoRollerPress LT_CheckBox_1Row 1/3 Roller press mutes unticked'
     ], 'the Steering wheel page: the Roller remap header, the roller, its acceleration (items in ACCEL_LEVELS order, no High), its double steps and its press');
@@ -174,7 +175,18 @@ function staticChecks() {
     paneChecks();
     Object.keys(UI.containers).forEach((k) => Object.keys(UI.containers[k].components).forEach((id) => {
         const c = UI.containers[k].components[id];
-        if (c.type === 'checkBox' || c.type === 'dropDownMenu') assert.strictEqual(c.properties.Enabled.value, 0, `${c.name}: greyed until a state`);
+        if (c.type === 'checkBox' || c.type === CHOICES) assert.strictEqual(c.properties.Enabled.value, 0, `${c.name}: greyed until a state`);
+        /* a value list's item: the text in the open list first (the HMI adds the item with it), then the same text
+         * as the closed row's value, which stays empty without it; the HMI takes five items at most */
+        if (c.type === 'valueList') {
+            assert(c.rows.length >= 2 && c.rows.length <= 5, `${c.name}: ${c.rows.length} items`);
+            c.rows.forEach((r) => {
+                assert.deepStrictEqual(Object.keys(r), ['ItemText', 'ItemSelectionText'], `${c.name}: an item's cells, in order`);
+                assert.deepStrictEqual(r.ItemSelectionText, r.ItemText, `${c.name}: the closed row's value is the choice's text`);
+            });
+        } else if (c.type === 'dropDownMenu') {
+            c.rows.forEach((r) => assert.deepStrictEqual(Object.keys(r), ['ItemText'], `${c.name}: a drop-down's item has one text`));
+        }
     }));
     const dd = pageOf('ST_OnlineApps_AutomationsWheel').desc.components['73'];
     assert.strictEqual(dd.cells.SelectedItem.value, 2, 'Medium shown (the backend\'s default)');
@@ -193,15 +205,15 @@ function staticChecks() {
     assert.strictEqual(pkg.name, MANIFEST.id);
     assert.strictEqual(pkg.version, MANIFEST.version);
     manifestChecks(pkg);
-    ok(`UI description (${HALF ? 'half width: short labels, a drop-down\'s value under its "Name:"' : 'full width: long labels'}): ` +
+    ok(`UI description (${HALF ? 'half width: short labels, value lists' : 'full width: long labels, drop-downs'}): ` +
         'the main page (Automations on, its hidden restart line, Driver seat, Passenger seat, Steering wheel); ' +
         'the two seat pages (Easy exit header and every row of that seat, each its own) and the Steering wheel page (Roller remap header), ' +
         'each a child of the main page; entry point "Automations" with icon');
 }
 
 /* Half width: each focusable row names its own one-text preview (property 4, "<row>Pane") in its page's pane, but
- * the main page's entry rows, which name the page they open (the HMI's state preview: a child of the row's page),
- * and the drop-downs, whose previews no row names (the HMI refuses one that does). Headers and hidden lines name none.
+ * the main page's entry rows, which name the page they open (the HMI's state preview: a child of the row's page).
+ * Headers and hidden lines name none. No drop-down there: the HMI refuses one that names a preview.
  * Full width: no pane and no preview anywhere. */
 const ENTRY_PAGES = { autoDriverSeat: 'ST_OnlineApps_AutomationsDriver', autoPassengerSeat: 'ST_OnlineApps_AutomationsPassenger',
     autoWheel: 'ST_OnlineApps_AutomationsWheel' };
@@ -220,14 +232,13 @@ function paneChecks() {
     assert.strictEqual(groups.length, 4, 'a pane on each of the four pages');
     let rows = 0;
     let entries = 0;
-    let dropDowns = 0;
+    let lists = 0;
     Object.keys(UI.containers).forEach((k) => {
         const comps = UI.containers[k].components;
         const body = new RegExp(`<container id="${k}" [^>]*>([\\s\\S]*?)</container>`).exec(XML)[1];
         const paneIds = (/<layoutGroup id="\d+" name="ContentPreview">([\s\S]*?)<\/layoutGroup>/.exec(body)[1]
             .match(/<component id="\d+" type="preview" widget="LT_PreviewTable_1Text"\/>/g) || []).map((s) => s.match(/\d+/)[0]);
         const named = [];
-        const unnamed = [];
         Object.keys(comps).forEach((id) => {
             const c = comps[id];
             const focus = c.properties && c.properties.Focusable && c.properties.Focusable.value;
@@ -248,16 +259,8 @@ function paneChecks() {
                 entries++;
                 return;
             }
-            if (c.type === 'dropDownMenu') {
-                assert(!prev, `${c.name}: a drop-down names no preview (the HMI refuses it)`);
-                assert(!new RegExp(`<component id="${id}" [^>]*>(?:(?!</component>)[\\s\\S])*<property id="4"`).test(body),
-                    `${c.name}: no property 4 in the layout either`);
-                const own = Object.keys(comps).filter((i) => comps[i].name === `${c.name}Pane`);
-                assert.strictEqual(own.length, 1, `${c.name}: its preview is there, named by no row`);
-                unnamed.push(own[0]);
-                dropDowns++;
-                return;
-            }
+            assert(c.type !== 'dropDownMenu', `${c.name}: no drop-down at half width`);
+            if (c.type === 'valueList') lists++;
             const p = comps[String(prev)];
             assert(p && p.type === 'preview' && p.name === `${c.name}Pane`, `${c.name}: names its own preview ${c.name}Pane in its page`);
             assert(new RegExp(`<component id="${id}" [^>]*>(?:(?!</component>)[\\s\\S])*<property id="4" value="${prev}"\\/>`).test(body),
@@ -266,13 +269,13 @@ function paneChecks() {
             named.push(String(prev));
             rows++;
         });
-        assert.deepStrictEqual(named.concat(unnamed).sort(), paneIds.slice().sort(), `${UI.containers[k].name}: one preview per focusable row, all in its pane`);
+        assert.deepStrictEqual(named.sort(), paneIds.slice().sort(), `${UI.containers[k].name}: one preview per focusable row, all in its pane`);
     });
     assert.strictEqual(entries, 3, 'the three entry rows');
-    assert.strictEqual(dropDowns, 5, 'the five drop-downs');
-    ok(`half width: each page is LT_State_Regular_ContentHidden with a pane; each of ${rows} focusable rows names its own ` +
+    assert.strictEqual(lists, 5, 'the five value lists');
+    ok(`half width: each page is LT_State_Regular_ContentHidden with a pane; each of ${rows} focusable rows, value lists too, names its own ` +
         'one-text preview (property 4), and each entry row the page it opens (a child of the main page) and no preview of its own; ' +
-        'the drop-downs, headers and hidden lines name none');
+        'the headers and hidden lines name none');
 }
 
 /* OnlineApp.start() (oap-sdk 4.20.2, the unit's donor) builds these proxies
@@ -514,15 +517,14 @@ async function main() {
         : 'no backend: "Automations on" greyed with "Automations service not running" under it; both seat pages\' rows greyed, ' +
         'each "Easy exit · Automations service not running"');
     if (HALF) {
-        const unshown = [['autoRollerAccel', HELP.accel], ['autoEeMode', HELP.mode], ['autoEeMoveBack', HELP.moveBack],
-            ['autoEePassengerMode', HELP.mode], ['autoEePassengerBack', HELP.moveBack]];
-        unshown.forEach(([n, help]) => assert.strictEqual(paneText(n), help, `${n}'s preview, written though no row names it`));
-        const fixed = [['autoRollerDouble', HELP.double], ['autoRollerPress', HELP.press], ['autoEeAllAxes', HELP.allAxes], ['autoEeRearBlock', HELP.rearBlock], ['autoEeReturnIfMoved', HELP.retDriver],
+        const fixed = [['autoRollerAccel', HELP.accel], ['autoEeMode', HELP.mode], ['autoEeMoveBack', HELP.moveBack],
+            ['autoEePassengerMode', HELP.mode], ['autoEePassengerBack', HELP.moveBack],
+            ['autoRollerDouble', HELP.double], ['autoRollerPress', HELP.press], ['autoEeAllAxes', HELP.allAxes], ['autoEeRearBlock', HELP.rearBlock], ['autoEeReturnIfMoved', HELP.retDriver],
             ['autoEePassengerAllAxes', HELP.allAxes], ['autoEePassengerRearBlock', HELP.rearBlock], ['autoEePassengerReturnIfMoved', HELP.retPassenger], ['autoEeSave', HELP.save],
             ['autoEePassengerSave', HELP.save]];
         fixed.forEach(([n, help]) => assert.strictEqual(paneText(n), help, `${n}'s pane`));
         Object.keys(ENTRY_PAGES).forEach((n) => assert(!sdk.byName[`${n}Pane`], `${n}: no text pane (it shows its page)`));
-        ok('half width: the checkboxes and save buttons show their help in their pane, the entry rows have none; ' +
+        ok('half width: the checkboxes, value lists and save buttons show their help in their pane, the entry rows have none; ' +
             'the passenger\'s "Return even if moved" its own');
     }
 
@@ -599,12 +601,18 @@ async function main() {
     be2.push({ enabled: true, status: 'active', acceleration: 'medium', accelerationApplied: 'medium' });
     await until('drop-down enabled, Medium', () => accel.enabled && accel.shown() === 'Volume acceleration: Medium');
     ok('state with acceleration medium: drop-down enabled, shows "Volume acceleration: Medium"');
+    /* an action about no item (a value list opened or closed), just before the pick */
+    accel.emit('action', { row: 0xffffffff });
+    accel.emit('action', {});
+    accel.emit('action');
     accel.pick(1);
     await until('acceleration set', () => be2.received.some((l) => /"acceleration"/.test(l)));
-    const aset = JSON.parse(be2.received.filter((l) => /"acceleration"/.test(l))[0]);
+    const asets = be2.received.filter((l) => /"acceleration"/.test(l));
+    assert.strictEqual(asets.length, 1, 'an action without an item sends nothing, and the pick right after it counts');
+    const aset = JSON.parse(asets[0]);
     assert.deepStrictEqual([aset.cmd, aset.feature, aset.acceleration, aset.enabled, typeof aset.id], ['set', 'rollerRemap', 'low', undefined, 'number']);
     await until('Low from the state', () => be2.state.rollerRemap.acceleration === 'low' && accel.cells.SelectedItem === 1);
-    ok(`picking Low sends ${JSON.stringify(aset)}; the pushed state keeps Low`);
+    ok(`picking Low sends ${JSON.stringify(aset)}, also right after an action without an item; the pushed state keeps Low`);
     be2.push({ acceleration: 'medium' });
     await until('Medium written', () => accel.shown() === 'Volume acceleration: Medium');
     ok('a pushed level (changed elsewhere) is written to the drop-down');
@@ -820,7 +828,7 @@ async function main() {
     be2.push({ enabled: true, status: 'active' }, { enabled: true, hookLoaded: true, restartNeeded: false });
     be2.pushFeature('easyExit', { enabled: true, status: 'ready' });
     await until('older backend: exit rows greyed', () => eeOn.enabled && !eeMode.enabled && !eeSave.enabled && !eeAll.enabled && !eeBack.enabled &&
-        eeMode.shown() === 'Exit position: Automatic' && !eeSave.visible && !eeAll.visible);
+        eeMode.shown() === 'Exit position: Automatic' && eeBack.visible && !eeSave.visible && !eeAll.visible);
     ok('a backend without the exit position settings: its rows are greyed, the drop-down shows Automatic, so Fixed\'s rows are hidden');
     const eeRear = sdk.byName.autoEeRearBlock;
     await until('older backend: rear row greyed', () => !eeRear.enabled);
@@ -846,7 +854,7 @@ async function main() {
     ok(`the driver's "Return even if the seat was moved": greyed for a backend without it, ticked when on; a press sends ${JSON.stringify(riset)}`);
     be2.pushFeature('easyExit', { exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null });
     await until('automatic', () => eeMode.enabled && eeMode.shown() === 'Exit position: Automatic' && eeBack.enabled &&
-        eeBack.shown() === 'Auto move distance: Medium' && !eeSave.visible && !eeAll.visible && !eeSaved.visible);
+        eeBack.visible && eeBack.shown() === 'Auto move distance: Medium' && !eeSave.visible && !eeAll.visible && !eeSaved.visible);
     ok('Automatic: "Auto move distance" usable (Medium shown); Save current position, its line and Save all axes hidden');
     await pastDedupe();
     eeBack.pick(2);
@@ -859,10 +867,10 @@ async function main() {
     await pastDedupe();
     eeMode.pick(0);
     await until('exitMode sent', () => be2.received.some((l) => /"exitMode":"fixed"/.test(l)));
-    await until('fixed', () => eeMode.shown() === 'Exit position: Fixed' && !eeBack.enabled && eeSave.enabled && eeAll.enabled &&
+    await until('fixed', () => eeMode.shown() === 'Exit position: Fixed' && !eeBack.visible && !eeBack.enabled && eeSave.enabled && eeAll.enabled &&
         eeSave.visible && eeAll.visible && savedSays(eeSave, eeSaved, 'No exit position saved', LIVE.nothingSaved));
     ok(`Fixed: Save current position and Save all axes shown and usable, ${HALF ? 'the save pane says nothing is saved yet'
-        : '"No exit position saved"'}; Auto move distance greyed`);
+        : '"No exit position saved"'}; Auto move distance hidden`);
     await pastDedupe();
     eeSave.press();
     await until('save sent', () => be2.received.some((l) => /"saveExitPosition"/.test(l)));
@@ -950,7 +958,7 @@ async function main() {
     assert(eeSays(eeOn, 'Ready', 'Ready', LIVE.readyDriver), `the driver's row keeps its own status: ${eeOn.text()}`);
     be2.pushFeature('easyExit', { passenger: pSection({ enabled: true, status: 'ready', detail: '' }) });
     await until('passenger automatic', () => eePassMode.enabled && eePassMode.shown() === 'Exit position: Automatic' &&
-        eePassBack.enabled && eePassBack.shown() === 'Auto move distance: Medium' && !eePassSave.visible && !eePassAll.visible &&
+        eePassBack.visible && eePassBack.enabled && eePassBack.shown() === 'Auto move distance: Medium' && !eePassSave.visible && !eePassAll.visible &&
         !eePassSaved.visible);
     await pastDedupe();
     eePassBack.pick(2);
@@ -960,7 +968,7 @@ async function main() {
     await pastDedupe();
     eePassMode.pick(0);
     await until('passenger exitMode sent', () => be2.received.some((l) => /"passenger":\{"exitMode":"fixed"\}/.test(l)));
-    await until('passenger fixed', () => eePassMode.shown() === 'Exit position: Fixed' && !eePassBack.enabled &&
+    await until('passenger fixed', () => eePassMode.shown() === 'Exit position: Fixed' && !eePassBack.visible && !eePassBack.enabled &&
         eePassSave.enabled && eePassAll.enabled && eePassSave.visible && eePassAll.visible &&
         savedSays(eePassSave, eePassSaved, 'No exit position saved', LIVE.nothingSaved));
     await pastDedupe();
@@ -994,9 +1002,9 @@ async function main() {
     await until('rows greyed, master off', () => !eeMode.enabled && !eeSave.enabled && !eeAll.enabled && !eeBack.enabled &&
         !eeRear.enabled && !eeRet.enabled && !eePass.enabled && eePass.checked() && eeSays(eePass, 'Automations are off', 'Off', MASTER_OFF_PANE) &&
         !eePassMode.enabled && !eePassSave.enabled && !eePassAll.enabled && !eePassBack.enabled && !eePassRear.enabled && !eePassRet.enabled &&
-        !eeSave.visible && !eeAll.visible && !eePassSave.visible && !eePassAll.visible);
+        eeBack.visible && eePassBack.visible && !eeSave.visible && !eeAll.visible && !eePassSave.visible && !eePassAll.visible);
     be2.pushFeature('easyExit', { exitMode: 'fixed' });
-    await until('master off, Fixed', () => eeSave.visible && eeAll.visible && !eeSave.enabled && !eeAll.enabled && savedSays(eeSave, eeSaved, '', null));
+    await until('master off, Fixed', () => !eeBack.visible && eeSave.visible && eeAll.visible && !eeSave.enabled && !eeAll.enabled && savedSays(eeSave, eeSaved, '', null));
     ok(`master off: every row of both seat pages greyed, ${HALF ? '"Easy exit · Off"' : '"Easy exit · Automations are off"'}; ` +
         'Fixed\'s rows hidden in Automatic, shown greyed in Fixed with no saved text');
 
@@ -1073,7 +1081,7 @@ async function renderChecks() {
     const show = (r) => [r.kind, r.text, r.value, r.checked, r.enabled].filter((v) => v !== undefined).join(' ');
     assert.deepStrictEqual(pages.map((p) => [p.title, p.wide, p.pane]), [['Automations', !HALF, HALF], ['Driver seat', !HALF, HALF],
         ['Passenger seat', !HALF, HALF], ['Steering wheel', !HALF, HALF]], `four ${HALF ? 'half-width pages with a pane' : 'full-width pages'}, titled`);
-    const dd = HALF ? ':' : '';
+    const kind = HALF ? 'valuelist' : 'dropdown';
     const L = (half, full) => (HALF ? half : full);
     assert.deepStrictEqual(pages[0].rows.map(show), [
         'checkbox Automations on true true',
@@ -1084,46 +1092,43 @@ async function renderChecks() {
     assert.deepStrictEqual(pages[1].rows.map(show), [
         'header Easy exit true',
         `checkbox Easy exit · Ready true true`,
-        `dropdown Exit position${dd} Fixed true`,
+        `${kind} Exit position Fixed true`,
         `button ${L('Save as exit position', 'Save current position as exit position')} true`
     ].concat(HALF ? [] : ['label Exit position saved: fore-aft and height true']).concat([
         'checkbox Save all axes false true',
-        `dropdown Auto move distance${dd} Medium false`,
         `checkbox ${L('Not with rear passengers', 'Disabled with rear passengers')} true true`,
         `checkbox ${L('Return even if moved', 'Return even if the seat was moved')} true true`
     ]), 'the driver: Fixed, a saved position, Ready');
     assert.deepStrictEqual(pages[2].rows.map(show), [
         'header Easy exit true',
         `checkbox Easy exit${L(' · Off', '')} false true`,
-        `dropdown Exit position${dd} Automatic true`,
-        `dropdown Auto move distance${dd} Medium true`,
+        `${kind} Exit position Automatic true`,
+        `${kind} Auto move distance Medium true`,
         `checkbox ${L('Not with rear passengers', 'Disabled with rear passengers')} true true`,
         `checkbox ${L('Return even if moved', 'Return even if the seat was moved')} true true`
     ], 'the passenger: off, Automatic (its rows usable to set up before switching it on)');
     assert.deepStrictEqual(pages[3].rows.map(show), [
         'header Roller remap true',
         `checkbox ${L('Roller for volume · On', 'Roller controls volume')} true true`,
-        `dropdown Volume acceleration${dd} Medium true`,
+        `${kind} Volume acceleration Medium true`,
         'checkbox Double volume steps false true',
         'checkbox Roller press mutes false true'
     ]);
     const panes = pages.map((p) => p.rows.filter((r) => r.focusable).map((r) => r.pane));
     if (HALF) {
-        assert.deepStrictEqual(panes[1], [LIVE.readyDriver, undefined, pane('Saved: fore-aft and height.', HELP.save), HELP.allAxes,
-            undefined, HELP.rearBlock, HELP.retDriver], 'the driver page\'s panes, none for its two drop-downs');
-        assert.deepStrictEqual(panes[2][0], LIVE.untick, 'the passenger\'s unticked "Easy exit"');
+        assert.deepStrictEqual(panes[1], [LIVE.readyDriver, HELP.mode, pane('Saved: fore-aft and height.', HELP.save), HELP.allAxes,
+            HELP.rearBlock, HELP.retDriver], 'the driver page\'s panes, its value list\'s too');
+        assert.deepStrictEqual(panes[2].slice(0, 3), [LIVE.untick, HELP.mode, HELP.moveBack],
+            'the passenger\'s unticked "Easy exit" and its two value lists');
         assert.deepStrictEqual(pages[0].rows.slice(1).map((r) => [r.pane, r.panePage.title, r.panePage.rows]),
             [1, 2, 3].map((i) => [undefined, pages[i].title, pages[i].rows]), 'each entry row\'s pane is the page it opens, as drawn');
         assert(pages.slice(1).every((p) => p.rows.every((r) => !r.panePage)) && !pages[0].rows[0].panePage, 'no other row has one');
         const entryHtml = render.pageHtml(pages[0], { focus: 'autoDriverSeat' });
-        const ppage = entryHtml.slice(entryHtml.indexOf('<div class="ppage">'), entryHtml.indexOf('</body>'));
-        assert(ppage.length > 0 && entryHtml.indexOf('class="ptext"') < 0, 'focus on "Driver seat": its page in the pane, no text');
-        assert.strictEqual((ppage.match(/class="prow /g) || []).length, pages[1].rows.length, 'every row of the driver page');
-        assert(ppage.indexOf('class="prow checkbox"><span class="box">✓</span>Easy exit · Ready</div>') > 0 &&
-            ppage.indexOf('class="prow dropdown two">Exit position:<span class="v">Fixed</span></div>') > 0 &&
-            ppage.indexOf('class="prow dropdown two off">') > 0 && ppage.indexOf(' focus') < 0,
-            'its ticks, values and greyed rows as drawn on the page itself, no row focused');
-        assert(pages.every((p) => p.rows.every((r) => r.two === (r.kind === 'dropdown' ? true : undefined))), 'every drop-down two rows');
+        const ppage = entryHtml.split('<div class="ppage down">')[1];
+        const own = render.pageHtml(pages[1], { focus: 'none' }).split('<div class="list down">\n')[1].split('\n</div>')[0];
+        assert(entryHtml.indexOf('class="ptext"') < 0, 'focus on "Driver seat": its page in the pane, no text');
+        assert.strictEqual((own.match(/class="row /g) || []).length, pages[1].rows.length, 'every row of the driver page');
+        assert(ppage.indexOf(own) === 0 && ppage.indexOf(' focus') < 0, 'its rows as drawn on the page itself, no row focused');
     } else {
         assert(panes.every((p) => p.every((t) => t === undefined)), 'full width: no row has a pane');
     }
@@ -1134,19 +1139,36 @@ async function renderChecks() {
         assert(html.indexOf('<div class="pane"><div class="ptext"><p>Remaps the roller on the right side of the steering wheel to change the volume instead of scrolling lists.</p>' +
             '<p>Needs a head-unit restart: hold the volume knob for 30 s after enabling.</p></div></div>') > 0, 'the pane shows the focused row\'s text, a paragraph a line');
         const accelHtml = render.pageHtml(pages[3], { focus: 'autoRollerAccel' });
-        assert(accelHtml.indexOf('<div class="pane"><div class="ptext"><p></p></div></div>') > 0 && /class="row dropdown two focus" style="top:298px;height:146px/.test(accelHtml),
-            'focus on a drop-down: an empty pane, as on the car; it is two rows high');
+        assert(accelHtml.indexOf('<p>• Off: the same step for every click.</p>') > 0 && /class="row valuelist two focus" style="top:208px;height:144px/.test(accelHtml),
+            'focus on a value list: its help in the pane; closed, it holds two lines');
+        const opened = render.openLists(pages[3], ['autoRollerAccel']);
+        assert.deepStrictEqual(opened.rows.slice(2, 6).map((r) => [r.name, r.kind, r.text, r.checked, r.open, r.enabled, r.focusable]), [
+            ['autoRollerAccel', 'valuelist', 'Volume acceleration', undefined, true, true, true],
+            ['autoRollerAccel#0', 'choice', 'Off', false, undefined, true, true],
+            ['autoRollerAccel#1', 'choice', 'Low', false, undefined, true, true],
+            ['autoRollerAccel#2', 'choice', 'Medium', true, undefined, true, true]
+        ], 'opened: the header, then the choices, the selected one checked');
+        const openHtml = render.pageHtml(opened, { focus: 'autoRollerAccel#2' });
+        assert(/class="row valuelist open" style="top:208px;height:104px/.test(openHtml) && openHtml.indexOf('class="v"') < 0 &&
+            /class="row choice" style="top:312px;height:104px/.test(openHtml) && /class="row choice checked focus" style="top:520px;height:104px/.test(openHtml) &&
+            openHtml.indexOf('<p>• Off: the same step for every click.</p>') > 0, 'open: a one-line header without its value, a line per choice, the same help');
+        const greyed = Object.assign({}, pages[3], { rows: pages[3].rows.map((r) => Object.assign({}, r, { enabled: false })) });
+        assert.deepStrictEqual(render.openLists(greyed, ['autoRollerAccel']), greyed, 'a greyed list doesn\'t open');
     } else {
         assert(html.indexOf('class="pane"') < 0, 'full width: no pane drawn');
     }
     const mainHtml = render.pageHtml(pages[0], {});
-    assert(mainHtml.indexOf('class="list"') < 0 && /class="row checkbox focus" style="top:90px/.test(mainHtml), 'no scrolling list without scroll');
-    const scrolled = render.pageHtml(pages[0], { scroll: true });
-    const list = scrolled.slice(scrolled.indexOf('<div class="list">'), scrolled.indexOf('</body>'));
+    const list = mainHtml.slice(mainHtml.indexOf('<div class="list">'), mainHtml.indexOf('\n</div>'));
     assert(/class="row checkbox focus" style="top:0px/.test(list) && (list.match(/class="row /g) || []).length === pages[0].rows.length,
-        'with scroll, every row in the list, placed from its top');
+        'every row in the list, placed from its top');
+    assert(mainHtml.indexOf('class="sbar"') < 0 && mainHtml.indexOf('overflow-y:auto') < 0 &&
+        render.pageHtml(pages[0], { scroll: true }).indexOf('overflow-y:auto') > 0, 'scrolls with scroll only; no scroll bar where all rows fit');
+    const long = render.pageHtml(pages[1], {});
+    assert(long.indexOf('<div class="list down">') > 0 && long.indexOf('class="sbar"') > 0 &&
+        render.pageHtml(pages[1], { tall: true }).indexOf('class="sbar"') < 0, 'a longer page fades at its foot beside a scroll bar, unless drawn whole');
+    assert(mainHtml.indexOf('class="caret"') > 0 && render.pageHtml(pages[0], { touch: true }).indexOf('class="tab"') > 0, 'the controller\'s look, and a finger\'s');
     ok(`render.js (${HALF ? 'half width' : 'full width'}): the four pages' visible rows as the app writes them for a state, in application.xml order; ` +
-        (HALF ? 'the focused row\'s pane text right of the list, drop-downs two rows high; ' : 'no pane; ') +
+        (HALF ? 'the focused row\'s pane text right of the list, value lists closed and open; ' : 'no pane; ') +
         'no font without --fonts; the scrolling list');
 }
 
@@ -1177,6 +1199,40 @@ function stageChecks() {
     ok(`build.js --layout ${LAYOUT}: packs a copy of the app holding the ${LAYOUT}-width description, removed afterwards`);
 }
 
+/* tools/preview.js's value lists, on the Driver seat page in Automatic: they open, take the focus and close as the
+ * car's own do, and the app hears only of a choice. Leaves the page shown, its lists closed. */
+async function listChecks(post, openIn, row) {
+    const key = (k) => post('/key', { key: k });
+    const at = (v, focus, open, why) => assert.deepStrictEqual([v.page.title, v.focus, openIn(v)], ['Driver seat', focus, open], why);
+    let v = await key('right');
+    assert(/opens a page/.test(v.ignored), 'right doesn\'t open a list');
+    at(v, 'autoEeMode', [], 'nor move');
+    v = await key('enter');
+    at(v, 'autoEeMode#1', ['autoEeMode'], 'Enter opens it, on the selected choice');
+    assert.deepStrictEqual(v.rows.filter((r) => r.kind === 'choice').map((r) => [r.text, r.checked]), [['Fixed', false], ['Automatic', true]]);
+    v = await key('down');
+    at(v, 'autoEeMoveBack', ['autoEeMode'], 'down leaves the last choice for the next row; the list stays open');
+    v = await key('enter');
+    at(v, 'autoEeMoveBack#1', ['autoEeMode', 'autoEeMoveBack'], 'two lists open');
+    v = await key('left');
+    at(v, 'autoEeMoveBack', ['autoEeMode'], 'left closes the list the focus is in, only that one');
+    v = await key('up');
+    v = await key('up');
+    v = await key('up');
+    at(v, 'autoEeMode', ['autoEeMode'], 'up through the choices to the open header');
+    v = await key('left');
+    at(v, 'autoEeMode', [], 'left on an open header closes it');
+    v = await post('/press', { name: 'autoEeMode' });
+    v = await post('/press', { name: 'autoEeMode' });
+    at(v, 'autoEeMode', [], 'a press on the open header closes it');
+    assert.strictEqual(v.state.easyExit.exitMode, 'automatic', 'opening and closing sets nothing');
+    v = await post('/press', { name: 'autoEeMoveBack' });
+    v = await post('/patch', { feature: 'easyExit', patch: { exitMode: 'fixed' } });
+    assert(!v.rows.some((r) => /^autoEeMoveBack/.test(r.name)), 'Fixed hides the open list and its choices');
+    at(v, 'autoEeOn', [], 'a list hidden while open closes; its focus goes to the page\'s first stop');
+    return v;
+}
+
 /* tools/preview.js: one session driven through its HTTP endpoints, as the browser drives it */
 async function previewChecks() {
     const http = require('http');
@@ -1199,6 +1255,7 @@ async function previewChecks() {
         ST_OnlineApps_AutomationsPassenger: 'passenger', ST_OnlineApps_AutomationsWheel: 'wheel' };
     const shown = (v) => v.events.map((e) => `${SHORT[e.state]} ${e.visible}`);
     const row = (v, name) => v.rows.filter((r) => r.name === name)[0];
+    const openIn = (v) => v.rows.filter((r) => r.open).map((r) => r.name);
     try {
         const home = await req('GET', '/');
         assert.strictEqual(home.status, 200);
@@ -1210,6 +1267,13 @@ async function previewChecks() {
             const r = await req('POST', url, Object.assign({ session }, body));
             assert.strictEqual(r.status, 200, `${url}: ${r.text}`);
             return JSON.parse(r.text);
+        };
+        /* an item chosen: at half width the value list pressed open, then its choice; at full width the drop-down's list */
+        const choose = async (name, item) => {
+            if (!HALF) return post('/pick', { name, row: item });
+            const o = await post('/press', { name });
+            assert.deepStrictEqual([openIn(o), o.focus], [[name], `${name}#${row(o, name).selected}`], 'opened, the selected choice focused');
+            return post('/press', { name: `${name}#${item}` });
         };
         const visCalls = () => sdk.calls.filter((c) => /Active|Inactive|HmiVisible/.test(c));
         assert.deepStrictEqual(visCalls(), ['registerActive', 'registerHmiVisible'], 'the main page shown at the start');
@@ -1225,17 +1289,24 @@ async function previewChecks() {
         assert.strictEqual(v.html.indexOf('<p>• Moves back when you switch off.</p>') > 0, HALF, 'the focused row\'s pane at half width only');
         assert.strictEqual(p.preview.session.backend.received.filter((l) => /"cmd":"get"/.test(l)).length, 2, 'a get each time a page shows');
 
-        assert(!row(v, 'autoEeMoveBack').enabled, 'Auto move distance greyed in Fixed');
-        v = await post('/pick', { name: 'autoEeMode', row: 1 });
+        assert(!row(v, 'autoEeMoveBack'), 'Auto move distance hidden in Fixed');
+        await post('/key', { key: 'down' });
+        v = await post('/key', { key: 'down' });
+        assert.strictEqual(v.focus, 'autoEeSave');
+        v = await post('/key', { key: 'right' });
+        assert(/opens a page/.test(v.ignored) && !p.preview.session.backend.received.some((l) => /saveExitPosition/.test(l)),
+            'right doesn\'t press a button that opens no page');
+        v = await choose('autoEeMode', 1);
         assert.strictEqual(v.state.easyExit.exitMode, 'automatic');
         assert.strictEqual(row(v, 'autoEeMode').value, 'Automatic', 'the pick stays after the backend\'s push');
-        assert(row(v, 'autoEeMoveBack').enabled, 'Auto move distance usable in Automatic');
+        assert(row(v, 'autoEeMoveBack') && row(v, 'autoEeMoveBack').enabled, 'Auto move distance shown and usable in Automatic');
         assert(!row(v, 'autoEeSave') && !row(v, 'autoEeSaved') && !row(v, 'autoEeAllAxes'), 'Fixed\'s rows hidden in Automatic');
-        assert.strictEqual(v.focus, 'autoEeMode');
+        assert.deepStrictEqual([v.focus, openIn(v)], ['autoEeMode', []], 'the list closes on a pick, the focus on its row');
+        if (HALF) v = await listChecks(post, openIn, row);
 
         v = await post('/patch', { feature: 'easyExit', patch: { status: 'blocked', detail: 'rear passenger' } });
         assert.strictEqual(row(v, 'autoEeOn').text, HALF ? 'Easy exit · Blocked' : 'Easy exit · Blocked: rear passenger', 'a backend change shows on the open page');
-        assert.strictEqual(row(v, 'autoEeMode').pane, undefined, 'a drop-down has no pane text');
+        assert.strictEqual(row(v, 'autoEeMode').pane, HALF ? HELP.mode : undefined, 'the list\'s help, at half width');
 
         v = await post('/back');
         assert.strictEqual(v.page.title, 'Automations');
@@ -1253,7 +1324,7 @@ async function previewChecks() {
         await pastDedupe();
         v = await post('/press', { name: 'autoRoller' });
         assert.strictEqual(row(v, 'autoRoller').checked, true);
-        v = await post('/pick', { name: 'autoRollerAccel', row: 1 });
+        v = await choose('autoRollerAccel', 1);
         assert.strictEqual(v.state.rollerRemap.acceleration, 'low');
         assert.strictEqual(row(v, 'autoRollerAccel').value, 'Low');
         v = await post('/patch', { patch: { status: 'no-hook' } });
@@ -1271,8 +1342,8 @@ async function previewChecks() {
         assert.strictEqual(v.focus, 'autoPassengerSeat');
         v = await post('/key', { key: 'enter' });
         assert.strictEqual(v.page.title, 'Passenger seat', 'Enter presses the focused row');
-        v = await post('/key', { key: 'esc' });
-        assert.strictEqual(v.focus, 'autoPassengerSeat', 'back on the row that opened the page');
+        v = await post('/key', { key: 'left' });
+        assert.strictEqual(v.focus, 'autoPassengerSeat', 'left goes back too, on the row that opened the page');
         await pastDedupe();
         v = await post('/key', { key: 'right' });
         assert.strictEqual(v.page.title, 'Passenger seat', 'right opens the focused row\'s page');
@@ -1283,7 +1354,7 @@ async function previewChecks() {
         assert.strictEqual(on.name, 'autoMaster');
         assert.strictEqual(on.kind, 'checkbox');
         v = await post('/key', { key: 'right' });
-        assert(/checkbox/.test(v.ignored) && row(v, on.name).checked === on.checked, 'right leaves a checkbox alone');
+        assert(/opens a page/.test(v.ignored) && row(v, on.name).checked === on.checked, 'right leaves a checkbox alone');
         v = await post('/press', { name: 'autoEeOn' });
         assert(/not on this page/.test(v.ignored));
 

@@ -11,7 +11,7 @@
  * the row's fixed help (HELP, joined by paneText).
  *
  * Parts: masterView, rollerView (checkbox: { available, checked, status,
- * short, live }), accelView (drop-down: { available, selected }),
+ * short, live }), accelView (a list of choices: { available, selected }),
  * doubleStepsView (checkbox: { available, checked }), pressMutesView (a
  * checkbox with a status, as rollerView);
  * easyExitView and passengerEasyExitView (each seat's "Easy exit", via
@@ -21,8 +21,7 @@
  * text); HELP (each row's help), LONG_LABELS (the full-width labels).
  */
 
-/* Each focusable row's help, shown in its pane at half width (a drop-down's is written but not shown: no row can
- * name its preview); a line starting "• " is a bullet.
+/* Each focusable row's help, shown in its pane at half width; a line starting "• " is a bullet.
  * The main page's entry rows have none: their pane shows the page they open. */
 const HELP = {
     master: 'Turns all automations on or off.\nSettings are kept.',
@@ -130,13 +129,13 @@ function rollerView(state) {
         live: ticked && own(ROLLER_LIVE, r.status) ? ROLLER_LIVE[r.status] : null };
 }
 
-/* The roller's volume acceleration, in the drop-down's item order (service
+/* The roller's volume acceleration, in its list's item order (service
  * 0.1.2: Medium is the curve picked on the car at visit 5, Low a gentler one;
  * no High). */
 const ACCEL_LEVELS = ['off', 'low', 'medium'];
 const ACCEL_DEFAULT = 2;
 
-/* The acceleration drop-down: usable whenever the roller checkbox is (its
+/* The acceleration's choices: usable whenever the roller checkbox is (its
  * choice is kept while the roller is off). A backend without the field is
  * an older one, and so is a level this app doesn't offer (an older service's
  * "high"): greyed. -> { available, selected (item index) } */
@@ -322,15 +321,15 @@ function withStatus(label, status) {
 }
 
 /* The exit position rows (docs/automations-protocol.md, easyExit.exitMode ...),
- * in the drop-downs' item order. */
+ * in their lists' item order. */
 const EXIT_MODES = ['fixed', 'automatic'];
 const MOVE_BACKS = ['little', 'medium', 'max'];
 const NO_EXIT_POSITION = 'No exit position saved';
 
 /* -> { mode: {available, selected}, save: {available, visible}, saved: {visible, text, live},
- *      allAxes: {available, checked, visible}, moveBack: {available, selected} }
- * Fixed: Save current position, its line and Save all axes usable; Automatic:
- * Auto move distance, and those three rows hidden (also while the drop-down shows
+ *      allAxes: {available, checked, visible}, moveBack: {available, selected, visible} }
+ * Fixed: Save current position, its line and Save all axes usable, Auto move
+ * distance hidden; Automatic: the other way round (also while Exit position shows
  * Automatic for want of a state). Everything greyed while that seat's row is (no backend,
  * master off, or an older backend without the passenger part) or the backend
  * has no exit position settings (older). seat: 'driver' (default) or
@@ -362,7 +361,7 @@ function exitPositionView(state, saveError, seat) {
         save: { available: on && fixed, visible: fixed },
         saved: { visible: on && fixed, text: on && fixed ? text : '', live: on && fixed ? pane : null },
         allAxes: { available: on && fixed, checked: known && s.saveAllAxes === true, visible: fixed },
-        moveBack: { available: on && !fixed, selected: known ? MOVE_BACKS.indexOf(s.moveBack) : 1 }
+        moveBack: { available: on && !fixed, selected: known ? MOVE_BACKS.indexOf(s.moveBack) : 1, visible: !fixed }
     };
 }
 

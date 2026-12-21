@@ -245,9 +245,13 @@
           ]
         },
         "33": {
-          "type": "dropDownMenu",
+          "type": "valueList",
           "name": "autoEeMode",
           "properties": {
+            "Preview": {
+              "value": 41,
+              "type": "UInt"
+            },
             "Visible": {
               "value": 1,
               "type": "UInt"
@@ -263,7 +267,7 @@
           },
           "cells": {
             "HeaderText": {
-              "value": "Exit position:",
+              "value": "Exit position",
               "type": "Text"
             },
             "SelectedItem": {
@@ -276,10 +280,18 @@
               "ItemText": {
                 "value": "Fixed",
                 "type": "Text"
+              },
+              "ItemSelectionText": {
+                "value": "Fixed",
+                "type": "Text"
               }
             },
             {
               "ItemText": {
+                "value": "Automatic",
+                "type": "Text"
+              },
+              "ItemSelectionText": {
                 "value": "Automatic",
                 "type": "Text"
               }
@@ -373,9 +385,13 @@
           ]
         },
         "37": {
-          "type": "dropDownMenu",
+          "type": "valueList",
           "name": "autoEeMoveBack",
           "properties": {
+            "Preview": {
+              "value": 44,
+              "type": "UInt"
+            },
             "Visible": {
               "value": 1,
               "type": "UInt"
@@ -391,7 +407,7 @@
           },
           "cells": {
             "HeaderText": {
-              "value": "Auto move distance:",
+              "value": "Auto move distance",
               "type": "Text"
             },
             "SelectedItem": {
@@ -404,16 +420,28 @@
               "ItemText": {
                 "value": "A little",
                 "type": "Text"
+              },
+              "ItemSelectionText": {
+                "value": "A little",
+                "type": "Text"
               }
             },
             {
               "ItemText": {
                 "value": "Medium",
                 "type": "Text"
+              },
+              "ItemSelectionText": {
+                "value": "Medium",
+                "type": "Text"
               }
             },
             {
               "ItemText": {
+                "value": "Max",
+                "type": "Text"
+              },
+              "ItemSelectionText": {
                 "value": "Max",
                 "type": "Text"
               }
@@ -582,9 +610,13 @@
           ]
         },
         "53": {
-          "type": "dropDownMenu",
+          "type": "valueList",
           "name": "autoEePassengerMode",
           "properties": {
+            "Preview": {
+              "value": 61,
+              "type": "UInt"
+            },
             "Visible": {
               "value": 1,
               "type": "UInt"
@@ -600,7 +632,7 @@
           },
           "cells": {
             "HeaderText": {
-              "value": "Exit position:",
+              "value": "Exit position",
               "type": "Text"
             },
             "SelectedItem": {
@@ -613,10 +645,18 @@
               "ItemText": {
                 "value": "Fixed",
                 "type": "Text"
+              },
+              "ItemSelectionText": {
+                "value": "Fixed",
+                "type": "Text"
               }
             },
             {
               "ItemText": {
+                "value": "Automatic",
+                "type": "Text"
+              },
+              "ItemSelectionText": {
                 "value": "Automatic",
                 "type": "Text"
               }
@@ -710,9 +750,13 @@
           ]
         },
         "57": {
-          "type": "dropDownMenu",
+          "type": "valueList",
           "name": "autoEePassengerBack",
           "properties": {
+            "Preview": {
+              "value": 64,
+              "type": "UInt"
+            },
             "Visible": {
               "value": 1,
               "type": "UInt"
@@ -728,7 +772,7 @@
           },
           "cells": {
             "HeaderText": {
-              "value": "Auto move distance:",
+              "value": "Auto move distance",
               "type": "Text"
             },
             "SelectedItem": {
@@ -741,16 +785,28 @@
               "ItemText": {
                 "value": "A little",
                 "type": "Text"
+              },
+              "ItemSelectionText": {
+                "value": "A little",
+                "type": "Text"
               }
             },
             {
               "ItemText": {
                 "value": "Medium",
                 "type": "Text"
+              },
+              "ItemSelectionText": {
+                "value": "Medium",
+                "type": "Text"
               }
             },
             {
               "ItemText": {
+                "value": "Max",
+                "type": "Text"
+              },
+              "ItemSelectionText": {
                 "value": "Max",
                 "type": "Text"
               }
@@ -919,9 +975,13 @@
           ]
         },
         "73": {
-          "type": "dropDownMenu",
+          "type": "valueList",
           "name": "autoRollerAccel",
           "properties": {
+            "Preview": {
+              "value": 75,
+              "type": "UInt"
+            },
             "Visible": {
               "value": 1,
               "type": "UInt"
@@ -937,7 +997,7 @@
           },
           "cells": {
             "HeaderText": {
-              "value": "Volume acceleration:",
+              "value": "Volume acceleration",
               "type": "Text"
             },
             "SelectedItem": {
@@ -950,16 +1010,28 @@
               "ItemText": {
                 "value": "Off",
                 "type": "Text"
+              },
+              "ItemSelectionText": {
+                "value": "Off",
+                "type": "Text"
               }
             },
             {
               "ItemText": {
                 "value": "Low",
                 "type": "Text"
+              },
+              "ItemSelectionText": {
+                "value": "Low",
+                "type": "Text"
               }
             },
             {
               "ItemText": {
+                "value": "Medium",
+                "type": "Text"
+              },
+              "ItemSelectionText": {
                 "value": "Medium",
                 "type": "Text"
               }

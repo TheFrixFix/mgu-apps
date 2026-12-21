@@ -8,7 +8,8 @@
  * order with the texts, ticks, greying and visibility the app set. A
  * half-width page also shows the focused row's pane text on the right.
  *
- *   node apps/automations/tools/render.js [--layout half|full] [--state FILE] [--out DIR] [--fonts DIR] [--png] [--tall] [--focus NAME]
+ *   node apps/automations/tools/render.js [--layout half|full] [--state FILE] [--out DIR] [--fonts DIR] [--png] [--tall]
+ *       [--focus NAME] [--open NAME,...]
  *
  * --layout the UI description to run with (tools/layout.js): half, the shipped one (default), or full
  * --state  a backend state as docs/automations-protocol.md has it ({"state":{...}} or the inner object);
@@ -18,16 +19,19 @@
  *          never commit them; without it a system sans font stands in
  * --png    also screenshots each page with headless Chrome (CHROME, or the macOS default path)
  * --tall   draws the whole list in one image instead of the screen's 720 px
- * --focus  the component name to draw focused; default the first row the controller stops on
+ * --focus  the component name to draw focused; default the first row the controller stops on; an open list's
+ *          choice is <list>#<item, from 0>
+ * --open   the value lists to draw open, by component name
  *
  * Parts: parseLayout (application.xml), capture (runs the app once; built
  * from startSession, settle and stopSession, which tools/preview.js keeps
- * running), pageModel and rowOf (rows per page), pageHeight, paneHtml and
- * pageHtml (one page as HTML; its fontUrl option maps a font file to the URL
- * the page loads it from), main, arg and pathToUrl (the CLI).
+ * running), pageModel and rowOf (rows per page), openLists (a page with value
+ * lists open), rowHeight, rowsHeight and pageHeight, rowsHtml, paneHtml,
+ * panePageHtml and pageHtml (one page as HTML; its fontUrl option maps a font
+ * file to the URL the page loads it from), main, arg and pathToUrl (the CLI).
  * Geometry and colours were measured on the head unit's own HMI in the
- * emulator (stock list pages); a full-width page is assumed to run to the
- * title line's right end.
+ * emulator (stock list pages, the value lists on its Units page); a
+ * full-width page is assumed to run to the title line's right end.
  */
 const fs = require('fs');
 const os = require('os');
@@ -149,15 +153,16 @@ async function capture(state, ui, appDesc, read) {
     }
 }
 
-/* One row as drawn: { name, kind (checkbox|header|label|button|dropdown), text, value, checked, enabled, focusable,
- * pane (its preview's text, or undefined), two (a drop-down with its value under its name) } */
+/* One row as drawn: { name, kind (checkbox|header|label|button|dropdown|valuelist, and choice from openLists), text,
+ * value, checked, enabled, focusable, pane (its preview's text, or undefined) }; a drop-down and a value list also
+ * have items (the choices' texts) and selected (the chosen one's index) */
 function rowOf(spec, comp) {
     const focusable = spec.focusable;
     const base = { name: comp.name, enabled: comp.enabled, focusable, pane: spec.pane };
     if (comp.type === 'checkBox') return Object.assign(base, { kind: 'checkbox', text: comp.rows[0].Text, checked: !!comp.rows[0].eParam_RowSelected });
-    if (comp.type === 'dropDownMenu') {
-        const item = comp.rows[comp.cells.SelectedItem];
-        return Object.assign(base, { kind: 'dropdown', text: comp.cells.HeaderText, value: item ? item.ItemText : '', two: /2Row/.test(spec.widget) });
+    if (comp.type === 'dropDownMenu' || comp.type === 'valueList') {
+        return Object.assign(base, { kind: comp.type === 'valueList' ? 'valuelist' : 'dropdown', text: comp.cells.HeaderText,
+            value: comp.value(), items: comp.rows.map((r) => r.ItemText), selected: comp.cells.SelectedItem });
     }
     if (comp.type === 'button') return Object.assign(base, { kind: 'button', text: comp.rows[0].Text });
     if (comp.type === 'label') return Object.assign(base, { kind: /Header/.test(spec.widget) ? 'header' : 'label', text: comp.rows[0].Text });
@@ -201,22 +206,69 @@ function pageModel(layout, ui, sdk, texts) {
     return pages;
 }
 
+/* The page with the value lists named in `open` opened in place: the row loses its value (open: true), and its
+ * choices follow it as rows of their own ({ kind: 'choice', name: '<list>#<item>', list, item, text, checked },
+ * greyed and with the pane text as their list's). A greyed list doesn't open. */
+function openLists(page, open) {
+    const rows = [];
+    page.rows.forEach((r) => {
+        if (r.kind !== 'valuelist' || !r.enabled || open.indexOf(r.name) < 0) {
+            rows.push(r);
+            return;
+        }
+        rows.push(Object.assign({}, r, { open: true }));
+        r.items.forEach((text, i) => rows.push({ name: `${r.name}#${i}`, enabled: r.enabled, focusable: true, pane: r.pane,
+            kind: 'choice', list: r.name, item: i, text, checked: i === r.selected }));
+    });
+    return Object.assign({}, page, { rows });
+}
+
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 const ORANGE = '#e05409';
 const ROW_H = 104;
-/* a drop-down with its value under its name (half width) */
-const ROW_H_TWO = 146;
+/* a closed value list: its value under its name */
+const ROW_H_TWO = 144;
 const LIST_TOP = 90;
+const LIST_H = 720 - LIST_TOP;
 /* the pane right of a half-width list, and its text's inset */
 const PANE_LEFT = 963;
 const PANE_INSET = 60;
+/* a page previewed in the pane: the same rows, moved right by 950 px */
+const PREVIEW_LEFT = 1060;
 
-const rowHeight = (r) => (r.two ? ROW_H_TWO : ROW_H);
+/* the scroll bar's track */
+const SBAR_TOP = 84;
+const SBAR_H = 632;
+
+const isTwo = (r) => r.kind === 'valuelist' && !r.open;
+const rowHeight = (r) => (isTwo(r) ? ROW_H_TWO : ROW_H);
+const rowsHeight = (rows) => rows.reduce((n, r) => n + rowHeight(r), 0);
 
 /* The image's height: the screen's 720 px, or with tall the whole list. */
 function pageHeight(page, tall) {
-    return tall ? Math.max(720, LIST_TOP + page.rows.reduce((n, r) => n + rowHeight(r), 0) + 20) : 720;
+    return tall ? Math.max(720, LIST_TOP + rowsHeight(page.rows) + 20) : 720;
+}
+
+/* Rows as HTML, one under the other from the top of the box they are put in, the one named focusName focused. */
+function rowsHtml(rows, focusName) {
+    let y = 0;
+    return rows.map((r) => {
+        const h = rowHeight(r);
+        const top = y;
+        y += h;
+        const cls = ['row', r.kind, isTwo(r) ? 'two' : '', r.open ? 'open' : '', r.kind === 'choice' && r.checked ? 'checked' : '', r.enabled ? '' : 'off',
+            r.name === focusName ? 'focus' : ''].filter(Boolean).join(' ');
+        let inner = `<span class="t">${esc(r.text)}</span>`;
+        if (r.kind === 'checkbox') {
+            inner = `<span class="box">${r.checked ? '<svg viewBox="0 0 48 40"><path d="M8 19 L19 30 L44 2" fill="none" stroke-width="6"/></svg>' : ''}</span>${inner}`;
+        } else if (r.kind === 'choice') {
+            inner = `<span class="radio"></span>${inner}`;
+        } else if (r.kind === 'dropdown' || r.kind === 'valuelist') {
+            inner += `${r.open ? '' : `<span class="v">${esc(r.value)}</span>`}<span class="tri"></span>`;
+        }
+        return `<div class="${cls}" style="top:${top}px;height:${h}px">${inner}</div>`;
+    }).join('\n');
 }
 
 /* The focused row's pane text as drawn: one line per line of the text, wrapped at the pane's width; the car
@@ -227,21 +279,15 @@ function paneHtml(text) {
 }
 
 /* The page an entry row opens, as its pane shows it while the row has focus (the HMI's state preview): the page's
- * rows, dimmed, none focused, cut at the screen's foot. How the car draws it (dimmed, scaled, cut) is a car check. */
+ * rows as on the page itself, a little greyer, without the list's panel, none focused, cut at the screen's foot. */
 function panePageHtml(sub) {
-    const rows = sub.rows.map((r) => {
-        const cls = ['prow', r.kind, r.two ? 'two' : '', r.enabled ? '' : 'off'].filter(Boolean).join(' ');
-        if (r.kind === 'checkbox') return `<div class="${cls}"><span class="box">${r.checked ? '✓' : ''}</span>${esc(r.text)}</div>`;
-        if (r.kind === 'dropdown') return `<div class="${cls}">${esc(r.text)}<span class="v">${esc(r.value)}</span></div>`;
-        return `<div class="${cls}">${esc(r.text)}</div>`;
-    }).join('');
-    return `<div class="pline"></div><div class="pane"><div class="ppage">${rows}</div></div>`;
+    return `<div class="pline sub"></div><div class="ppage${rowsHeight(sub.rows) > LIST_H ? ' down' : ''}">${rowsHtml(sub.rows)}</div>`;
 }
 
-/* One page as a standalone HTML document, 1920 wide and pageHeight high. With scroll (not with tall), the rows
- * sit in a .list below the title line, right of the chevron's strip, that scrolls as the car's list does; without it, the rows past the
- * screen's foot are cut off. A page with a pane shows the focused row's pane text right of the list, or for an
- * entry row the page it opens. */
+/* One page as a standalone HTML document, 1920 wide and pageHeight high. The rows sit in a .list below the title
+ * line, right of the chevron's strip; what doesn't fit fades out at the screen's foot beside a scroll bar, and with
+ * scroll (not with tall) the list scrolls. A page with a pane shows the focused row's pane text right of the list,
+ * or for an entry row the page it opens. The focus is drawn as after the controller, or with touch as after a tap. */
 function pageHtml(page, opts) {
     const o = opts || {};
     const right = page.wide ? 1910 : 957;
@@ -249,26 +295,16 @@ function pageHtml(page, opts) {
     const fontFaces = o.fonts ? [['RG', 400], ['LG', 300]].map(([n, w]) =>
         `@font-face{font-family:HMI;font-weight:${w};src:url("${esc((o.fontUrl || ((f) => pathToUrl(path.join(o.fonts, f))))(`BMWTA${n}.ttf`))}")}`).join('') : '';
     const scroll = o.scroll && !o.tall;
-    let y = scroll ? 0 : LIST_TOP;
-    const rows = page.rows.map((r) => {
-        const h = rowHeight(r);
-        const top = y;
-        y += h;
-        const cls = ['row', r.kind, r.two ? 'two' : '', r.enabled ? '' : 'off', r.name === focusName ? 'focus' : ''].filter(Boolean).join(' ');
-        let inner = '';
-        if (r.kind === 'checkbox') {
-            inner = `<span class="box">${r.checked ? '<svg viewBox="0 0 44 44"><path d="M9 22 L19 32 L37 8" fill="none" stroke="' + ORANGE + '" stroke-width="5"/></svg>' : ''}</span><span class="t cb">${esc(r.text)}</span>`;
-        } else if (r.kind === 'dropdown') {
-            inner = `<span class="t">${esc(r.text)}</span><span class="v">${esc(r.value)}</span><span class="tri"></span>`;
-        } else {
-            inner = `<span class="t">${esc(r.text)}</span>`;
-        }
-        return `<div class="${cls}" style="top:${top}px;height:${h}px;width:${right - 110}px">${inner}</div>`;
-    }).join('\n');
+    const height = pageHeight(page, o.tall);
+    const total = rowsHeight(page.rows);
+    const over = !o.tall && total > LIST_H;
     const focused = page.rows.find((r) => r.name === focusName);
     const pane = !page.pane ? '' : focused && focused.panePage ? panePageHtml(focused.panePage) : paneHtml(focused && focused.pane);
-    const height = pageHeight(page, o.tall);
-    const chevron = '<svg class="back" viewBox="0 0 24 44"><path d="M20 4 L4 22 L20 40" fill="none" stroke="#fff" stroke-width="4"/></svg>';
+    const list = `<div class="list${over ? ' down' : ''}">\n${rowsHtml(page.rows, focusName)}\n</div>` +
+        (over ? `\n<div class="sbar"><div style="height:${Math.round(SBAR_H * LIST_H / total)}px"></div></div>` : '');
+    const chevron = '<svg class="back" viewBox="0 0 24 44"><path d="M20 4 L4 22 L20 40" fill="none" stroke-width="4"/></svg>';
+    const handle = o.touch ? '<div class="tab"></div>'
+        : '<svg class="caret" viewBox="0 0 36 18"><path d="M1 17 L18 3 L35 17" fill="none" stroke="#ff6300" stroke-width="4"/></svg>';
     const home = '<svg class="home" viewBox="0 0 40 40"><path d="M3 19 L20 3 L37 19 L37 37 L25 37 L25 26 L15 26 L15 37 L3 37 Z" fill="#fff"/></svg>';
     const speaker = '<svg class="ic" style="left:1492px" viewBox="0 0 40 40"><path d="M4 14 H12 L28 4 V36 L12 26 H4 Z" fill="none" stroke="#bbb" stroke-width="2.5"/></svg>';
     const person = '<svg class="ic" style="left:1578px" viewBox="0 0 40 40"><circle cx="20" cy="12" r="8" fill="none" stroke="#bbb" stroke-width="2.5"/><path d="M4 36 C6 24 34 24 36 36 Z" fill="none" stroke="#bbb" stroke-width="2.5"/></svg>';
@@ -282,51 +318,67 @@ html,body{width:1920px;height:${height}px;background:#000;overflow:hidden;font-f
 .tline{position:absolute;left:113px;top:76px;height:5px;width:${right - 113}px;background:#fff}
 .hline{position:absolute;left:0;top:76px;height:5px;width:94px;background:#fff;clip-path:polygon(0 0,100% 0,90% 100%,0 100%)}
 .home{position:absolute;left:26px;top:22px;width:38px;height:38px}
-.back{position:absolute;left:44px;top:378px;width:22px;height:44px}
+.back{position:absolute;left:43px;top:377px;width:22px;height:44px;stroke:${o.touch ? '#fff' : '#ff6300'}}
+.tab{position:absolute;left:1347px;top:3px;width:90px;height:11px;background:linear-gradient(#000,#000) 32px 4px/26px 3px no-repeat,#fff;clip-path:polygon(0 0,100% 0,89% 100%,11% 100%)}
+.caret{position:absolute;left:1365px;top:26px;width:36px;height:18px}
 .ic{position:absolute;top:22px;width:36px;height:36px}
 .clock{position:absolute;right:36px;top:14px;font-size:46px;font-weight:400}
 .clock small{font-size:30px}
-.panel{position:absolute;left:110px;top:${LIST_TOP - 9}px;width:${right - 110}px;height:${height - LIST_TOP + 9}px;background:linear-gradient(180deg,#1a1a1c,#232325)}
-.row{position:absolute;left:110px;height:${ROW_H}px;display:flex;align-items:center}
-.row::after{content:"";position:absolute;left:10px;right:10px;bottom:0;height:4px;background:linear-gradient(180deg,#0f0f10 75%,#65656a 75%)}
-.row .t{position:absolute;left:28px;top:25px;font-size:49px;white-space:nowrap;text-shadow:0 2px 3px #000}
-.row .t.cb{left:92px}
-.row .v{position:absolute;left:30%;top:25px;font-size:49px;white-space:nowrap;text-shadow:0 2px 3px #000}
-.row .tri{position:absolute;right:30px;bottom:16px;width:0;height:0;border-left:14px solid transparent;border-bottom:14px solid #ddd}
-.row.two .t{top:16px}
-.row.two .v{left:28px;top:74px;font-size:44px;color:#a0a0a6}
-.pline{position:absolute;left:${PANE_LEFT}px;top:77px;height:3px;width:952px;background:#8a8a8e}
+.panel{position:absolute;left:108px;top:81px;width:${right - 107}px;height:${height - 81}px;border:solid #4d4d4d;border-width:0 2px;background:linear-gradient(180deg,rgba(0,0,0,.75),transparent 45px),linear-gradient(90deg,#1a1a1c,#1f1f20 35%,#222224 70%,#242426)}
+.list,.ppage{position:absolute;left:110px;top:${LIST_TOP}px;width:${right - 119}px;height:${height - LIST_TOP}px;overflow:hidden}
+.down{-webkit-mask-image:linear-gradient(180deg,#000 calc(100% - 61px),transparent)}
+.up{-webkit-mask-image:linear-gradient(180deg,transparent -4px,#000 56px)}
+.up.down{-webkit-mask-image:linear-gradient(180deg,transparent -4px,#000 56px,#000 calc(100% - 61px),transparent)}
+.sbar{position:absolute;left:${right - 8}px;top:${SBAR_TOP}px;width:5px;height:${SBAR_H}px}
+.sbar div{background:${o.touch ? '#fff' : '#d5d5dd'};clip-path:polygon(0 0,100% 0,100% calc(100% - 4px),0 100%)}
+.row{position:absolute;left:0;width:100%;font-weight:300}
+.row::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:4px;background:linear-gradient(180deg,#0f0f10 75%,transparent 75%),linear-gradient(90deg,#222224,#2d2d30 2.4%,#636367 11%,#66666a 82%,#4a4a4e 94%,#252527)}
+.row .t{position:absolute;left:28px;top:25px;font-size:52px;letter-spacing:-.1px;white-space:nowrap;text-shadow:3px 3px 4px #000}
+.row.checkbox .t{left:92px}
+.row.choice .t{left:83px}
+.row .v{position:absolute;left:30%;top:25px;font-size:52px;white-space:nowrap;text-shadow:3px 3px 4px #000}
+.row .tri{position:absolute;left:798px;bottom:20px;border:solid transparent;border-width:0 0 15px 15px;border-bottom-color:#fff}
+.row.dropdown .tri{left:auto;right:30px}
+.row.two .t,.row.open .t{top:16px}
+.row.two .v{left:28px;top:78px;font-size:45.5px;color:#a0a0a6}
+.row.open .tri{left:795px;bottom:40px;border-width:11px 11px 0;border-color:#fff transparent transparent}
+.row .radio{position:absolute;left:29px;top:37px;width:31px;height:31px;border:3px solid #cfcfd6;border-radius:50%}
+.row.checked .radio::after{content:"";position:absolute;left:0;top:0;box-sizing:border-box;width:25px;height:25px;border-radius:50%;background:#b23500;border:2px solid #d33500}
+.pline{position:absolute;left:${PANE_LEFT}px;top:78px;height:3px;width:952px;background:#a3a3a6}
+.pline.sub{left:${PREVIEW_LEFT}px;width:850px}
 .pane{position:absolute;left:${PANE_LEFT}px;top:81px;width:952px;height:${height - 81}px}
 .ptext{position:absolute;left:${PANE_INSET}px;top:34px;right:${PANE_INSET}px;font-size:40px;line-height:52px;color:#c8c8cc}
 .ptext p{margin:0}
-.ppage{position:absolute;left:0;top:0;right:0;bottom:0;overflow:hidden;opacity:.45}
-.prow{position:relative;height:84px;padding:20px 0 0 40px;font-size:40px;white-space:nowrap;overflow:hidden;border-bottom:3px solid #3a3a3e}
-.prow.two{height:118px}
-.prow.header{color:${ORANGE}}
-.prow.label{color:#a0a0a6}
-.prow.off{color:#6e6e72}
-.prow .box{display:inline-block;width:36px;height:36px;margin-right:24px;border:3px solid #ddd;color:${ORANGE};font-size:30px;line-height:30px;text-align:center;vertical-align:-4px}
-.prow .v{display:block;font-size:36px;color:#a0a0a6;margin-top:6px}
 .row.label .t{color:#a0a0a6;top:29px;font-size:44px}
-.row.header .t{color:${ORANGE}}
-.row.off .t,.row.off .v{color:#6e6e72}
+.row.header .t{color:${ORANGE};top:29px}
+.row .box{position:absolute;left:29px;top:37px;width:36px;height:36px;border:2px solid #d2d2d9}
+.row .box svg{position:absolute;left:0;top:-4px;width:48px;height:40px;stroke:#ff6300}
+.ppage{left:${PREVIEW_LEFT}px;width:838px;color:#d2d2d9}
+.ppage .row::after{height:1px;background:linear-gradient(90deg,#111,#565659 11%,#565659 82%,#111)}
+.ppage .row.two .v{color:#95959c}
+.row.focus{background:${o.touch ? 'linear-gradient(90deg,#3d1b0f,#3b1c11 35%,#351e16 70%,#2f1e19)' : 'linear-gradient(90deg,#5e220b,#5a2410 35%,#4a2417 58%,#3d251d 82%,#38241e)'}}
+.row.focus::after{left:0;right:0;top:0;bottom:0;height:auto;border:solid;border-width:4px 0;border-image:${o.touch
+        ? 'linear-gradient(90deg,#733000,#7e3400 11%,#c35100 35%,#d15700 58%,#8f3b00 82%,#733000)'
+        : 'linear-gradient(90deg,#952a00,#d04e00 17%,#f06000 35%,#d04e00 58%,#a03000 82%,#942900)'} 4;background:none}
+${o.touch ? '' : `/* the glow, stronger to the left: shadows, which add nothing to the list's scroll height */
+.row.focus{box-shadow:0 0 56px rgba(255,80,0,.06),-250px 0 56px rgba(255,80,0,.1),-500px 0 56px rgba(255,80,0,.1)}
+`}.row.focus .v{color:#ff6300}
+.row.focus.two .tri{border-bottom-color:#ff6300}
+.row.off .t,.row.off .v,.ppage .row.off .v{color:#6e6e72}
 .row.off .tri{border-bottom-color:#6e6e72}
-.row .box{position:absolute;left:30px;width:44px;height:44px;border:3px solid #ddd;border-radius:2px}
 .row.off .box{border-color:#6e6e72}
-.row .box svg{position:absolute;left:-3px;top:-3px;width:44px;height:44px}
-.row.focus{background:linear-gradient(90deg,#3d1c0f,#2e1d18);border-top:4px solid #d85a00;border-bottom:4px solid #d85a00}
-.row.focus::after{display:none}
-${scroll ? `.list{position:absolute;left:110px;top:${LIST_TOP}px;width:${right - 110}px;height:${720 - LIST_TOP}px;overflow-y:auto;overflow-x:hidden;scrollbar-width:none}
-.list .row{left:0}
+.row.off .box svg{stroke:#6e6e72}
+${scroll ? `.list{overflow-y:auto;scrollbar-width:none}
 .list::-webkit-scrollbar{display:none}
 ` : ''}</style></head><body>
 <div class="panel"></div>
+${handle}
 ${home}<div class="hline"></div>
 <div class="title">${esc(page.title)}</div><div class="tline"></div>
 ${speaker}${person}
 <div class="clock">${esc(o.clock || '6:22')}<small>pm</small></div>
 ${chevron}
-${scroll ? `<div class="list">\n${rows}\n</div>` : rows}
+${list}
 ${pane}
 </body></html>
 `;
@@ -364,7 +416,8 @@ async function main(argv) {
     }, '');
     const chrome = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
     const tall = argv.indexOf('--tall') >= 0;
-    pages.forEach((page) => {
+    const open = (arg(argv, '--open') || '').split(',');
+    pages.map((p) => openLists(p, open)).forEach((page) => {
         const html = pageHtml(page, { fonts, tall, focus: arg(argv, '--focus') });
         const base = path.join(out, `page${page.id}`);
         fs.writeFileSync(`${base}.html`, html);
@@ -379,7 +432,7 @@ async function main(argv) {
     return pages;
 }
 
-module.exports = { EXAMPLE_STATE, parseLayout, startSession, settle, stopSession, capture, pageModel, pageHtml };
+module.exports = { EXAMPLE_STATE, parseLayout, startSession, settle, stopSession, capture, pageModel, openLists, pageHtml };
 
 if (require.main === module) {
     main(process.argv.slice(2)).catch((e) => { console.error(e.stack || e); process.exit(1); });

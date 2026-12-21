@@ -3,10 +3,10 @@
 /**
  * The pages' two layouts from one UI description. The source (ui/half) is
  * half width: each page a narrow list with a pane on the right, a preview
- * per focusable row, the short labels, a drop-down's value under its
- * "Name:". fullWidth derives the full-width pages from it: the wide list
- * state, no pane or previews, the long labels (LONG_LABELS in src/view.js),
- * a drop-down's value beside its name. The package
+ * per focusable row, the short labels, a setting with choices as a value
+ * list, which opens in place. fullWidth derives the full-width pages from it:
+ * the wide list state, no pane or previews, the long labels (LONG_LABELS in
+ * src/view.js), drop-downs instead of value lists. The package
  * (package/rhmiData/uiDescriptions/ID7), which the Store installs, holds the
  * SHIPPED layout, written by --write. The app finds its layout from the
  * description it runs with.
@@ -42,7 +42,7 @@ function fullWidth(desc) {
         .replace(/widget="LT_State_Regular_ContentHidden"/g, 'widget="LT_State_Wide"')
         .replace(/\s*<layoutGroup id="\d+" name="ContentPreview">[\s\S]*?<\/layoutGroup>/g, '')
         .replace(/\s*<property id="4" value="\d+"\/>/g, '')
-        .replace(/widget="LT_DropDownMenu_2Row"/g, 'widget="LT_DropDownMenu_1Row_2Col3070"');
+        .replace(/type="valueList" widget="LT_ValueList_Regular"/g, 'type="dropDownMenu" widget="LT_DropDownMenu_1Row_2Col3070"');
     const ui = JSON.parse(JSON.stringify(desc.ui));
     Object.keys(ui.containers).forEach((cid) => {
         const comps = ui.containers[cid].components;
@@ -53,7 +53,10 @@ function fullWidth(desc) {
                 return;
             }
             if (c.properties) delete c.properties.Preview;
-            if (c.cells && c.cells.HeaderText) c.cells.HeaderText.value = c.cells.HeaderText.value.replace(/:$/, '');
+            if (c.type === 'valueList') {
+                c.type = 'dropDownMenu';
+                c.rows.forEach((r) => { delete r.ItemSelectionText; });
+            }
             (c.rows || []).forEach((r) => {
                 if (r.Text && Object.prototype.hasOwnProperty.call(LONG_LABELS, r.Text.value)) r.Text.value = LONG_LABELS[r.Text.value];
             });

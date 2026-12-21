@@ -2,7 +2,8 @@
 <!-- Automations: the main page, and under it (property 9 = the parent state) the Driver seat, Passenger seat and Steering wheel pages.
      Each page is the half-width list with a pane on the right (ContentPreview); a row's property 4 names the preview shown while it
      has focus; an entry row's names the page it opens, which the pane then shows (the HMI's state preview).
-     A drop-down has no property 4: the HMI refuses the whole description if one does. Its preview stays, named by no row.
+     A setting with choices is a value list, which opens in place; it names its preview as the other rows do (a dropDownMenu can't:
+     the HMI refuses the whole description if one has property 4).
      property 2 = visible, property 3 = focus (0 skipped, 3 stops). tools/layout.js derives the full-width pages from this. -->
 <application>
     <container id="1" type="state" widget="LT_State_Regular_ContentHidden">
@@ -60,9 +61,10 @@
                 <property id="3" value="3"/>
                 <property id="4" value="40"/>
             </component>
-            <component id="33" type="dropDownMenu" widget="LT_DropDownMenu_2Row">
+            <component id="33" type="valueList" widget="LT_ValueList_Regular">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
+                <property id="4" value="41"/>
             </component>
             <component id="34" type="button" widget="LT_Button_1Row">
                 <property id="2" value="1"/>
@@ -78,9 +80,10 @@
                 <property id="3" value="3"/>
                 <property id="4" value="43"/>
             </component>
-            <component id="37" type="dropDownMenu" widget="LT_DropDownMenu_2Row">
+            <component id="37" type="valueList" widget="LT_ValueList_Regular">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
+                <property id="4" value="44"/>
             </component>
             <component id="38" type="checkBox" widget="LT_CheckBox_1Row">
                 <property id="2" value="1"/>
@@ -121,9 +124,10 @@
                 <property id="3" value="3"/>
                 <property id="4" value="60"/>
             </component>
-            <component id="53" type="dropDownMenu" widget="LT_DropDownMenu_2Row">
+            <component id="53" type="valueList" widget="LT_ValueList_Regular">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
+                <property id="4" value="61"/>
             </component>
             <component id="54" type="button" widget="LT_Button_1Row">
                 <property id="2" value="1"/>
@@ -139,9 +143,10 @@
                 <property id="3" value="3"/>
                 <property id="4" value="63"/>
             </component>
-            <component id="57" type="dropDownMenu" widget="LT_DropDownMenu_2Row">
+            <component id="57" type="valueList" widget="LT_ValueList_Regular">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
+                <property id="4" value="64"/>
             </component>
             <component id="58" type="checkBox" widget="LT_CheckBox_1Row">
                 <property id="2" value="1"/>
@@ -182,9 +187,10 @@
                 <property id="3" value="3"/>
                 <property id="4" value="74"/>
             </component>
-            <component id="73" type="dropDownMenu" widget="LT_DropDownMenu_2Row">
+            <component id="73" type="valueList" widget="LT_ValueList_Regular">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
+                <property id="4" value="75"/>
             </component>
             <component id="76" type="checkBox" widget="LT_CheckBox_1Row">
                 <property id="2" value="1"/>
