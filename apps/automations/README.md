@@ -8,7 +8,7 @@ It shows native BMW menus and does no work itself; the [Automations service](../
 - **Automations on:** the master switch, which stops every automation at once without uninstalling anything.
 - **Driver seat** and **Passenger seat** (a page each), with **Easy exit**: the driver's seat moves back when the car is switched off, or when the driver unbuckles and opens the door in P, and returns when the driver is back; the passenger's seat can do the same, following the passenger's belt.
   Each seat has its own settings: its exit position (Fixed or Automatic), "Not with rear passengers" to keep it where it is when someone sits behind it, and "Return even if moved".
-- **Steering wheel** (its own page): let the roller act as the volume knob, with a volume acceleration (Off, Low, Medium) and one or two volume steps per click.
+- **Steering wheel** (its own page): let the roller act as the volume knob, with a volume acceleration (Off, Low, Medium) and one or two volume steps per click, and its press mute and unmute.
 
 The Store installs it as **Automations** (`luca_automations`) and builds it on the head unit.
 
@@ -17,7 +17,7 @@ The Store installs it as **Automations** (`luca_automations`) and builds it on t
 **Test:** `node scripts/test-all.js --only app` from the repo root (the bench test, on Node 8.16.2 in Docker).
 
 ```sh
-node tools/build.js                                  # dist/luca_automations@0.4.4.src.tgz
+node tools/build.js                                  # dist/luca_automations@0.4.5.src.tgz
 node tools/build.js --sdk <donor.tgz>                # also the OAP tgz (donor from the unit)
 node tools/build.js --layout full                    # the full-width pages instead of the half-width ones
 node tools/layout.js --write                         # after a change to ui/half/: the shipped description in package/
@@ -48,3 +48,4 @@ On the car 0.4.1 didn't open: the HMI refused its half-width page description wh
 0.4.3: the half-width pages with the help pane again, now without a help text on the drop-downs, which is what the HMI had refused in 0.4.1; the pane is blank while a drop-down has focus.
 The same page description opened on the car in a test build, all four pages (2026-12-20); `tools/build.js --layout full` still builds the full-width pages.
 0.4.4: "Double volume steps" on the Steering wheel page: two volume steps per roller click (greyed with a service before 0.4.5; the app still needs only 0.3.0), not yet seen on the car.
+0.4.5: "Roller press mutes" on the Steering wheel page: a short press of the roller mutes and unmutes like the volume knob's (needs service 0.4.7, and the roller hook 0.2.0 for the press), not yet seen on the car.

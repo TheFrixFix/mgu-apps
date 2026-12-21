@@ -11,7 +11,7 @@ Each is a half-width list with a help pane on the right, like the car's own sett
   Under it, one row per page: "Driver seat", "Passenger seat", "Steering wheel".
 - **Driver seat** and **Passenger seat**, under an *Easy exit* header (0.2.0 with service 0.2.0; the passenger seat 0.3.0 with service 0.3.0): the driver's seat moves back when the car is switched off, or when the driver unbuckles and opens the door in P (service 0.4.4), and returns when the driver is back, and the passenger seat (off by default) moves back when the passenger unbuckles while standing and returns on a new buckle with the passenger door shut.
   Each page has that seat's "Easy exit" on/off row with its status in the row, its exit position (Fixed or Automatic), "Not with rear passengers" and "Return even if moved"; nothing is shared between the two pages (each seat's own rear block and return-if-moved need service 0.4.0).
-- **Steering wheel**, under a *Roller remap* header: "Roller for volume" turns the roller-to-volume remap on or off; "Volume acceleration" is a drop-down, Off / Low / Medium (default): how much a fast roller spin multiplies the volume steps (a slow click is always one step); "Double volume steps" (off by default) makes every click two steps, with less acceleration on top.
+- **Steering wheel**, under a *Roller remap* header: "Roller for volume" turns the roller-to-volume remap on or off; "Volume acceleration" is a drop-down, Off / Low / Medium (default): how much a fast roller spin multiplies the volume steps (a slow click is always one step); "Double volume steps" (off by default) makes every click two steps, with less acceleration on top; "Roller press mutes" (off by default) makes a short press of the roller mute and unmute like the volume knob's.
   Medium is the level picked on the car at visit 5 (then called Low); Low is gentler.
   There is no High (0.1.6, with service 0.1.2).
 
@@ -218,6 +218,15 @@ The HMI moves the choice itself; the next state push writes the backend's level 
 
 "Double volume steps" (a checkbox, the same label at both widths) shows and sets `rollerRemap.doubleSteps` (`{"cmd":"set","id":n,"feature":"rollerRemap","doubleSteps":<the opposite>}`).
 It is usable whenever the roller checkbox is, also while the roller is off, and greyed and unticked with a backend without the field (older); with the master off it is greyed and keeps its tick.
+
+"Roller press mutes" (a checkbox, the same label at both widths) shows and sets `rollerRemap.pressMutes` (`{"cmd":"set","id":n,"feature":"rollerRemap","pressMutes":<the opposite>}`):
+
+| Backend | Checkbox | Full width: after "Roller press mutes · " | Half width: after "·" | Half width: pane's live text |
+|---|---|---|---|---|
+| no connection / no state, or a backend without the field (older) | greyed, unticked | (nothing) | (nothing) | none |
+| master off, or the roller off (the mute works only with it) | greyed, showing the kept setting | (nothing) | (nothing) | none |
+| roller on | usable, the backend's value | (nothing) | (nothing) | none |
+| roller on, ticked, `pressSupported` false | ticked | "Needs a head-unit restart" | "Restart" | ! "Update "Automations: roller hook" in the Store, then restart the head unit." |
 
 A press sends `{"cmd":"set","id":n,"feature":"master"|"rollerRemap"|"easyExit","enabled":<opposite of the backend's enabled>}`; a press on a greyed row sends nothing.
 A refused set (`"master off"`) is logged.

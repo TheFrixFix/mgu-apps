@@ -4,13 +4,13 @@
     { "id": "luca_automations", "kind": "app", "path": "apps/automations", "build": "unit",
       "title": "Automations",
       "description": "Native iDrive menus for my own automations: a master switch, the steering-wheel roller as the volume knob with volume acceleration (Off, Low, Medium), and easy exit (the driver's seat moves back when the car is switched off and returns when the driver is back; optionally the front passenger's seat too, by the passenger's belt).",
-      "requires": { "automations": "0.3.0" }, "uninstallable": true, "mguHmi": ["ID7"] },
+      "requires": { "automations": "0.4.7" }, "uninstallable": true, "mguHmi": ["ID7"] },
     { "id": "automations", "kind": "tool", "path": "tools/automations" }
   ],
   "tools": [
-    { "id": "automations-roller-hook", "path": "native/automations/prebuilt", "version": "0.1.0",
+    { "id": "automations-roller-hook", "path": "native/automations/prebuilt", "version": "0.2.0",
       "title": "Automations: roller hook",
-      "description": "Loads into the iDrive 7 HMI (HmiMain3D) at the next head-unit start and hands the steering-wheel roller's turns to the Automations service; with the service stopped it passes them on unchanged. Left out after 2 starts in a row in which the HMI did not stay up with it.",
+      "description": "Loads into the iDrive 7 HMI (HmiMain3D) at the next head-unit start and hands the steering-wheel roller's turns, and its presses while they mute, to the Automations service; with the service stopped it passes them on unchanged. Left out after 2 starts in a row in which the HMI did not stay up with it.",
       "mguHmi": ["ID7"], "requires": { "automations": "0.1.0" }, "optional": true, "uninstallable": true,
       "preload": { "library": "libroller-remap-hook.so", "unit": "hmi.service", "process": "HmiMain3D",
         "strikes": 2, "checkAfterSeconds": 120, "healthySeconds": 60 } }

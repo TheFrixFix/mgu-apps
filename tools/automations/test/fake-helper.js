@@ -9,7 +9,8 @@
 //   stubborn  available, ignores SIGTERM
 // Appends "start <pid>" / "term <pid>" / "args <pid> <args>" / "cmd <pid> <line>" to $FAKE_HELPER_LOG.
 // Like the real one: "acceleration LEVEL" at start (--accel, default off) and after each "accel LEVEL" on stdin
-// (read only with --control-stdin), and "double steps on|off" likewise (--double, "double on|off").
+// (read only with --control-stdin), and "double steps on|off" likewise (--double, "double on|off"), and "press mutes on|off"
+// (--mute, "mute on|off").
 'use strict';
 const fs = require('fs');
 const mode = (function () { try { return fs.readFileSync(process.env.FAKE_HELPER_MODE_FILE, 'utf8').trim(); } catch (e) { return 'ok'; } })();
@@ -22,6 +23,7 @@ if (logf) fs.appendFileSync(logf, 'args ' + process.pid + ' ' + argv.join(' ') +
 const ai = argv.indexOf('--accel');
 err('acceleration ' + (ai >= 0 ? argv[ai + 1] : 'off'));
 err('double steps ' + (argv.indexOf('--double') >= 0 ? 'on' : 'off'));
+err('press mutes ' + (argv.indexOf('--mute') >= 0 ? 'on' : 'off'));
 if (argv.indexOf('--control-stdin') >= 0 && mode !== 'crash') {  // crash: nothing may keep it alive
   let buf = '';
   process.stdin.setEncoding('utf8');
@@ -34,8 +36,10 @@ if (argv.indexOf('--control-stdin') >= 0 && mode !== 'crash') {  // crash: nothi
       if (logf) fs.appendFileSync(logf, 'cmd ' + process.pid + ' ' + line + '\n');
       const m = /^accel (off|low|medium)$/.exec(line);
       const dbl = /^double (on|off)$/.exec(line);
+      const mute = /^mute (on|off)$/.exec(line);
       if (m) err('acceleration ' + m[1]);
       else if (dbl) err('double steps ' + dbl[1]);
+      else if (mute) err('press mutes ' + mute[1]);
       else err('ignored command: ' + line);
     }
   });

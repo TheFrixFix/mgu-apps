@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Automations backend: the rollerRemap feature module (the interface: lib/backend.js). The steering-wheel roller
 // steps the volume like the center-console knob, through roller-remap-helper (native/automations/), with the
-// acceleration level and the steps per click the user picked (passed as --accel and --double at start, changed live
-// over the helper's stdin).
+// acceleration level and the steps per click the user picked, and with pressMutes on its press mutes (passed as
+// --accel, --double and --mute at start, changed live over the helper's stdin).
 // Node 8 compatible.
 'use strict';
 
@@ -38,15 +38,19 @@ function loadSettings(raw, fileVersion) {
   if (LEVELS.indexOf(r.acceleration) < 0) r.acceleration = DEFAULT_ACCELERATION;
   // two volume steps per click: only a real true is on
   r.doubleSteps = r.doubleSteps === true;
+  // the press as a mute: likewise
+  r.pressMutes = r.pressMutes === true;
   return r;
 }
 
 function parseSet(msg) {
-  const why = settingsLib.notOneOf(msg, 'acceleration', LEVELS) || settingsLib.notBoolean(msg, 'doubleSteps');
+  const why = settingsLib.notOneOf(msg, 'acceleration', LEVELS) || settingsLib.notBoolean(msg, 'doubleSteps') ||
+    settingsLib.notBoolean(msg, 'pressMutes');
   if (why) return { error: why };
   const patch = {};
   if (msg.acceleration !== undefined) patch.acceleration = msg.acceleration;
   if (msg.doubleSteps !== undefined) patch.doubleSteps = msg.doubleSteps;
+  if (msg.pressMutes !== undefined) patch.pressMutes = msg.pressMutes;
   return { patch: patch };
 }
 
@@ -54,10 +58,12 @@ function parseSet(msg) {
 function createRollerRemap(opts) {
   const f = new EventEmitter();
   let accel = DEFAULT_ACCELERATION;   // the level the next start gets
-  let doubleSteps = false;            // ... and its steps per click
+  let doubleSteps = false;            // ... its steps per click
+  let pressMutes = false;             // ... and whether the press mutes
   // each start gets the current settings; a change while it runs goes over its stdin (apply)
   const helper = new HelperRunner({ cmd: opts.helper,
-    args: () => ['--accel', accel, '--control-stdin'].concat(doubleSteps ? ['--double'] : []), env: opts.env,
+    args: () => ['--accel', accel, '--control-stdin'].concat(doubleSteps ? ['--double'] : [],
+      pressMutes ? ['--mute'] : []), env: opts.env,
     log: opts.log, timing: opts.timing });
   helper.on('change', () => f.emit('change'));
 
@@ -75,13 +81,16 @@ function createRollerRemap(opts) {
   f.state = (section) => {
     const s = status(section);
     return { enabled: section.enabled, status: s.status, detail: s.detail, acceleration: section.acceleration,
-      accelerationApplied: helper.acceleration, doubleSteps: section.doubleSteps };
+      accelerationApplied: helper.acceleration, doubleSteps: section.doubleSteps, pressMutes: section.pressMutes,
+      pressSupported: opts.hook.pressSupported };
   };
   f.apply = (section, prev) => {
     accel = section.acceleration;
     doubleSteps = section.doubleSteps;
+    pressMutes = section.pressMutes;
     if (prev && prev.acceleration !== section.acceleration) helper.send('accel ' + section.acceleration);
     if (prev && prev.doubleSteps !== section.doubleSteps) helper.send('double ' + (section.doubleSteps ? 'on' : 'off'));
+    if (prev && prev.pressMutes !== section.pressMutes) helper.send('mute ' + (section.pressMutes ? 'on' : 'off'));
     if (section.enabled) helper.start();
     else helper.stop();
   };

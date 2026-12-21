@@ -40,7 +40,8 @@ const HELP = {
         'Needs a head-unit restart: hold the volume knob for 30 s after enabling.',
     accel: '• Off: the same step for every click.\n• Low, Medium: fast turns take bigger steps.',
     double: '• On: two volume steps per click, about a short press of the volume buttons. Fast turns speed up less.\n' +
-        '• Off: one step per click.'
+        '• Off: one step per click.',
+    press: 'Remap a press of the roller to mute/unmute audio. Same as pressing the volume knob. Roller will no longer select in the instrument cluster\'s lists.'
 };
 /* The live texts above the help, "! " where they are bad. */
 const NO_SERVICE_PANE = '! The Automations service isn\'t running. Install it from the Store, then restart.';
@@ -160,8 +161,9 @@ function staticChecks() {
         'autoHeadRoller LT_Label_Header_1Row 1/0 Roller remap',
         `autoRoller LT_CheckBox_1Row 1/3 ${HALF ? 'Roller for volume' : 'Roller controls volume'} unticked`,
         `autoRollerAccel ${ddWidget} 1/3 Volume acceleration${colon}: Off/Low/Medium`,
-        'autoRollerDouble LT_CheckBox_1Row 1/3 Double volume steps unticked'
-    ], 'the Steering wheel page: the Roller remap header, the roller, its acceleration (items in ACCEL_LEVELS order, no High) and its double steps');
+        'autoRollerDouble LT_CheckBox_1Row 1/3 Double volume steps unticked',
+        'autoRollerPress LT_CheckBox_1Row 1/3 Roller press mutes unticked'
+    ], 'the Steering wheel page: the Roller remap header, the roller, its acceleration (items in ACCEL_LEVELS order, no High), its double steps and its press');
     const stateWidget = HALF ? 'LT_State_Regular_ContentHidden' : 'LT_State_Wide';
     assert(new RegExp(`<container id="1" type="state" widget="${stateWidget}">`).test(XML), `the main page is ${stateWidget}`);
     ['ST_OnlineApps_AutomationsDriver', 'ST_OnlineApps_AutomationsPassenger', 'ST_OnlineApps_AutomationsWheel'].forEach((name) => {
@@ -515,7 +517,7 @@ async function main() {
         const unshown = [['autoRollerAccel', HELP.accel], ['autoEeMode', HELP.mode], ['autoEeMoveBack', HELP.moveBack],
             ['autoEePassengerMode', HELP.mode], ['autoEePassengerBack', HELP.moveBack]];
         unshown.forEach(([n, help]) => assert.strictEqual(paneText(n), help, `${n}'s preview, written though no row names it`));
-        const fixed = [['autoRollerDouble', HELP.double], ['autoEeAllAxes', HELP.allAxes], ['autoEeRearBlock', HELP.rearBlock], ['autoEeReturnIfMoved', HELP.retDriver],
+        const fixed = [['autoRollerDouble', HELP.double], ['autoRollerPress', HELP.press], ['autoEeAllAxes', HELP.allAxes], ['autoEeRearBlock', HELP.rearBlock], ['autoEeReturnIfMoved', HELP.retDriver],
             ['autoEePassengerAllAxes', HELP.allAxes], ['autoEePassengerRearBlock', HELP.rearBlock], ['autoEePassengerReturnIfMoved', HELP.retPassenger], ['autoEeSave', HELP.save],
             ['autoEePassengerSave', HELP.save]];
         fixed.forEach(([n, help]) => assert.strictEqual(paneText(n), help, `${n}'s pane`));
@@ -638,6 +640,36 @@ async function main() {
     await until('roller on again', () => roller.checked());
     ok(`"Double volume steps": greyed with an older service; a press sends ${JSON.stringify(dset)}, the state ticks it; kept while the roller is off`);
 
+    // 7d. roller press mutes checkbox
+    const press = sdk.byName.autoRollerPress;
+    const pressSets = () => be2.received.filter((l) => /"pressMutes"/.test(l)).map((l) => JSON.parse(l));
+    const pressSays = (full, half, live) => press.text() === `Roller press mutes${(HALF ? half : full) ? ` · ${HALF ? half : full}` : ''}` &&
+        (!HALF || paneText('autoRollerPress') === pane(live, HELP.press));
+    assert.deepStrictEqual([press.enabled, press.checked()], [false, false], 'a backend without pressMutes (older): greyed, unticked');
+    be2.push({ pressMutes: false, pressSupported: false });
+    await until('press mutes usable', () => press.enabled && !press.checked());
+    assert(pressSays('', '', null), 'unticked: no status, whatever hook is loaded');
+    press.press();
+    await until('press mutes set', () => pressSets().length === 1);
+    const muteSet = pressSets()[0];
+    assert.deepStrictEqual([muteSet.cmd, muteSet.feature, muteSet.pressMutes, muteSet.enabled], ['set', 'rollerRemap', true, undefined]);
+    await until('ticked, the old hook still loaded', () => press.checked() && pressSays('Needs a head-unit restart', 'Restart',
+        '! Update "Automations: roller hook" in the Store, then restart the head unit.'));
+    assert(rollerSays('', 'On', null), 'the volume has no such status: it works');
+    be2.push({ pressSupported: true });
+    await until('the new hook loaded', () => pressSays('', '', null) && press.checked());
+    ok(`"Roller press mutes": greyed with an older service; a press sends ${JSON.stringify(muteSet)}; ticked with an old hook it needs a restart, the volume doesn't`);
+    be2.push({ enabled: false, status: 'off', pressSupported: false });
+    await until('roller off: greyed', () => !press.enabled);
+    assert(press.checked() && pressSays('', '', null), 'its tick kept, no status');
+    await pastDedupe();
+    press.press();
+    await until('the tick written back', () => press.checked());
+    assert.strictEqual(pressSets().length, 1, 'nothing sent while greyed');
+    be2.push({ enabled: true, status: 'active', pressSupported: true });
+    await until('usable again', () => press.enabled && press.checked());
+    ok('roller off: "Roller press mutes" is greyed and keeps its tick; a press sends nothing');
+
     // 8. master switch
     const master = sdk.byName.autoMaster;
     be2.push({ enabled: true, status: 'active' }, { enabled: true, hookLoaded: true, restartNeeded: false });
@@ -671,6 +703,7 @@ async function main() {
     await until('the tick written back', () => dbl.checked());
     assert.strictEqual(doubleSets().length, 1, 'no double steps set while master off');
     ok('master off: "Double volume steps" is greyed and keeps its tick; a press sends nothing');
+    assert.deepStrictEqual([press.enabled, press.checked()], [false, true], 'master off: the press greyed, its tick kept');
     be2.push({ status: 'master-off' }, { enabled: false, hookLoaded: false, restartNeeded: false });
     await until('fully off', () => masterSays('', null) && !roller.enabled && rollerSays('Automations are off', 'Off', MASTER_OFF_PANE));
     ok('master off after restart (hook not loaded): no restart text');
@@ -1035,7 +1068,7 @@ async function renderChecks() {
     const layout = render.parseLayout(XML);
     /* each page's components; at half width with one preview per focusable row but the entry rows */
     assert.deepStrictEqual(layout.map((p) => [p.id, p.parent, p.components.length]),
-        HALF ? [['1', null, 7], ['2', '1', 17], ['3', '1', 17], ['4', '1', 8]] : [['1', null, 6], ['2', '1', 10], ['3', '1', 10], ['4', '1', 5]]);
+        HALF ? [['1', null, 7], ['2', '1', 17], ['3', '1', 17], ['4', '1', 10]] : [['1', null, 6], ['2', '1', 10], ['3', '1', 10], ['4', '1', 6]]);
     const pages = await render.capture(render.EXAMPLE_STATE, UI, APPDESC, (sdk) => render.pageModel(layout, UI, sdk, texts));
     const show = (r) => [r.kind, r.text, r.value, r.checked, r.enabled].filter((v) => v !== undefined).join(' ');
     assert.deepStrictEqual(pages.map((p) => [p.title, p.wide, p.pane]), [['Automations', !HALF, HALF], ['Driver seat', !HALF, HALF],
@@ -1071,7 +1104,8 @@ async function renderChecks() {
         'header Roller remap true',
         `checkbox ${L('Roller for volume · On', 'Roller controls volume')} true true`,
         `dropdown Volume acceleration${dd} Medium true`,
-        'checkbox Double volume steps false true'
+        'checkbox Double volume steps false true',
+        'checkbox Roller press mutes false true'
     ]);
     const panes = pages.map((p) => p.rows.filter((r) => r.focusable).map((r) => r.pane));
     if (HALF) {
