@@ -30,7 +30,7 @@ const SOURCE_REL = 'ui/half';
 const UI_REL = 'package/rhmiData/uiDescriptions/ID7';
 const LAYOUTS = ['half', 'full'];
 /* The layout the package holds, and so the one the Store installs. */
-const SHIPPED = 'full';
+const SHIPPED = 'half';
 
 const FULL_COMMENT = '<!-- Automations: the main page, and under it (property 9 = the parent state) the Driver seat, Passenger seat and ' +
     'Steering wheel pages,\n     full width (made by tools/layout.js). property 2 = visible, property 3 = focus (0 skipped, 3 stops). -->';

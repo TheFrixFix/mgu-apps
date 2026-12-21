@@ -8,8 +8,8 @@
  *
  *   node tools/build.js [--layout half|full] [--sdk <donor .tgz|.js>]     (or MGU_SDK_DONOR)
  *
- * --layout the pages' layout (tools/layout.js): full, the shipped description (default), or half, the
- *          source it is derived from; the app finds its layout from the description it is built with
+ * --layout the pages' layout (tools/layout.js): half, the shipped description (default), or full, the
+ *          full-width pages derived from it; the app finds its layout from the description it is built with
  *
  * With a donor (a browserify bundle carrying oap-sdk, from the unit) it also
  * builds the OAP tgz luca_automations@<version>.tgz as the unit would.

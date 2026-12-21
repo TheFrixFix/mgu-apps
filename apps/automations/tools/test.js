@@ -3,10 +3,9 @@
 /**
  * Runs the app's modules against the fake SDK (built from a layout's
  * uiDescription.json) and a fake backend socket, once per layout: the
- * half-width source (ui/half), then (in a second process, --layout full)
- * the full-width one tools/layout.js derives from it, which the package
- * ships. Run on the car's
- * Node 8.16.2 from the repo root:
+ * half-width source (ui/half), which the package ships, then (in a second
+ * process, --layout full) the full-width one tools/layout.js derives from
+ * it. Run on the car's Node 8.16.2 from the repo root:
  *
  *   node scripts/test-all.js --only app
  */
@@ -196,8 +195,9 @@ function staticChecks() {
 }
 
 /* Half width: each focusable row names its own one-text preview (property 4, "<row>Pane") in its page's pane, but
- * the main page's entry rows, which name the page they open (the HMI's state preview: a child of the row's page);
- * headers and hidden lines name none. Full width: no pane and no preview anywhere. */
+ * the main page's entry rows, which name the page they open (the HMI's state preview: a child of the row's page),
+ * and the drop-downs, whose previews no row names (the HMI refuses one that does). Headers and hidden lines name none.
+ * Full width: no pane and no preview anywhere. */
 const ENTRY_PAGES = { autoDriverSeat: 'ST_OnlineApps_AutomationsDriver', autoPassengerSeat: 'ST_OnlineApps_AutomationsPassenger',
     autoWheel: 'ST_OnlineApps_AutomationsWheel' };
 function paneChecks() {
@@ -215,12 +215,14 @@ function paneChecks() {
     assert.strictEqual(groups.length, 4, 'a pane on each of the four pages');
     let rows = 0;
     let entries = 0;
+    let dropDowns = 0;
     Object.keys(UI.containers).forEach((k) => {
         const comps = UI.containers[k].components;
         const body = new RegExp(`<container id="${k}" [^>]*>([\\s\\S]*?)</container>`).exec(XML)[1];
         const paneIds = (/<layoutGroup id="\d+" name="ContentPreview">([\s\S]*?)<\/layoutGroup>/.exec(body)[1]
             .match(/<component id="\d+" type="preview" widget="LT_PreviewTable_1Text"\/>/g) || []).map((s) => s.match(/\d+/)[0]);
         const named = [];
+        const unnamed = [];
         Object.keys(comps).forEach((id) => {
             const c = comps[id];
             const focus = c.properties && c.properties.Focusable && c.properties.Focusable.value;
@@ -241,6 +243,16 @@ function paneChecks() {
                 entries++;
                 return;
             }
+            if (c.type === 'dropDownMenu') {
+                assert(!prev, `${c.name}: a drop-down names no preview (the HMI refuses it)`);
+                assert(!new RegExp(`<component id="${id}" [^>]*>(?:(?!</component>)[\\s\\S])*<property id="4"`).test(body),
+                    `${c.name}: no property 4 in the layout either`);
+                const own = Object.keys(comps).filter((i) => comps[i].name === `${c.name}Pane`);
+                assert.strictEqual(own.length, 1, `${c.name}: its preview is there, named by no row`);
+                unnamed.push(own[0]);
+                dropDowns++;
+                return;
+            }
             const p = comps[String(prev)];
             assert(p && p.type === 'preview' && p.name === `${c.name}Pane`, `${c.name}: names its own preview ${c.name}Pane in its page`);
             assert(new RegExp(`<component id="${id}" [^>]*>(?:(?!</component>)[\\s\\S])*<property id="4" value="${prev}"\\/>`).test(body),
@@ -249,12 +261,13 @@ function paneChecks() {
             named.push(String(prev));
             rows++;
         });
-        assert.deepStrictEqual(named.slice().sort(), paneIds.slice().sort(), `${UI.containers[k].name}: one preview per focusable row, all in its pane`);
+        assert.deepStrictEqual(named.concat(unnamed).sort(), paneIds.slice().sort(), `${UI.containers[k].name}: one preview per focusable row, all in its pane`);
     });
     assert.strictEqual(entries, 3, 'the three entry rows');
-    ok(`half width: each page is LT_State_Regular_ContentHidden with a pane; each of the ${rows} focusable rows names its own ` +
+    assert.strictEqual(dropDowns, 5, 'the five drop-downs');
+    ok(`half width: each page is LT_State_Regular_ContentHidden with a pane; each of ${rows} focusable rows names its own ` +
         'one-text preview (property 4), and each entry row the page it opens (a child of the main page) and no preview of its own; ' +
-        'headers and hidden lines name none');
+        'the drop-downs, headers and hidden lines name none');
 }
 
 /* OnlineApp.start() (oap-sdk 4.20.2, the unit's donor) builds these proxies
@@ -496,14 +509,15 @@ async function main() {
         : 'no backend: "Automations on" greyed with "Automations service not running" under it; both seat pages\' rows greyed, ' +
         'each "Easy exit · Automations service not running"');
     if (HALF) {
-        const fixed = [['autoRollerAccel', HELP.accel], ['autoEeMode', HELP.mode], ['autoEeAllAxes', HELP.allAxes],
-            ['autoEeMoveBack', HELP.moveBack], ['autoEeRearBlock', HELP.rearBlock], ['autoEeReturnIfMoved', HELP.retDriver],
-            ['autoEePassengerMode', HELP.mode], ['autoEePassengerAllAxes', HELP.allAxes], ['autoEePassengerBack', HELP.moveBack],
-            ['autoEePassengerRearBlock', HELP.rearBlock], ['autoEePassengerReturnIfMoved', HELP.retPassenger], ['autoEeSave', HELP.save],
+        const unshown = [['autoRollerAccel', HELP.accel], ['autoEeMode', HELP.mode], ['autoEeMoveBack', HELP.moveBack],
+            ['autoEePassengerMode', HELP.mode], ['autoEePassengerBack', HELP.moveBack]];
+        unshown.forEach(([n, help]) => assert.strictEqual(paneText(n), help, `${n}'s preview, written though no row names it`));
+        const fixed = [['autoEeAllAxes', HELP.allAxes], ['autoEeRearBlock', HELP.rearBlock], ['autoEeReturnIfMoved', HELP.retDriver],
+            ['autoEePassengerAllAxes', HELP.allAxes], ['autoEePassengerRearBlock', HELP.rearBlock], ['autoEePassengerReturnIfMoved', HELP.retPassenger], ['autoEeSave', HELP.save],
             ['autoEePassengerSave', HELP.save]];
         fixed.forEach(([n, help]) => assert.strictEqual(paneText(n), help, `${n}'s pane`));
         Object.keys(ENTRY_PAGES).forEach((n) => assert(!sdk.byName[`${n}Pane`], `${n}: no text pane (it shows its page)`));
-        ok('half width: the drop-downs, checkboxes and save buttons show their help in their pane, the entry rows have none; ' +
+        ok('half width: the checkboxes and save buttons show their help in their pane, the entry rows have none; ' +
             'the passenger\'s "Return even if moved" its own');
     }
 
@@ -1033,8 +1047,8 @@ async function renderChecks() {
     ]);
     const panes = pages.map((p) => p.rows.filter((r) => r.focusable).map((r) => r.pane));
     if (HALF) {
-        assert.deepStrictEqual(panes[1], [LIVE.readyDriver, HELP.mode, pane('Saved: fore-aft and height.', HELP.save), HELP.allAxes,
-            HELP.moveBack, HELP.rearBlock, HELP.retDriver], 'the driver page\'s panes');
+        assert.deepStrictEqual(panes[1], [LIVE.readyDriver, undefined, pane('Saved: fore-aft and height.', HELP.save), HELP.allAxes,
+            undefined, HELP.rearBlock, HELP.retDriver], 'the driver page\'s panes, none for its two drop-downs');
         assert.deepStrictEqual(panes[2][0], LIVE.untick, 'the passenger\'s unticked "Easy exit"');
         assert.deepStrictEqual(pages[0].rows.slice(1).map((r) => [r.pane, r.panePage.title, r.panePage.rows]),
             [1, 2, 3].map((i) => [undefined, pages[i].title, pages[i].rows]), 'each entry row\'s pane is the page it opens, as drawn');
@@ -1058,8 +1072,8 @@ async function renderChecks() {
         assert(html.indexOf('<div class="pane"><div class="ptext"><p>Remaps the roller on the right side of the steering wheel to change the volume instead of scrolling lists.</p>' +
             '<p>Needs a head-unit restart: hold the volume knob for 30 s after enabling.</p></div></div>') > 0, 'the pane shows the focused row\'s text, a paragraph a line');
         const accelHtml = render.pageHtml(pages[3], { focus: 'autoRollerAccel' });
-        assert(accelHtml.indexOf('<p>• Off: one step per click.</p>') > 0 && /class="row dropdown two focus" style="top:298px;height:146px/.test(accelHtml),
-            'another focus, another pane text; a drop-down is two rows high');
+        assert(accelHtml.indexOf('<div class="pane"><div class="ptext"><p></p></div></div>') > 0 && /class="row dropdown two focus" style="top:298px;height:146px/.test(accelHtml),
+            'focus on a drop-down: an empty pane, as on the car; it is two rows high');
     } else {
         assert(html.indexOf('class="pane"') < 0, 'full width: no pane drawn');
     }
@@ -1159,7 +1173,7 @@ async function previewChecks() {
 
         v = await post('/patch', { feature: 'easyExit', patch: { status: 'blocked', detail: 'rear passenger' } });
         assert.strictEqual(row(v, 'autoEeOn').text, HALF ? 'Easy exit · Blocked' : 'Easy exit · Blocked: rear passenger', 'a backend change shows on the open page');
-        assert.strictEqual(row(v, 'autoEeMode').pane, HALF ? HELP.mode : undefined, 'a drop-down\'s pane text, for its list');
+        assert.strictEqual(row(v, 'autoEeMode').pane, undefined, 'a drop-down has no pane text');
 
         v = await post('/back');
         assert.strictEqual(v.page.title, 'Automations');

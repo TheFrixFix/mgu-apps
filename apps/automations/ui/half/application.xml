@@ -2,6 +2,7 @@
 <!-- Automations: the main page, and under it (property 9 = the parent state) the Driver seat, Passenger seat and Steering wheel pages.
      Each page is the half-width list with a pane on the right (ContentPreview); a row's property 4 names the preview shown while it
      has focus; an entry row's names the page it opens, which the pane then shows (the HMI's state preview).
+     A drop-down has no property 4: the HMI refuses the whole description if one does. Its preview stays, named by no row.
      property 2 = visible, property 3 = focus (0 skipped, 3 stops). tools/layout.js derives the full-width pages from this. -->
 <application>
     <container id="1" type="state" widget="LT_State_Regular_ContentHidden">
@@ -62,7 +63,6 @@
             <component id="33" type="dropDownMenu" widget="LT_DropDownMenu_2Row">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
-                <property id="4" value="41"/>
             </component>
             <component id="34" type="button" widget="LT_Button_1Row">
                 <property id="2" value="1"/>
@@ -81,7 +81,6 @@
             <component id="37" type="dropDownMenu" widget="LT_DropDownMenu_2Row">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
-                <property id="4" value="44"/>
             </component>
             <component id="38" type="checkBox" widget="LT_CheckBox_1Row">
                 <property id="2" value="1"/>
@@ -125,7 +124,6 @@
             <component id="53" type="dropDownMenu" widget="LT_DropDownMenu_2Row">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
-                <property id="4" value="61"/>
             </component>
             <component id="54" type="button" widget="LT_Button_1Row">
                 <property id="2" value="1"/>
@@ -144,7 +142,6 @@
             <component id="57" type="dropDownMenu" widget="LT_DropDownMenu_2Row">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
-                <property id="4" value="64"/>
             </component>
             <component id="58" type="checkBox" widget="LT_CheckBox_1Row">
                 <property id="2" value="1"/>
@@ -188,7 +185,6 @@
             <component id="73" type="dropDownMenu" widget="LT_DropDownMenu_2Row">
                 <property id="2" value="1"/>
                 <property id="3" value="3"/>
-                <property id="4" value="75"/>
             </component>
         </layoutGroup>
         <layoutGroup id="750" name="ContentPreview">
