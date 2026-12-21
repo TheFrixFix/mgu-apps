@@ -97,6 +97,7 @@ Easy exit's behaviour is tested at its **core seam**: `lib/easy-exit/core.js` dr
 - `fixtures/visit10-fold-return.tsv`: a whole stop with a fold while Out and the buckle right after the raise (visit 10): the signals the core subscribes to, without the seat switches, the park functions and the profile;
 - `fixtures/visit10-belts-stop.tsv`: the car stopping the gear and the belts about 60 s after a switch-off, until the next switch-on (visit 10);
 - `fixtures/visit10-remote-start.tsv`: a stop with a lock, a sleep and a remote start, then a switch-off and a switch-on in P (visit 10);
+- `fixtures/visit11-buckle-in-exit.tsv`, `visit11-fold-ready.tsv` and `visit11-profile-exit.tsv`: the exit on unbuckling with the door open (visit 11): buckled during it and a change of mind after it, the backrest folded, and right after a driver-profile change (their headers have the timelines);
 - `core-test.js`: the core seam's tests, each named for the behaviour it checks; among them the state machine as a state × event matrix, the signal decoding unit tests, replays of the fixtures, and the STOP timing sweep;
 - `random-test.js`: the safety invariants (`INVARIANTS`: `{ name, step(run, input, before, r), end(run) }`, the header says what `run` holds) over seeded random event sequences.
   2000 runs by default, the seeds split over `child_process.fork` workers with the output of a single process (`AUTOMATIONS_TEST_JOBS`: 1 is serial; else 6 in a container, else this machine's CPUs - 2).
