@@ -11,6 +11,7 @@ const assert = require('assert');
 const path = require('path');
 const Harness = require('./harness').Harness;
 const loadRecording = require('./harness').loadRecording;
+const crc3530 = require('./sim-car').crc3530;
 const Proto = require('../../lib/easy-exit/protocol');   // the helper's line protocol: the seam's wire format
 const signals = require('../../lib/easy-exit/signals');   // the car's events decoded
 
@@ -1698,6 +1699,149 @@ test('visit 9 E2 replayed: out at the switch-off; through the sleep and the remo
   assert.ok(exitInP.length && exitInP[0].t - VISIT9.switchOffInP < 800, 'the exit at the switch-off in P: ' +
     h.logs.slice(-10).join('\n'));
   assert.strictEqual(h.status, 'out', h.logs.slice(-10).join('\n'));
+  assertMotorsStopped(h);
+});
+
+// The Fixed position of visit 10's drives, and where the driver sat (from the service's log, in the fixtures' headers).
+const VISIT10_SAT = { SLV: 33088, SHV: 32713 };
+const VISIT10_FIXED = { exitMode: 'fixed', exitPosition: { SLV: 32954, SHV: 32816 } };
+function assertAt(h, want, what) {
+  const at = h.seat();
+  Object.keys(want).forEach((axis) => assert.ok(Math.abs(at[axis] - want[axis]) <= TOLERANCE,
+    what + ': ' + axis + ' ' + at[axis] + ', not ' + want[axis] + '\n' + h.logs.slice(-12).join('\n')));
+}
+
+// Visit 10's W4 (fixtures/visit10-fold-return.tsv, its header has the timeline): the exit with the door open, the
+// driver's backrest folded and raised while Out, the buckle right after the raise; the car's own signals replayed. The
+// simulated car adds the seat, which the module drives as it did: fully forward, then back to where the driver sat
+// before the exit, the height down with it to 4 counts short (when it came down is not recorded).
+const VISIT10_RAISED = { SLV: 33088, SHV: 32709 };
+const VISIT10W = { switchOff: 88197, folded: 98000, raised: 122000, buckled: 127765, lastMoved: 126595, beltsAgain: 150714,
+  switchOn: 176214, end: 179100 };
+test('visit 10 W4 replayed: out at the switch-off with the door open; the buckle right after the module drove the ' +
+  'seat back (to where the driver sat, not to Out) waits until its positions have been still for 2 s, then the ' +
+  'return only corrects the height; the belts coming back through unknown and the switch-on later move nothing', () => {
+  const rec = loadRecording(path.join(__dirname, 'fixtures', 'visit10-fold-return.tsv'));
+  const h = new Harness({ core: AUTOMATIC, settings: VISIT10_FIXED, car: { seat: VISIT10_SAT,
+    quiet: ['cond', 'gear', 'speed', 'brake', 'belt', 'door', 'interlock', 'checkControl'] } });
+  h.replay(rec.events);
+  h.at(VISIT10W.folded, () => h.car.driveTo('SLV', 33283, h.t));
+  h.at(VISIT10W.raised, () => Object.keys(VISIT10_RAISED).forEach((axis) => h.car.driveTo(axis, VISIT10_RAISED[axis], h.t)));
+  h.run(VISIT10W.switchOff - 1);
+  assert.deepStrictEqual(h.car.jobs, [], 'nothing moves at the unbuckling or the door');
+  h.run(VISIT10W.folded - 1);
+  assert.ok(h.car.jobs.length && h.car.jobs[0].t - VISIT10W.switchOff < 800, 'the exit at the switch-off');
+  assertAt(h, VISIT10_FIXED.exitPosition, 'out');
+  assert.strictEqual(h.status, 'out', h.logs.join('\n'));
+  h.run(VISIT10W.buckled);
+  assert.ok(h.logs.some((l) => /^127765 driver buckled, door shut: waits for the seat module .*moved by itself/.test(l)),
+    h.logs.join('\n'));
+  assert.strictEqual(h.status, 'out', 'plain Out while it waits');
+  h.run(VISIT10W.beltsAgain - 1);
+  const back = jobsSent(h).filter((j) => j.t >= VISIT10W.folded);
+  assert.ok(back.length && back[0].t >= VISIT10W.lastMoved + 2000 && back[0].t <= VISIT10W.lastMoved + 2000 + 800,
+    'the return 2 s after the last position event: ' + JSON.stringify(back[0]));
+  assert.ok(back.every((j) => j.axis === 'SHV'), 'fore-aft is already back: ' + JSON.stringify(back));
+  assertAt(h, VISIT10_SAT, 'returned');
+  assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+  const jobs = h.car.jobs.length;
+  h.run(VISIT10W.end);
+  assert.strictEqual(h.car.jobs.length, jobs, 'nothing moves after the return: ' + h.logs.join('\n'));
+  assert.strictEqual(h.status, 'ready');
+  assertMotorsStopped(h);
+});
+
+// Visit 10's Q (fixtures/visit10-belts-stop.tsv, its header has the timeline): the car stops sending the gear and the
+// belts about 60 s after a switch-off, until something wakes it, here the driver switching on. The car's own signals
+// replayed, with the seat restored as Out, as after an exit at the switch-off before the start.
+const VISIT10Q = { beltsLast: 54083, beltsAgain: 100804, switchOn: 101251, end: 110000 };
+function replayVisit10Q(beltBefore) {
+  const rec = loadRecording(path.join(__dirname, 'fixtures', 'visit10-belts-stop.tsv'));
+  const belt = 'ev ' + Proto.EV.belt + ' ';
+  // the driver's belt as the car sent it (f1 in byte 2, buckled), or unbuckled until the car stops sending
+  const events = rec.events.map((e) => {
+    if (beltBefore !== 0 || e.t > VISIT10Q.beltsLast || e.line.indexOf(belt) !== 0) return e;
+    const b = Proto.bytes(e.line.slice(belt.length));
+    b[2] = 0xf0;
+    b[0] = crc3530(b);
+    return { t: e.t, line: belt + Proto.hexOf(b) };
+  });
+  const h = new Harness({ core: { saved: { automatic: true, sitting: { SLV: 33000 }, out: { SLV: 32800 } } },
+    car: { seat: { SLV: 32800 }, quiet: ['cond', 'gear', 'speed', 'brake', 'belt', 'door'] } });
+  h.replay(events);
+  return h;
+}
+
+test('visit 10 Q replayed (the car silent on the belts from 60 s after the switch-off): Out and already buckled, ' +
+  'nothing moves while they are silent nor when they come back through unknown; the switch-on returns the seat', () => {
+  const h = replayVisit10Q();
+  h.run(VISIT10Q.switchOn - 1);
+  assert.deepStrictEqual(h.car.jobs, [], 'nothing moves before the switch-on: ' + h.logs.join('\n'));
+  h.run(VISIT10Q.end);
+  const back = h.car.jobs[0];
+  assert.ok(back && back.t >= VISIT10Q.switchOn && back.t - VISIT10Q.switchOn < 800, 'the return at the switch-on: ' +
+    JSON.stringify(back) + '\n' + h.logs.join('\n'));
+  assertAt(h, { SLV: 33000 }, 'returned');
+  assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+  assertMotorsStopped(h);
+});
+
+test('visit 10 Q replayed with the driver unbuckled until the belts go silent: a buckle in the silence is not ' +
+  'heard, and one first seen 47 s after the last "unbuckled" is no new buckle; the switch-on returns the seat', () => {
+  const h = replayVisit10Q(0);
+  h.run(VISIT10Q.beltsLast);
+  assert.strictEqual(h.state.car.beltDR, 0, 'heard unbuckled before the silence');
+  h.run(VISIT10Q.switchOn - 1);
+  assert.strictEqual(h.state.car.beltDR, 1, 'heard buckled after it');
+  assert.deepStrictEqual(h.car.jobs, [], 'nothing moves before the switch-on: ' + h.logs.join('\n'));
+  assert.strictEqual(h.status, 'out', h.logs.join('\n'));
+  h.run(VISIT10Q.end);
+  assert.ok(h.car.jobs[0] && h.car.jobs[0].t - VISIT10Q.switchOn < 800, JSON.stringify(h.car.jobs[0]));
+  assertAt(h, { SLV: 33000 }, 'returned');
+  assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+  assertMotorsStopped(h);
+});
+
+// Visit 10's E (fixtures/visit10-remote-start.tsv, its header has the timeline): a stop with a lock and a sleep, a
+// remote start, the entry and the buckle, brake and start, then a switch-off in P and a switch-on; the car's own
+// condition, gear, parking brake, belts, doors and park functions replayed. The simulated car adds the seat and the
+// speed (0 on subscribe and at the wake, never while it stands).
+const VISIT10E = { switchOff: 50517, asleep: 140000, sleptMs: 44681, wake: 163726, buckled: 381367, started: 384668,
+  switchOffAgain: 449757, switchOnAgain: 457537, end: 470000 };
+test('visit 10 E replayed: out at the switch-off; the car\'s short wake, the sleep, the remote start and the entry ' +
+  'move nothing; the buckle during the remote start returns the seat; standing since, the switch-off in P that ' +
+  'follows exits and the switch-on returns it. One wake', () => {
+  const rec = loadRecording(path.join(__dirname, 'fixtures', 'visit10-remote-start.tsv'));
+  const h = new Harness({ core: AUTOMATIC, settings: VISIT10_FIXED, car: { seat: VISIT10_SAT, car: { speedKmh: 0 },
+    quiet: ['cond', 'gear', 'brake', 'belt', 'door', 'remote'] } });
+  h.replay(rec.events);
+  h.at(VISIT10E.asleep, () => { h.car.sleep(h.t); h.slept(VISIT10E.sleptMs); });
+  h.at(VISIT10E.wake, () => h.car.wake(h.t));
+  const jobs = (from, to) => h.car.jobs.filter((j) => j.t >= from && j.t < to);
+  const startsAt = (t, what) => {
+    const first = h.car.jobs.filter((j) => j.t >= t)[0];
+    assert.ok(first && first.t - t < 800, what + ': ' + JSON.stringify(first) + '\n' + h.logs.slice(-12).join('\n'));
+  };
+  h.run(VISIT10E.buckled - 1);
+  assert.deepStrictEqual(jobs(0, VISIT10E.switchOff), [], 'nothing before the switch-off');
+  startsAt(VISIT10E.switchOff, 'the exit at the switch-off');
+  assert.deepStrictEqual(jobs(VISIT10E.switchOff + 8000, VISIT10E.buckled), [], 'nothing moves after the exit until the buckle');
+  assertAt(h, VISIT10_FIXED.exitPosition, 'out');
+  assert.strictEqual(h.status, 'out', h.logs.join('\n'));
+  h.run(VISIT10E.switchOffAgain - 1);
+  startsAt(VISIT10E.buckled, 'the return at the buckle');
+  assertAt(h, VISIT10_SAT, 'returned at the buckle');
+  assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+  h.run(VISIT10E.switchOnAgain - 1);
+  startsAt(VISIT10E.switchOffAgain, 'the exit at the switch-off after the remote start');
+  assertAt(h, VISIT10_FIXED.exitPosition, 'out again');
+  h.run(VISIT10E.end);
+  startsAt(VISIT10E.switchOnAgain, 'the return at the switch-on');
+  assertAt(h, VISIT10_SAT, 'returned at the switch-on');
+  assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+  assert.deepStrictEqual(h.logs.filter((l) => /woke from a sleep/.test(l)).map((l) => /of (\d+) s/.exec(l)[1]), ['45'],
+    h.logs.join('\n'));
+  assert.ok(!h.logs.some((l) => /not standing|clock stepped/.test(l)), h.logs.join('\n'));
   assertMotorsStopped(h);
 });
 

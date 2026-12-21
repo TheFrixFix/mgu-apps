@@ -53,8 +53,10 @@
 // The seat module's own positions (StatusSeatBackInterlock: driver 0xb512 0x800a, passenger 0x8007; byte 0 39 / 3a,
 // byte 1 fore-aft, bytes 2-4 ff), as the car sends them (visit 2, visit 8): both on subscribe and at wake, then a seat's
 // every interlockEveryMs while its fore-aft motor runs, whoever drives it (the module's own move, the switch or our
-// job; whether our own jobs show here is not car-tested), and once more when it has stopped, each only when its byte 1
-// changed. Byte 1 is SLV / 8 mod 256 here: the core only reads its changes, and the car's scale is not known.
+// job), and once more when it has stopped, each only when its byte 1 changed. Byte 1 is one step per 5 counts of SLV,
+// 0 at 32788, measured on the driver's seat (visits 9 and 10: 3c at 33088, 3a at 33078, 23 at 32961, 22 at 32957); the
+// passenger's is assumed the same. The car's goes from 0 to 99 or so; here it wraps (mod 256), so that a test may drive
+// the seat further than the car's would go.
 //   car.seatSwitch(axis, dir, t, ms[, seat])   the driver/passenger holds the switch: axis driven in dir for ms
 //   car.driveTo(axis, to, t[, seat]) -> end    the module drives axis to `to` by itself (a fold and its return): the
 //                                              time it gets there
@@ -199,9 +201,12 @@ class SimCar {
     }
   }
 
+  // Byte 1 of a seat's own position event at t.
+  interlockByte(t, seat) { return Math.round((this.posOf('SLV', t, seat) - 32788) / 5) & 255; }
+
   // One seat's own position event (StatusSeatBackInterlock) with its byte 1 at t.
   sendInterlock(t, seat) {
-    const fa = (Math.round(this.posOf('SLV', t, seat)) >> 3) & 255;
+    const fa = this.interlockByte(t, seat);
     this.interlockSent[seat] = fa;
     this.ev(t, seat === 'passenger' ? 'interlockPS' : 'interlock', (seat === 'passenger' ? '3a' : '39') + P.hexN(fa, 2) + 'ffffff');
   }
@@ -221,7 +226,7 @@ class SimCar {
   // A seat's position repeat at t: sent if its byte 1 changed; again a period later while the motor runs.
   interlockTick(t, seat) {
     const k = INTERLOCK_NEXT[seat];
-    const fa = (Math.round(this.posOf('SLV', t, seat)) >> 3) & 255;
+    const fa = this.interlockByte(t, seat);
     if (this.subs.interlock && this.o.quiet.indexOf('interlock') < 0 && !this.asleep && fa !== this.interlockSent[seat]) {
       this.sendInterlock(t, seat);
     }
@@ -494,4 +499,4 @@ class SimCar {
   }
 }
 
-module.exports = { SimCar: SimCar, DEFAULTS: DEFAULTS };
+module.exports = { SimCar: SimCar, DEFAULTS: DEFAULTS, crc3530: crc3530 };
