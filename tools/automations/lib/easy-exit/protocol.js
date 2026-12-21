@@ -125,14 +125,18 @@ function matchAnswer(req, uds) {
   return 'ok';
 }
 
-// 62 D7 02 <u16 per motor...> -> { SLV, SHV, ... } for the axes present.
+// Whether a position read's counter is a position. 0x8000 is one: an ordinary count on a fitted axis, and the constant
+// value of one that isn't fitted, whose saved position is then the same.
+function validCount(v) { return v >= 8192 && v <= 57344; }
+
+// 62 D7 02 <u16 per motor...> -> { SLV, SHV, ... } for the axes with a valid count.
 function parsePositions(uds) {
   const out = {};
   AXES.forEach((a, i) => {
     const k = 3 + 2 * i;
     if (k + 1 >= uds.length) return;
     const v = (uds[k] << 8) | uds[k + 1];
-    if (v >= 8192 && v <= 57344 && v !== 0x8000) out[a] = v;
+    if (validCount(v)) out[a] = v;
   });
   return out;
 }
@@ -143,5 +147,5 @@ module.exports = {
   udsRequest: udsRequest, parseUdsReply: parseUdsReply,
   AXES: AXES, MOTOR: MOTOR, PLUS: PLUS, MINUS: MINUS, SESSION_EXTENDED: SESSION_EXTENDED, SESSION_DEFAULT: SESSION_DEFAULT,
   READ_POSITIONS: READ_POSITIONS, motorJob: motorJob, motorStop: motorStop, matchAnswer: matchAnswer,
-  parsePositions: parsePositions,
+  validCount: validCount, parsePositions: parsePositions,
 };
