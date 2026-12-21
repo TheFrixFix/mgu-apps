@@ -248,10 +248,6 @@
           "type": "dropDownMenu",
           "name": "autoEeMode",
           "properties": {
-            "Preview": {
-              "value": 41,
-              "type": "UInt"
-            },
             "Visible": {
               "value": 1,
               "type": "UInt"
@@ -380,10 +376,6 @@
           "type": "dropDownMenu",
           "name": "autoEeMoveBack",
           "properties": {
-            "Preview": {
-              "value": 44,
-              "type": "UInt"
-            },
             "Visible": {
               "value": 1,
               "type": "UInt"
@@ -593,10 +585,6 @@
           "type": "dropDownMenu",
           "name": "autoEePassengerMode",
           "properties": {
-            "Preview": {
-              "value": 61,
-              "type": "UInt"
-            },
             "Visible": {
               "value": 1,
               "type": "UInt"
@@ -725,10 +713,6 @@
           "type": "dropDownMenu",
           "name": "autoEePassengerBack",
           "properties": {
-            "Preview": {
-              "value": 64,
-              "type": "UInt"
-            },
             "Visible": {
               "value": 1,
               "type": "UInt"
@@ -938,10 +922,6 @@
           "type": "dropDownMenu",
           "name": "autoRollerAccel",
           "properties": {
-            "Preview": {
-              "value": 75,
-              "type": "UInt"
-            },
             "Visible": {
               "value": 1,
               "type": "UInt"

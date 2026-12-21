@@ -10,7 +10,7 @@
  *
  *   node apps/automations/tools/render.js [--layout half|full] [--state FILE] [--out DIR] [--fonts DIR] [--png] [--tall] [--focus NAME]
  *
- * --layout the UI description to run with (tools/layout.js): full, the shipped one (default), or half
+ * --layout the UI description to run with (tools/layout.js): half, the shipped one (default), or full
  * --state  a backend state as docs/automations-protocol.md has it ({"state":{...}} or the inner object);
  *          default: that doc's example
  * --out    where page<id>.html (and .png) go; default <tmpdir>/automations-render

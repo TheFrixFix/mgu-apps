@@ -25,11 +25,12 @@
  * Steering wheel page: under a "Roller remap" header, "Roller controls volume" with
  * its status after a "·", and "Volume acceleration" (Off, Low, Medium).
  *
- * That is the full-width layout, the one the package ships. The other is the
- * half-width source it is derived from (ui/half, tools/layout.js): each page a narrow list with a
+ * That is the full-width layout. The package ships the half-width one it is
+ * derived from (ui/half, tools/layout.js): each page a narrow list with a
  * pane on the right, a preview per focusable row that the HMI shows while
- * the row has focus; the main page's entry rows name the page they open
- * instead, so the pane shows that page (the HMI's state preview). There
+ * the row has focus. A drop-down can't name its preview, so its pane is
+ * blank. The main page's entry rows name the page they open instead, so the
+ * pane shows that page (the HMI's state preview). At half width
  * the rows have short labels ("Save as exit position", "Not with rear
  * passengers", "Return even if moved", "Roller for volume"), a status row
  * shows a short word after its "·" ("Easy exit · Out"), and each row's pane
