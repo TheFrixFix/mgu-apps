@@ -93,6 +93,9 @@ Easy exit's behaviour is tested at its **core seam**: `lib/easy-exit/core.js` dr
 - `fixtures/visit4-remote-start.tsv`: the visit-4 remote start capture, trimmed to the signals the core subscribes to (its header has the timeline);
 - `fixtures/visit2-drive.tsv`: the visit-2 drive: condition, gear, speed (thinned above 2 km/h), parking brake and doors (its header has the timeline);
 - `fixtures/visit2-fold.tsv` and `fixtures/visit8-fold-off.tsv`: front backrest folds with the car on (visit 2) and after a switch-off (visit 8): condition, the seat module's own positions and the Check Control list (their headers have the timelines);
+- `fixtures/visit10-fold-return.tsv`: a whole stop with a fold while Out and the buckle right after the raise (visit 10): the signals the core subscribes to, without the seat switches, the park functions and the profile;
+- `fixtures/visit10-belts-stop.tsv`: the car stopping the gear and the belts about 60 s after a switch-off, until the next switch-on (visit 10);
+- `fixtures/visit10-remote-start.tsv`: a stop with a lock, a sleep and a remote start, then a switch-off and a switch-on in P (visit 10);
 - `core-test.js`: the core seam's tests, each named for the behaviour it checks; among them the state machine as a state × event matrix, the signal decoding unit tests, replays of the fixtures, and the STOP timing sweep;
 - `random-test.js`: the safety invariants (`INVARIANTS`: `{ name, step(run, input, before, r), end(run) }`, the header says what `run` holds) over seeded random event sequences.
   2000 runs by default, the seeds split over `child_process.fork` workers with the output of a single process (`AUTOMATIONS_TEST_JOBS`: 1 is serial; else 6 in a container, else this machine's CPUs - 2).

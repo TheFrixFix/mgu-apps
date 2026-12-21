@@ -187,8 +187,15 @@ A client needs the settings and statuses above; this section adds the facts a se
   - A front backrest fold shows in the Check Control list (`0xB51B` `0x801c`) only while the car is on: after a switch-off the list carries no fold.
     There a fold shows only as the seat driving fore-aft forward by itself, starting about 5 s after the fold, and a module's own drive overrides a STOP until it ends.
   - The seat module's own fore-aft position (`0xB512` `0x800a` / `0x8007`) comes about once a second while the seat moves, on or off; it is how a module's own drive after a fold is seen with the car off.
+    Easy exit's own jobs show in it too.
+    The driver's byte 1 is one step per 5 fore-aft counts, 0 at 32788 (measured).
+  - **About 60 s after a switch-off the car stops sending the gear and the belts**, whoever is subscribed and since when; the doors go on every 5 s.
+    VehicleCondition's byte 0 goes to `00` 1.8-1.9 s before the last belts message, while byte 5 keeps its value (`05` or `03`).
+    A belt fastened or opened in the silence is not reported, and a subscription made in it gets one first value and no more.
+    When something wakes the car (seen: an unlock, a remote start, the passenger's door, a switch-on, and a few with no cause in the capture; not a belt, nor the driver's door at one stop), byte 0 comes back, the gear within 0.1 s, the belts within about 0.3 s (once 1.1 s): all 3 first, then their values.
+    With nothing more happening it stops again 12-14 s later (once 63 s, after an unlock).
   - The fold ID goes away 0.6-1.6 s before the module's first position event of its drive back after the raise.
-  - A fold for rear access returns the seat exactly, or (seen after an exit) to the fore-aft position from before it.
+  - A fold for rear access returns the seat exactly, or (seen after two exits) to the fore-aft position from before the exit; the height came back with it once and stayed up once.
   - The car's own memory recall after a driver-profile change moves the seat to the new profile's position.
 - **Shadow mode** (`easyExit.shadow`, on by default, both seats): the core runs unchanged on the car's live signals, but every line it sends goes through one allowlist (`lib/easy-exit/shadow.js`) before the helper.
   - Passes: `sub` lines, and gateway calls that decode exactly to the position read (`22 d7 02`) or either session (`10 03`, `10 01`), to a seat's module that is on or was switched off while a move of it is still ending.
