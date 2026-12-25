@@ -16,7 +16,7 @@ If `../AGENTS.md` exists, you are inside the research workspace this repo is dev
 - **READMEs are a newcomer's overview:** what the repo or module is, a short list of its apps and tools, how to install and test it.
   Detail (what each file is for, the tests, packaging, what is car-tested) goes in the module's doc, `docs/automations-backend.md`, `-app.md` or `-native.md`, linked from its README.
   What isn't tested on the car yet is listed once, in `docs/not-yet-tested.md`, which the top-level `README.md` links to (`docs/releasing.md`, "When a release counts as checked").
-  A module README ends on its version entries, where `scripts/bump.js` relabels them; each is a sentence or two on what changed.
+  What each version changed goes in its product's changelog, `changelogs/automations.md` (the top-level `CHANGELOG.md` lists them), one entry per change with a `Parts:` line that `scripts/bump.js` fills in; a module README only links it.
   Test counts stay out of both: each suite prints its own.
   Rules for agents go here, in one section per module.
 - **Markdown: one sentence per line, no hard wrapping at a width.**

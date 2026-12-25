@@ -25,6 +25,4 @@ On the Mac, with Docker running and the car's own libraries in `CAR_LIBS` (copie
 
 **More:** how each program works, why there are two helpers, the build image, every test and what is car-tested are in [docs/automations-native.md](../../docs/automations-native.md).
 
-## Versions of the roller hook
-
-**0.2.0** (works with any service, and the press needs service 0.4.7): the roller's press goes to the helper while "Roller press mutes" is on, and to the iDrive as before otherwise.
+**Changes:** what each version of the roller hook changed is in [changelogs/automations.md](../../changelogs/automations.md).

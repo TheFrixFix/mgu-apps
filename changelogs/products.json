@@ -1,0 +1,6 @@
+{
+  "automations": {
+    "name": "Automations",
+    "parts": ["service", "app", "hook"]
+  }
+}

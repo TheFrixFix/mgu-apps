@@ -39,6 +39,7 @@ What the Store installs for each part: [docs/automations-backend.md](docs/automa
 
 ## More
 
+- [`CHANGELOG.md`](CHANGELOG.md): what changed in each version, one changelog per product.
 - [`docs/`](docs/): how each part works, the protocol between the app and the service, releasing.
 - [`AGENTS.md`](AGENTS.md): working on the code: conventions, tests and CI.
 

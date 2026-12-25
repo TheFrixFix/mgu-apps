@@ -1,13 +1,17 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Raises a part's version to origin/main's plus one step, in every place the version lives, or checks that the
-// branch's versions are ahead of main's. How and when to use it: docs/releasing.md.
+// Raises a part's version to origin/main's plus one step, in every place the version lives and on the Parts line of
+// the branch's changelog entry, or checks that the branch's versions are ahead of main's and its changelog names
+// them. How and when to use it: docs/releasing.md.
 //
 //   scripts/bump.js service|app|hook [patch|minor] [--no-fetch]
 //   scripts/bump.js --check [--no-fetch]
 //
 // Runs in the git repo of the current folder. Plain Node, no dependencies, Node 8.16.2 or later.
 // Tests: scripts/test/bump-test.js.
+// Parts: PARTS (where each part's version lives), versions (findVersion, versionsOf, mainVersion), setVersion,
+// changelog entries (products, entries, isBranchEntry, fillChangelog), bump, check (checkChangelogs, check), main
+// (the command line).
 'use strict';
 
 const childProcess = require('child_process');
@@ -16,15 +20,17 @@ const path = require('path');
 
 const MAIN = 'origin/main';
 
+// Which product each part belongs to; a product's changelog is changelogs/<product>.md.
+const PRODUCTS = 'changelogs/products.json';
+
 // Where each part's version lives. `files` are JSON files with one "version" key each (`within`: only the text from
-// that marker on, for mgu-repo.json's hook entry). `lines` are version texts the script owns outright. `readme` gets
-// its "Unreleased" marker replaced. `shipped(read)` lists what the Store installs from the part: a change there needs
-// a new version (read(path) gives a file's text on the side being looked at, or null).
+// that marker on, for mgu-repo.json's hook entry). `lines` are version texts the script owns outright.
+// `shipped(read)` lists what the Store installs from the part: a change there needs a new version (read(path) gives
+// a file's text on the side being looked at, or null).
 const PARTS = {
   service: {
     files: [{ path: 'tools/automations/component.json' }],
     lines: [],
-    readme: { path: 'tools/automations/README.md', marker: '**Unreleased**', token: (v) => '**' + v + '**' },
     shipped(read) {
       const dir = 'tools/automations/';
       const comp = parse(read(dir + 'component.json'));
@@ -41,7 +47,6 @@ const PARTS = {
       { path: 'apps/automations/package/rhmiData/application.json' }
     ],
     lines: [{ path: 'apps/automations/README.md', re: /(luca_automations@)(\d+\.\d+\.\d+)(\.src\.tgz)/g }],
-    readme: { path: 'apps/automations/README.md', marker: 'Unreleased:', token: (v) => v + ':' },
     shipped(read) {
       const dir = 'apps/automations/';
       const app = parse(read(dir + 'mgu-app.json'));
@@ -58,7 +63,6 @@ const PARTS = {
   hook: {
     files: [{ path: 'mgu-repo.json', within: '"id": "automations-roller-hook"' }],
     lines: [],
-    readme: { path: 'native/automations/README.md', marker: '**Unreleased**', token: (v) => '**' + v + '**' },
     shipped(read) {
       const repo = parse(read('mgu-repo.json'));
       const hook = repo && (repo.tools || []).filter((t) => t.id === 'automations-roller-hook')[0];
@@ -162,59 +166,108 @@ function setVersion(name, target) {
   });
 }
 
-// Every occurrence of `needle` in `text`, as start offsets.
-function occurrences(text, needle) {
-  const out = [];
-  if (!needle) return out;
-  for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + needle.length)) out.push(i);
-  return out;
+// ---- changelog entries
+
+// The products from the working tree's products.json: { product: { name, parts: [part names] } }.
+function products() {
+  const p = parse(readWork(PRODUCTS));
+  if (!p || typeof p !== 'object') die(PRODUCTS + ' is missing or not JSON');
+  return p;
+}
+function changelogOf(product) { return 'changelogs/' + product + '.md'; }
+// What to do when no entry names a part.
+function addEntryHint(name) { return 'add one under the date ("### <what changed>", then "Parts: ' + name + '")'; }
+function productOf(name, prods) {
+  return Object.keys(prods).filter((k) => (prods[k].parts || []).indexOf(name) >= 0)[0] || null;
 }
 
-// The README's new text (null if none): "Unreleased" becomes the target, and as many previous-version labels as the
-// branch added beyond main's file are relabelled, on lines main lacks; if more such lines exist, it stops (die).
-function relabelReadme(name, previous, target, base) {
-  const r = PARTS[name].readme;
-  let text = readWork(r.path);
-  if (text === null) return null;
-  text = text.split(r.marker).join(r.token(target));
-  if (previous === target) return text;
-  const old = r.token(previous);
-  const atBase = (base ? readAt(base, r.path) : null) || '';
-  const extra = occurrences(text, old).length - occurrences(atBase, old).length;
-  if (extra <= 0) return text;
-  const mainLines = {};
-  atBase.split('\n').forEach((l) => { mainLines[l] = true; });
-  const lineAt = (i) => {
-    const end = text.indexOf('\n', i);
-    return text.slice(text.lastIndexOf('\n', i) + 1, end < 0 ? text.length : end);
-  };
-  const ours = occurrences(text, old).filter((i) => !mainLines[lineAt(i)]);
-  if (ours.length > extra) {
-    die(r.path + ': ' + ours.length + ' lines with ' + old + ' differ from ' + MAIN + "'s, but the branch adds only " +
-      extra + ', so which is new is unclear; nothing was changed. Set the new entry to ' + r.marker +
-      ' and run this again:\n' + ours.map((i) => '  ' + lineAt(i)).join('\n'));
-  }
-  for (let i = ours.length - 1; i >= 0; i--) {
-    text = text.slice(0, ours[i]) + r.token(target) + text.slice(ours[i] + old.length);
-  }
-  return text;
+// A changelog's text as { lines, entries }. An entry is a "### " heading; its first non-blank line after it should be
+// "Parts: " and a comma list of part names, each followed by its version once one is set. Each entry is
+// { heading, partsAt (that line's index, or -1), parts: [{ name, version or null }], bad: [unreadable items] }.
+function entries(text) {
+  const lines = (text || '').split('\n');
+  const out = [];
+  lines.forEach((line, i) => {
+    if (line.indexOf('### ') !== 0) return;
+    const e = { heading: line.slice(4).trim(), partsAt: -1, parts: [], bad: [] };
+    let j = i + 1;
+    while (j < lines.length && !lines[j].trim()) j++;
+    const m = /^Parts:(.*)$/.exec(lines[j] || '');
+    if (m) {
+      e.partsAt = j;
+      m[1].split(',').map((s) => s.trim()).filter(Boolean).forEach((item) => {
+        const p = /^([a-z][a-z0-9-]*)(?:\s+(\S+))?$/.exec(item);
+        if (!p || (p[2] && !parseVersion(p[2]))) e.bad.push(item);
+        else e.parts.push({ name: p[1], version: p[2] || null });
+      });
+    }
+    out.push(e);
+  });
+  return { lines: lines, entries: out };
+}
+function partsLine(parts) { return 'Parts: ' + parts.map((p) => p.name + (p.version ? ' ' + p.version : '')).join(', '); }
+
+// What tells main's entries in its copy of a changelog: { headings: set, partsLines: { Parts line: heading } }.
+function mainEntries(file) {
+  const doc = entries(readAt(MAIN, file));
+  const out = { headings: {}, partsLines: {} };
+  doc.entries.forEach((e) => {
+    out.headings[e.heading] = true;
+    if (e.partsAt >= 0) out.partsLines[doc.lines[e.partsAt]] = e.heading;
+  });
+  return out;
+}
+// Whether an entry of the working tree's changelog `doc` is one of main's: main has its heading, or it has main's
+// Parts line where main's heading for that line is gone (the branch retitled main's entry).
+function isOnMain(e, doc, onMain) {
+  if (onMain.headings[e.heading]) return true;
+  const was = e.partsAt >= 0 ? onMain.partsLines[doc.lines[e.partsAt]] : undefined;
+  return was !== undefined && !doc.entries.some((x) => x.heading === was);
+}
+
+// Whether an entry's mention of a part is this branch's release: the entry isn't main's (isOnMain), and the
+// version is unset or not below main's (an older version is history, even in an entry main lacks).
+function isBranchEntry(e, p, mainsOwn, fromMain) {
+  return !mainsOwn && (!p.version || compare(p.version, fromMain) >= 0);
+}
+
+// The part's changelog with the target set on each of the branch's entries naming it: { file, text, headings }.
+function fillChangelog(name, target, fromMain) {
+  const prods = products();
+  const product = productOf(name, prods);
+  if (!product) die(name + ' is in no product of ' + PRODUCTS);
+  const file = changelogOf(product);
+  const text = readWork(file);
+  if (text === null) die(file + ' is missing');
+  const onMain = mainEntries(file);
+  const doc = entries(text);
+  const headings = [];
+  doc.entries.forEach((e) => {
+    const mainsOwn = isOnMain(e, doc, onMain);
+    const mine = e.parts.filter((p) => p.name === name && isBranchEntry(e, p, mainsOwn, fromMain));
+    if (!mine.length) return;
+    mine.forEach((p) => { p.version = target; });
+    doc.lines[e.partsAt] = partsLine(e.parts);
+    headings.push(e.heading);
+  });
+  return { file: file, text: doc.lines.join('\n'), headings: headings };
 }
 
 function bump(name, kind) {
   const fromMain = mainVersion(name);
   const target = step(fromMain, kind);
   const previous = versionsOf(name)[0].version;
-  const base = (git(['merge-base', 'HEAD', MAIN], { allowFail: true }) || '').trim() || null;
-  relabelReadme(name, previous, target, base); // stops here, before any write, if the labels are unclear
-  setVersion(name, target); // may change the README too (the app's build line)
-  const readmeText = relabelReadme(name, previous, target, base);
-  const readme = readmeText !== null && readmeText !== readWork(PARTS[name].readme.path);
-  if (readme) writeWork(PARTS[name].readme.path, readmeText);
+  const log = fillChangelog(name, target, fromMain); // stops here, before any write, if the changelog is missing
+  setVersion(name, target);
+  if (log.text !== readWork(log.file)) writeWork(log.file, log.text);
   if (previous === target) console.log(name + ': already ' + target + ' (' + MAIN + ' has ' + fromMain + ')');
   else console.log(name + ': ' + previous + ' -> ' + target + ' (' + MAIN + ' has ' + fromMain + ')');
-  if (readme) console.log('  ' + PARTS[name].readme.path + ': version labels set to ' + target);
-  const head = (git(['rev-parse', 'HEAD'], { allowFail: true }) || '').trim();
-  if (base && head && git(['rev-list', '--count', 'HEAD..' + MAIN]).trim() !== '0') {
+  if (log.headings.length) console.log('  ' + log.file + ': ' + name + ' ' + target + ' on ' + log.headings.join(', '));
+  else {
+    console.log('  note: no entry in ' + log.file + ' names ' + name + ': ' + addEntryHint(name) + ' and run this again');
+  }
+  const base = (git(['merge-base', 'HEAD', MAIN], { allowFail: true }) || '').trim();
+  if (base && git(['rev-list', '--count', 'HEAD..' + MAIN]).trim() !== '0') {
     console.log('  note: ' + MAIN + ' has commits this branch lacks; rebase onto it and run this again before the PR');
   }
   if (PARTS[name].reminder) {
@@ -240,9 +293,64 @@ function touches(files, shipped) {
   return files.filter((f) => shipped.some((s) => (s.slice(-1) === '/' ? f.indexOf(s) === 0 : f === s)));
 }
 
+// Checks the changelog of every product in `prods` against the part versions in `current` ({ part: version } of
+// the working tree) and `fromMain` (main's); adds to `problems`. Returns the entries' parts by product:
+// { product: [{ name, version }] }.
+function checkChangelogs(prods, current, fromMain, problems) {
+  const named = {};
+  Object.keys(PARTS).forEach((name) => {
+    if (!productOf(name, prods)) problems.push(name + ': in no product of ' + PRODUCTS);
+  });
+  Object.keys(prods).forEach((product) => {
+    const own = prods[product].parts || [];
+    own.filter((n) => !PARTS[n]).forEach((n) => {
+      problems.push(PRODUCTS + ': ' + product + ' names ' + n + ', not a part bump.js knows');
+    });
+    const file = changelogOf(product);
+    const text = readWork(file);
+    named[product] = [];
+    if (text === null) { problems.push(file + ': missing (' + PRODUCTS + ' lists ' + product + ')'); return; }
+    const onMain = mainEntries(file);
+    const doc = entries(text);
+    doc.entries.forEach((e) => {
+      const at = file + ': "' + e.heading + '"';
+      if (e.partsAt < 0) { problems.push(at + ' has no Parts: line right under its heading'); return; }
+      const mainsOwn = isOnMain(e, doc, onMain);
+      e.bad.forEach((b) => problems.push(at + ': "' + b + '" on its Parts line is not "<part>" or "<part> <x.y.z>"'));
+      e.parts.forEach((p) => {
+        named[product].push(p);
+        if (own.indexOf(p.name) < 0) {
+          problems.push(at + ' names ' + p.name + ', which is not a part of ' + product + ' (' + PRODUCTS + ')');
+        } else if (!current[p.name]) {
+          return; // the part's own line already says its version files have no version
+        } else if (!p.version && mainsOwn) {
+          problems.push(at + ' names ' + p.name + ' without a version, under a heading ' + MAIN + "'s changelog " +
+            'already has: give the entry a heading of its own, then run scripts/bump.js ' + p.name);
+        } else if (!p.version) {
+          problems.push(at + ' names ' + p.name + ' without a version: run scripts/bump.js ' + p.name);
+        } else if (compare(p.version, current[p.name]) > 0) {
+          problems.push(at + ' names ' + p.name + ' ' + p.version + ', above its version files\' ' + current[p.name]);
+        } else if (isBranchEntry(e, p, mainsOwn, fromMain[p.name]) && p.version !== current[p.name]) {
+          problems.push(at + ' names ' + p.name + ' ' + p.version + ', but its version files have ' + current[p.name] +
+            ': run scripts/bump.js ' + p.name);
+        }
+      });
+    });
+  });
+  return named;
+}
+
 function check() {
   const changed = changedFiles();
   const problems = [];
+  const current = {}, fromMains = {};
+  Object.keys(PARTS).forEach((name) => {
+    const v = versionsOf(name)[0].version;
+    if (parseVersion(v)) current[name] = v;
+    fromMains[name] = mainVersion(name);
+  });
+  const prods = products();
+  const named = checkChangelogs(prods, current, fromMains, problems);
   Object.keys(PARTS).forEach((name) => {
     const part = PARTS[name];
     const versions = versionsOf(name);
@@ -254,7 +362,7 @@ function check() {
       problems.push(name + ': the version files disagree: ' + versions.map((v) => v.where + ' ' + v.version).join(', ') +
         ' (scripts/bump.js ' + name + ' sets them all)');
     }
-    const fromMain = mainVersion(name);
+    const fromMain = fromMains[name];
     const shipped = part.shipped(readWork).concat(part.shipped((p) => readAt(MAIN, p)));
     const hits = touches(changed, shipped);
     if (!hits.length) { console.log(name + ': unchanged (' + mine + ', ' + MAIN + ' ' + fromMain + ')'); return; }
@@ -264,9 +372,10 @@ function check() {
         ' (after a git rebase ' + MAIN + ' if main moved)');
       return;
     }
-    const readme = readWork(part.readme.path);
-    if (readme !== null && readme.indexOf(part.readme.marker) >= 0) {
-      problems.push(name + ': ' + part.readme.path + ' still says ' + part.readme.marker + ': run scripts/bump.js ' + name);
+    const product = productOf(name, prods);
+    if (product && !(named[product] || []).some((p) => p.name === name && p.version === mine)) {
+      problems.push(name + ': changed, but no entry in ' + changelogOf(product) + ' names ' + name + ' ' + mine +
+        ': ' + addEntryHint(name) + ' and run scripts/bump.js ' + name);
       return;
     }
     console.log(name + ': changed, ' + mine + ' > ' + MAIN + ' ' + fromMain + ': ok');

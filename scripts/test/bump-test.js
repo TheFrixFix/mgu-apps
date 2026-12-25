@@ -36,9 +36,17 @@ function git(cwd, args) {
   return childProcess.execFileSync('git', args, { cwd: cwd, env: GIT_ENV, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
-// The version files and READMEs, shaped like the real ones, at service 0.3.4, app 0.3.2 and hook 0.1.0.
+// The changelog's start: its title, then the newest date section.
+const CHANGELOG_HEAD = '# Automations changelog\n\nNewest first.\n\n';
+
+// The version files, READMEs and changelog, shaped like the real ones, at service 0.3.4, app 0.3.2 and hook 0.1.0.
 function fixture() {
   return {
+    '.gitattributes': 'changelogs/*.md merge=union\n',
+    'changelogs/products.json': '{\n  "automations": {\n    "name": "Automations",\n' +
+      '    "parts": ["service", "app", "hook"]\n  }\n}\n',
+    'changelogs/automations.md': CHANGELOG_HEAD + '## 2026-12-19\n\n### The hint\nParts: service 0.3.4, app 0.3.2\n' +
+      'The hint.\n\n## 2026-12-18\n\n### A profile change\nParts: service 0.3.3\nA profile change.\n',
     'tools/automations/component.json': '{\n  "id": "automations",\n  "kind": "tool",\n  "version": "0.3.4",\n' +
       '  "files": [\n    { "path": "automations.js", "from": "automations.js", "mode": "0644" },\n' +
       '    { "path": "lib/a.js", "from": "lib/a.js", "mode": "0644" },\n' +
@@ -49,9 +57,8 @@ function fixture() {
     'tools/automations/lib/b.js': '// b\n',
     'tools/automations/systemd/automations.service': '[Unit]\n',
     'tools/automations/test/test.js': '// tests\n',
-    'tools/automations/README.md': '# Automations backend\n\n## Versions\n\n**0.3.3** (ticket 18): a profile change.\n' +
-      '**0.3.4** (ticket 22): the hint.\n\n## Section one\n\nOne.\n\nTwo.\n\nThree.\n\nFour.\n\n' +
-      '## Section two\n\nFive.\n\nSix.\n\nSeven.\n\nEight.\n\n## Status\n\n0.3.4 is tested off the car only.\n',
+    'tools/automations/README.md': '# Automations backend\n\n## Section one\n\nOne.\n\n## Status\n\n' +
+      '0.3.4 is tested off the car only.\n\nChanges: [changelogs/automations.md](../../changelogs/automations.md).\n',
     'apps/automations/mgu-app.json': '{\n  "schema": 1,\n  "id": "luca_automations",\n  "version": "0.3.2",\n' +
       '  "tree": "package",\n  "modules": [\n    "src/main.js"\n  ]\n}\n',
     'apps/automations/package/package.json': '{\n  "name": "luca_automations",\n  "version": "0.3.2",\n' +
@@ -62,8 +69,7 @@ function fixture() {
       '    "name": "luca_automations",\n    "version": "0.3.2",\n    "defaultLanguage": "en_GB"\n  }\n}\n',
     'apps/automations/src/main.js': '// the app\n',
     'apps/automations/tools/test.js': '// app tests\n',
-    'apps/automations/README.md': '# Automations\n\n**Status: 0.3.1: the door hint (shown with service 0.3.2; ' +
-      'still needs only 0.3.0). 0.3.2: the buckle hint (shown with service 0.3.4).**\n\n## Build\n\n```sh\n' +
+    'apps/automations/README.md': '# Automations\n\n## Build\n\n```sh\n' +
       'node tools/build.js                                  # dist/luca_automations@0.3.2.src.tgz\n```\n',
     'native/automations/prebuilt/libroller-remap-hook.so': 'ELF 0.1.0\n',
     'native/automations/README.md': '# Native code\n\n## Status\n\nThe hook was car-tested at visit 4.\n',
@@ -112,6 +118,20 @@ function edit(repo, f, from, to) {
 }
 function commitAll(repo, msg) { git(repo, ['add', '-A']); git(repo, ['commit', '--quiet', '-m', msg]); }
 function version(repo, f) { return JSON.parse(read(repo, f)).version; }
+
+const CHANGELOG = 'changelogs/automations.md';
+// Adds an entry under a new date section at the changelog's top, as a branch does.
+function addEntry(repo, title, parts, text) {
+  edit(repo, CHANGELOG, CHANGELOG_HEAD,
+    CHANGELOG_HEAD + '## 2026-12-26\n\n### ' + title + '\nParts: ' + parts + '\n' + (text || title + '.') + '\n\n');
+}
+// The Parts line of the changelog entry with this title.
+function partsOf(repo, title) {
+  const lines = read(repo, CHANGELOG).split('\n');
+  const i = lines.indexOf('### ' + title);
+  assert.ok(i >= 0, CHANGELOG + ' has "' + title + '": ' + lines.join('\n'));
+  return lines[i + 1];
+}
 
 // Runs bump.js in the repo; returns { code, out } (stdout and stderr together).
 function bump(repo, args) {
@@ -184,45 +204,46 @@ test('minor: steps the middle number and zeroes the patch', (w) => {
   assert.strictEqual(version(repo, 'tools/automations/component.json'), '0.4.0');
 });
 
-test('README marker: Unreleased labels become the new version', (w) => {
-  const repo = w.clone('feat/marker');
-  const serviceReadme = 'tools/automations/README.md';
-  edit(repo, serviceReadme, '## Versions\n\n', '## Versions\n\n**Unreleased** (ticket 23): something.\n');
-  bumpOk(repo, ['service']);
-  let text = read(repo, serviceReadme);
-  assert.ok(text.indexOf('**0.3.5** (ticket 23): something.') >= 0, text);
-  assert.strictEqual(text.indexOf('Unreleased'), -1, text);
+// ---- the changelog's Parts lines
 
-  const appReadme = 'apps/automations/README.md';
-  edit(repo, appReadme, '# Automations\n\n', '# Automations\n\nUnreleased: the next thing.\n\n');
+test('changelog: bump fills in the branch\'s entry\'s Parts line, part by part', (w) => {
+  const repo = w.clone('feat/parts');
+  addEntry(repo, 'Something new', 'service, app');
+  bumpOk(repo, ['service']);
+  assert.strictEqual(partsOf(repo, 'Something new'), 'Parts: service 0.3.5, app');
   bumpOk(repo, ['app']);
-  text = read(repo, appReadme);
-  assert.ok(text.indexOf('0.3.3: the next thing.') >= 0, text);
-  assert.strictEqual(text.indexOf('Unreleased'), -1, text);
+  assert.strictEqual(partsOf(repo, 'Something new'), 'Parts: service 0.3.5, app 0.3.3');
+  assert.strictEqual(partsOf(repo, 'The hint'), 'Parts: service 0.3.4, app 0.3.2');
 });
 
-test('idempotent: running bump twice stays at 0.3.5 with one label', (w) => {
+test('changelog: bump without an entry naming the part sets the versions and says to add one', (w) => {
+  const repo = w.clone('feat/no-entry');
+  const before = read(repo, CHANGELOG);
+  const out = bumpOk(repo, ['service']);
+  assert.strictEqual(version(repo, 'tools/automations/component.json'), '0.3.5');
+  assert.strictEqual(read(repo, CHANGELOG), before);
+  assert.ok(out.indexOf('no entry') >= 0 && out.indexOf(CHANGELOG) >= 0, out);
+});
+
+test('idempotent: running bump twice stays at 0.3.5 in the files and the entry', (w) => {
   const repo = w.clone('feat/twice');
-  const readme = 'tools/automations/README.md';
-  edit(repo, readme, '## Versions\n\n', '## Versions\n\n**Unreleased** (ticket 23): something.\n');
+  addEntry(repo, 'Something new', 'service');
   bumpOk(repo, ['service']);
   bumpOk(repo, ['service']);
   assert.strictEqual(version(repo, 'tools/automations/component.json'), '0.3.5');
-  const text = read(repo, readme);
-  assert.strictEqual(text.split('**0.3.5**').length - 1, 1, text);
+  assert.strictEqual(partsOf(repo, 'Something new'), 'Parts: service 0.3.5');
 });
 
-test('rebase: rerun after main moved relabels this branch label only', (w) => {
-  // Simulate main moving underneath branch A: another clone bumps service and its commit is pushed straight to
-  // origin main (as if that change had been merged there).
-  const readme = 'tools/automations/README.md';
+test('rebase: rerun after main moved sets this branch\'s entry only', (w) => {
+  // Main moves underneath branch a: another clone adds an entry, bumps service and pushes straight to origin main
+  // (as if that change had been merged there). Both entries sit at the changelog's top: the union merge keeps both.
   const a = w.clone('feat/a');
-  write(a, readme, read(a, readme) + '**Unreleased** (ticket 23): branch a change.\n');
+  addEntry(a, 'Branch a change', 'service');
   bumpOk(a, ['service']);
   commitAll(a, 'branch a change');
 
   const b = w.clone('feat/b');
-  edit(b, readme, '## Versions\n\n', '## Versions\n\n**Unreleased** (ticket 24): main change.\n');
+  addEntry(b, 'Main change', 'service');
   bumpOk(b, ['service']);
   commitAll(b, 'main change');
   git(b, ['push', '--quiet', 'origin', 'HEAD:main']);
@@ -231,94 +252,64 @@ test('rebase: rerun after main moved relabels this branch label only', (w) => {
   rebase(a, 'origin/main');
   bumpOk(a, ['service']);
   assert.strictEqual(version(a, 'tools/automations/component.json'), '0.3.6');
-  const text = read(a, readme);
-  assert.ok(text.indexOf('**0.3.6** (ticket 23): branch a change.') >= 0, text);
-  assert.ok(text.indexOf('**0.3.5** (ticket 24): main change.') >= 0, text);
-  assert.strictEqual(text.indexOf('**0.3.5** (ticket 23)'), -1, text);
+  assert.strictEqual(partsOf(a, 'Branch a change'), 'Parts: service 0.3.6');
+  assert.strictEqual(partsOf(a, 'Main change'), 'Parts: service 0.3.5');
 });
 
-test('rebase: the branch\'s label is relabelled even when it sits above main\'s', (w) => {
-  // Main's new entry lands at the end of the README and this branch's near the top: the relabelling goes by
-  // which lines main has, not by their order.
-  const readme = 'tools/automations/README.md';
-  const a = w.clone('feat/a');
-  edit(a, readme, '## Versions\n\n', '## Versions\n\n**Unreleased** (ticket 23): branch a change.\n');
-  bumpOk(a, ['service']);
-  commitAll(a, 'branch a change');
-
-  const b = w.clone('feat/b');
-  write(b, readme, read(b, readme) + '**Unreleased** (ticket 24): main change.\n');
-  bumpOk(b, ['service']);
-  commitAll(b, 'main change');
-  git(b, ['push', '--quiet', 'origin', 'HEAD:main']);
-
-  git(a, ['fetch', '--quiet', 'origin']);
-  rebase(a, 'origin/main');
-  bumpOk(a, ['service']);
-  const text = read(a, readme);
-  assert.ok(text.indexOf('**0.3.6** (ticket 23): branch a change.') >= 0, text);
-  assert.ok(text.indexOf('**0.3.5** (ticket 24): main change.') >= 0, text);
-});
-
-test('an edited entry main already has keeps its label beside a new Unreleased', (w) => {
-  const readme = 'tools/automations/README.md';
+test('an edited entry main already has keeps its versions beside the branch\'s new one', (w) => {
   const repo = w.clone('feat/reword');
-  edit(repo, readme, '**0.3.4** (ticket 22): the hint.', '**0.3.4** (ticket 22): the hint, reworded.');
-  edit(repo, readme, '## Versions\n\n', '## Versions\n\n**Unreleased** (ticket 23): something.\n');
+  edit(repo, CHANGELOG, 'The hint.\n', 'The hint, reworded.\n');
+  addEntry(repo, 'Something new', 'service');
   bumpOk(repo, ['service']);
-  const text = read(repo, readme);
-  assert.ok(text.indexOf('**0.3.4** (ticket 22): the hint, reworded.') >= 0, text);
-  assert.ok(text.indexOf('**0.3.5** (ticket 23): something.') >= 0, text);
-  assert.strictEqual(text.split('**0.3.5**').length - 1, 1, text);
+  assert.strictEqual(partsOf(repo, 'The hint'), 'Parts: service 0.3.4, app 0.3.2');
+  assert.strictEqual(partsOf(repo, 'Something new'), 'Parts: service 0.3.5');
 });
 
-test('rebase: an edited entry of the version main took keeps its label beside a new Unreleased', (w) => {
+test('an entry main already has keeps its versions when the branch edits its heading', (w) => {
+  // Main's entry is known by its Parts line too, as long as that line is unchanged.
+  const a = w.clone('feat/a');
+  addEntry(a, 'Main change', 'service');
+  bumpOk(a, ['service']);
+  commitAll(a, 'main change');
+  git(a, ['push', '--quiet', 'origin', 'HEAD:main']);
+
+  const repo = w.clone('feat/retitle');
+  edit(repo, CHANGELOG, '### Main change\n', '### Main change, retitled\n');
+  addEntry(repo, 'Something new', 'service');
+  bumpOk(repo, ['service']);
+  assert.strictEqual(partsOf(repo, 'Main change, retitled'), 'Parts: service 0.3.5');
+  assert.strictEqual(partsOf(repo, 'Something new'), 'Parts: service 0.3.6');
+});
+
+test('rebase: an edited entry of the version main took keeps its versions', (w) => {
   // The branch has not bumped yet; main takes 0.3.5 meanwhile, and after the rebase the branch rewords main's
-  // 0.3.5 entry: only the Unreleased entry becomes 0.3.6.
-  const readme = 'tools/automations/README.md';
+  // 0.3.5 entry: only the branch's own entry becomes 0.3.6.
   const a = w.clone('feat/a');
-  edit(a, readme, '## Versions\n\n', '## Versions\n\n**Unreleased** (ticket 23): branch a change.\n');
+  addEntry(a, 'Branch a change', 'service');
   commitAll(a, 'branch a change');
 
   const b = w.clone('feat/b');
-  write(b, readme, read(b, readme) + '**Unreleased** (ticket 24): main change.\n');
+  addEntry(b, 'Main change', 'service');
   bumpOk(b, ['service']);
   commitAll(b, 'main change');
   git(b, ['push', '--quiet', 'origin', 'HEAD:main']);
 
   git(a, ['fetch', '--quiet', 'origin']);
   rebase(a, 'origin/main');
-  edit(a, readme, '**0.3.5** (ticket 24): main change.', '**0.3.5** (ticket 24): main change, reworded.');
+  edit(a, CHANGELOG, 'Main change.\n', 'Main change, reworded.\n');
   bumpOk(a, ['service']);
-  const text = read(a, readme);
-  assert.ok(text.indexOf('**0.3.6** (ticket 23): branch a change.') >= 0, text);
-  assert.ok(text.indexOf('**0.3.5** (ticket 24): main change, reworded.') >= 0, text);
+  assert.strictEqual(partsOf(a, 'Branch a change'), 'Parts: service 0.3.6');
+  assert.strictEqual(partsOf(a, 'Main change'), 'Parts: service 0.3.5');
 });
 
-test('rebase: more changed entries with the old label than the branch added stops and changes nothing', (w) => {
-  // The branch's own entry and its rewording of main's entry both carry 0.3.5: which one is new can't be told.
-  const readme = 'tools/automations/README.md';
-  const a = w.clone('feat/a');
-  edit(a, readme, '## Versions\n\n', '## Versions\n\n**Unreleased** (ticket 23): branch a change.\n');
-  bumpOk(a, ['service']);
-  commitAll(a, 'branch a change');
-
-  const b = w.clone('feat/b');
-  write(b, readme, read(b, readme) + '**Unreleased** (ticket 24): main change.\n');
-  bumpOk(b, ['service']);
-  commitAll(b, 'main change');
-  git(b, ['push', '--quiet', 'origin', 'HEAD:main']);
-
-  git(a, ['fetch', '--quiet', 'origin']);
-  rebase(a, 'origin/main');
-  edit(a, readme, '**0.3.5** (ticket 24): main change.', '**0.3.5** (ticket 24): main change, reworded.');
-  const before = read(a, readme);
-  const r = bump(a, ['service']);
-  assert.notStrictEqual(r.code, 0, r.out);
-  assert.ok(r.out.indexOf('**0.3.5** (ticket 23): branch a change.') >= 0, r.out);
-  assert.ok(r.out.indexOf('**0.3.5** (ticket 24): main change, reworded.') >= 0, r.out);
-  assert.strictEqual(read(a, readme), before);
-  assert.strictEqual(version(a, 'tools/automations/component.json'), '0.3.5');
+test('an entry main lacks that names an older version than main\'s is history and keeps it', (w) => {
+  // Its version is below main's, so it is not this branch's release.
+  const repo = w.clone('feat/history');
+  edit(repo, CHANGELOG, '## 2026-12-18\n\n', '## 2026-12-18\n\n### Moved\nParts: service 0.3.2\nMoved.\n\n');
+  addEntry(repo, 'Something new', 'service');
+  bumpOk(repo, ['service']);
+  assert.strictEqual(partsOf(repo, 'Moved'), 'Parts: service 0.3.2');
+  assert.strictEqual(partsOf(repo, 'Something new'), 'Parts: service 0.3.5');
 });
 
 // ---- check
@@ -343,12 +334,73 @@ test('--check fails on a changed shipped file without a bump', (w) => {
   });
 });
 
-test('--check passes after changing a service file and bumping', (w) => {
+test('--check passes after changing a service file, adding an entry and bumping', (w) => {
   const repo = w.clone('feat/bumped');
   write(repo, 'tools/automations/lib/a.js', read(repo, 'tools/automations/lib/a.js') + '// changed\n');
+  addEntry(repo, 'Something new', 'service');
   bumpOk(repo, ['service']);
   const out = bumpOk(repo, ['--check']);
   assert.ok(out.indexOf('passed') >= 0, out);
+});
+
+test('--check fails when a changed part has no entry naming its new version', (w) => {
+  const repo = w.clone('feat/no-entry-check');
+  write(repo, 'tools/automations/lib/a.js', read(repo, 'tools/automations/lib/a.js') + '// changed\n');
+  bumpOk(repo, ['service']);
+  const r = bump(repo, ['--check']);
+  assert.strictEqual(r.code, 1, r.out);
+  assert.ok(r.out.indexOf('FAIL service:') >= 0 && r.out.indexOf('service 0.3.5') >= 0, r.out);
+});
+
+test('--check fails on a Parts line naming a part without its version', (w) => {
+  const repo = w.clone('feat/open-entry');
+  write(repo, 'tools/automations/lib/a.js', read(repo, 'tools/automations/lib/a.js') + '// changed\n');
+  addEntry(repo, 'Something new', 'service');
+  bumpOk(repo, ['service']);
+  addEntry(repo, 'Later', 'service');
+  const r = bump(repo, ['--check']);
+  assert.strictEqual(r.code, 1, r.out);
+  assert.ok(r.out.indexOf('"Later"') >= 0 && r.out.indexOf('without a version') >= 0, r.out);
+});
+
+test('--check fails on a Parts line naming a part outside its file\'s product', (w) => {
+  const repo = w.clone('feat/other-product');
+  write(repo, 'changelogs/products.json', '{\n  "automations": { "parts": ["service", "app"] },\n' +
+    '  "roller": { "parts": ["hook"] }\n}\n');
+  write(repo, 'changelogs/roller.md', '# Roller changelog\n');
+  addEntry(repo, 'Hook in the wrong file', 'hook 0.1.0');
+  const r = bump(repo, ['--check']);
+  assert.strictEqual(r.code, 1, r.out);
+  assert.ok(r.out.indexOf('"Hook in the wrong file"') >= 0 && r.out.indexOf('not a part of automations') >= 0, r.out);
+});
+
+test('--check fails on a Parts version that does not match the part\'s version files', (w) => {
+  // Above the files' version, and this branch's entry naming main's version while the files are past it.
+  [{ parts: 'service 0.3.7', says: 'above' }, { parts: 'service 0.3.4', says: '0.3.5' }].forEach((c) => {
+    const repo = w.clone('feat/mismatch-' + c.parts.replace(/\W/g, '-'));
+    write(repo, 'tools/automations/lib/a.js', read(repo, 'tools/automations/lib/a.js') + '// changed\n');
+    bumpOk(repo, ['service']);
+    addEntry(repo, 'Something new', c.parts);
+    const r = bump(repo, ['--check']);
+    assert.strictEqual(r.code, 1, c.parts + ': ' + r.out);
+    assert.ok(r.out.indexOf('"Something new"') >= 0 && r.out.indexOf(c.says) >= 0, c.parts + ': ' + r.out);
+  });
+});
+
+test('--check fails on a new entry with a heading main already has, and says so', (w) => {
+  const repo = w.clone('feat/same-heading');
+  addEntry(repo, 'The hint', 'service');
+  const r = bump(repo, ['--check']);
+  assert.strictEqual(r.code, 1, r.out);
+  assert.ok(r.out.indexOf('"The hint"') >= 0 && r.out.indexOf('heading') >= 0, r.out);
+});
+
+test('--check fails on an entry without a Parts line', (w) => {
+  const repo = w.clone('feat/no-parts');
+  edit(repo, CHANGELOG, CHANGELOG_HEAD, CHANGELOG_HEAD + '## 2026-12-26\n\n### No parts\nJust text.\n\n');
+  const r = bump(repo, ['--check']);
+  assert.strictEqual(r.code, 1, r.out);
+  assert.ok(r.out.indexOf('"No parts"') >= 0 && r.out.indexOf('Parts:') >= 0, r.out);
 });
 
 test('--check fails when app version files disagree', (w) => {
@@ -357,16 +409,6 @@ test('--check fails when app version files disagree', (w) => {
   const r = bump(repo, ['--check']);
   assert.strictEqual(r.code, 1, r.out);
   assert.ok(r.out.indexOf('disagree') >= 0, r.out);
-});
-
-test('--check fails on leftover Unreleased marker after a bump', (w) => {
-  const repo = w.clone('feat/marker-check');
-  write(repo, 'tools/automations/lib/a.js', read(repo, 'tools/automations/lib/a.js') + '// changed\n');
-  bumpOk(repo, ['service']);
-  edit(repo, 'tools/automations/README.md', '## Versions\n\n', '## Versions\n\n**Unreleased** (ticket 23): later.\n');
-  const r = bump(repo, ['--check']);
-  assert.strictEqual(r.code, 1, r.out);
-  assert.ok(r.out.indexOf('Unreleased') >= 0, r.out);
 });
 
 test('--check passes when only an unshipped file changes', (w) => {
@@ -380,12 +422,14 @@ test('two branches bumping to the same version: one must rebase and bump again',
   const b = w.clone('feat/two-b');
   const c = w.clone('feat/two-c');
   write(b, 'tools/automations/lib/a.js', read(b, 'tools/automations/lib/a.js') + '// branch b\n');
+  addEntry(b, 'Branch b change', 'service');
   bumpOk(b, ['service']);
   const outB = bumpOk(b, ['--check']);
   assert.ok(outB.indexOf('passed') >= 0, outB);
   commitAll(b, 'branch b');
 
   write(c, 'tools/automations/lib/a.js', read(c, 'tools/automations/lib/a.js') + '// branch c\n');
+  addEntry(c, 'Branch c change', 'service');
   bumpOk(c, ['service']);
   const outC = bumpOk(c, ['--check']);
   assert.ok(outC.indexOf('passed') >= 0, outC);
@@ -400,6 +444,32 @@ test('two branches bumping to the same version: one must rebase and bump again',
   rebase(c, 'origin/main');
   bumpOk(c, ['service']);
   assert.strictEqual(version(c, 'tools/automations/component.json'), '0.3.6');
+  assert.strictEqual(partsOf(c, 'Branch c change'), 'Parts: service 0.3.6');
+  assert.strictEqual(partsOf(c, 'Branch b change'), 'Parts: service 0.3.5');
+  const out = bumpOk(c, ['--check', '--no-fetch']);
+  assert.ok(out.indexOf('passed') >= 0, out);
+});
+
+test('two branches adding entries at the changelog\'s top: the union merge keeps both, no conflict', (w) => {
+  // Neither touches a shipped file, so only the changelog differs; a plain rebase must go through on its own.
+  const b = w.clone('feat/entry-b');
+  const c = w.clone('feat/entry-c');
+  addEntry(b, 'Branch b change', 'service 0.3.4');
+  commitAll(b, 'branch b');
+  git(b, ['push', '--quiet', 'origin', 'HEAD:main']);
+  addEntry(c, 'Branch c change', 'app 0.3.2');
+  commitAll(c, 'branch c');
+
+  git(c, ['fetch', '--quiet', 'origin']);
+  const r = childProcess.spawnSync('git', ['rebase', 'origin/main'], { cwd: c, env: GIT_ENV, encoding: 'utf8' });
+  assert.strictEqual(r.status, 0, 'git rebase without a conflict: ' + r.stdout + r.stderr);
+  assert.strictEqual(partsOf(c, 'Branch b change'), 'Parts: service 0.3.4');
+  assert.strictEqual(partsOf(c, 'Branch c change'), 'Parts: app 0.3.2');
+  assert.strictEqual(read(c, CHANGELOG).indexOf('<<<<<<<'), -1, read(c, CHANGELOG));
+
+  // Both added the same date heading: the merge keeps the lines both sides share once.
+  const text = read(c, CHANGELOG);
+  assert.strictEqual(text.split('## 2026-12-26\n').length - 1, 1, text);
   const out = bumpOk(c, ['--check', '--no-fetch']);
   assert.ok(out.indexOf('passed') >= 0, out);
 });
