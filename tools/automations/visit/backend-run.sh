@@ -2,7 +2,7 @@
 # Automations backend run by hand for a fixed time (optional part of the first car test): the real automations.js
 # on the car's Node runs the helper as the service would, and the master switch is tried once. Streamed:
 #
-#   hu 'sh -s 240' < thefrixfix-car-apps-dev/tools/automations/visit/backend-run.sh > temp/visit4/backend.log
+#   hu 'sh -s 240' < mgu-apps/tools/automations/visit/backend-run.sh > temp/visit4/backend.log
 #
 #   $1  total seconds (default 240, 20 to 600), in four equal steps:
 #       1. rollerRemap on: the roller steps the volume       2. master off: helper stopped, flag file written,

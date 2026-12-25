@@ -1,4 +1,4 @@
-# thefrixfix-car-apps-dev
+# mgu-apps
 
 Small comfort automations for a BMW with the MGU head unit (iDrive 7, built for an M440i on firmware P18_23w44.2-1-3).
 They install from the [mgu-store](#installing), an app store for the head unit, and you switch them on and off in an iDrive app.
@@ -27,7 +27,7 @@ Every behaviour has passed its tests off the car; what hasn't been seen working 
 
 It needs an iDrive 7 head unit with robertnisipeanu's [mgu-store](https://github.com/robertnisipeanu/mgu-store) installed; its README says how to set it up.
 
-1. Store → **Sources** → **Add source**: `TheFrixFix/thefrixfix-car-apps-dev`, **Branch** `main`.
+1. Store → **Sources** → **Add source**: `TheFrixFix/mgu-apps`, **Branch** `main`.
 2. Install **Automations**; the Store adds the **Automations service** with it.
 3. Optionally install **Automations: roller hook**, then Store → **Restart now**: the hook loads into the HMI at the next head-unit start.
 4. In the app, switch Automations on, then the features you want.
