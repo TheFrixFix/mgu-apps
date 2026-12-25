@@ -260,6 +260,67 @@ test('rebase: the branch\'s label is relabelled even when it sits above main\'s'
   assert.ok(text.indexOf('**0.3.5** (ticket 24): main change.') >= 0, text);
 });
 
+test('an edited entry main already has keeps its label beside a new Unreleased', (w) => {
+  const readme = 'tools/automations/README.md';
+  const repo = w.clone('feat/reword');
+  edit(repo, readme, '**0.3.4** (ticket 22): the hint.', '**0.3.4** (ticket 22): the hint, reworded.');
+  edit(repo, readme, '## Versions\n\n', '## Versions\n\n**Unreleased** (ticket 23): something.\n');
+  bumpOk(repo, ['service']);
+  const text = read(repo, readme);
+  assert.ok(text.indexOf('**0.3.4** (ticket 22): the hint, reworded.') >= 0, text);
+  assert.ok(text.indexOf('**0.3.5** (ticket 23): something.') >= 0, text);
+  assert.strictEqual(text.split('**0.3.5**').length - 1, 1, text);
+});
+
+test('rebase: an edited entry of the version main took keeps its label beside a new Unreleased', (w) => {
+  // The branch has not bumped yet; main takes 0.3.5 meanwhile, and after the rebase the branch rewords main's
+  // 0.3.5 entry: only the Unreleased entry becomes 0.3.6.
+  const readme = 'tools/automations/README.md';
+  const a = w.clone('feat/a');
+  edit(a, readme, '## Versions\n\n', '## Versions\n\n**Unreleased** (ticket 23): branch a change.\n');
+  commitAll(a, 'branch a change');
+
+  const b = w.clone('feat/b');
+  write(b, readme, read(b, readme) + '**Unreleased** (ticket 24): main change.\n');
+  bumpOk(b, ['service']);
+  commitAll(b, 'main change');
+  git(b, ['push', '--quiet', 'origin', 'HEAD:main']);
+
+  git(a, ['fetch', '--quiet', 'origin']);
+  rebase(a, 'origin/main');
+  edit(a, readme, '**0.3.5** (ticket 24): main change.', '**0.3.5** (ticket 24): main change, reworded.');
+  bumpOk(a, ['service']);
+  const text = read(a, readme);
+  assert.ok(text.indexOf('**0.3.6** (ticket 23): branch a change.') >= 0, text);
+  assert.ok(text.indexOf('**0.3.5** (ticket 24): main change, reworded.') >= 0, text);
+});
+
+test('rebase: more changed entries with the old label than the branch added stops and changes nothing', (w) => {
+  // The branch's own entry and its rewording of main's entry both carry 0.3.5: which one is new can't be told.
+  const readme = 'tools/automations/README.md';
+  const a = w.clone('feat/a');
+  edit(a, readme, '## Versions\n\n', '## Versions\n\n**Unreleased** (ticket 23): branch a change.\n');
+  bumpOk(a, ['service']);
+  commitAll(a, 'branch a change');
+
+  const b = w.clone('feat/b');
+  write(b, readme, read(b, readme) + '**Unreleased** (ticket 24): main change.\n');
+  bumpOk(b, ['service']);
+  commitAll(b, 'main change');
+  git(b, ['push', '--quiet', 'origin', 'HEAD:main']);
+
+  git(a, ['fetch', '--quiet', 'origin']);
+  rebase(a, 'origin/main');
+  edit(a, readme, '**0.3.5** (ticket 24): main change.', '**0.3.5** (ticket 24): main change, reworded.');
+  const before = read(a, readme);
+  const r = bump(a, ['service']);
+  assert.notStrictEqual(r.code, 0, r.out);
+  assert.ok(r.out.indexOf('**0.3.5** (ticket 23): branch a change.') >= 0, r.out);
+  assert.ok(r.out.indexOf('**0.3.5** (ticket 24): main change, reworded.') >= 0, r.out);
+  assert.strictEqual(read(a, readme), before);
+  assert.strictEqual(version(a, 'tools/automations/component.json'), '0.3.5');
+});
+
 // ---- check
 
 test('--check passes on a fresh clone', (w) => {

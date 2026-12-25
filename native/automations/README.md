@@ -27,4 +27,4 @@ On the Mac, with Docker running and the car's own libraries in `CAR_LIBS` (copie
 
 ## Versions of the roller hook
 
-**0.2.0** (not yet tested on a car; works with any service, and the press needs service 0.4.7): the roller's press goes to the helper while "Roller press mutes" is on, and to the iDrive as before otherwise.
+**0.2.0** (works with any service, and the press needs service 0.4.7): the roller's press goes to the helper while "Roller press mutes" is on, and to the iDrive as before otherwise.
