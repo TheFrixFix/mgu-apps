@@ -43,6 +43,7 @@ A suite's FAILED line names its failed tests (at most five, then `and N more`) a
 
 **CI** (`.github/workflows/test.yml`; its header says what runs when, and why) runs the same suites on GitHub's x86_64 runners, the car's architecture: a Mac's colima runs the image as arm64.
 `.github/workflows/versions.yml` runs `scripts/bump.js --check` on each pull request.
+`.github/workflows/promotion.yml` runs `scripts/promote.js --check` (the promotion gate) on each pull request into `main`, and `sync-next.yml` brings each push to `main` back into `next`.
 Each check name shows up once on a commit, so any of them can be a required check: a new job in `test.yml` takes its name from its matrix, as the others do, and one that runs on a single event goes in a workflow of its own on that event (`test.yml`'s header says why).
 
 ## Releasing

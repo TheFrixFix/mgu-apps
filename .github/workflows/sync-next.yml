@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# After a push to main (a promotion's merge commit), brings main back into next: a fast-forward when next hasn't
+# moved since the promoted commit, else a merge commit of main into next ("Sync main into next after <promotion>").
+# It never resolves a conflict: main holds nothing next lacks, so a merge that isn't clean means that rule was
+# broken, and the job fails for a person to look at.
+# Before next exists it does nothing. A push it makes with the workflow's token starts no other workflow, so the
+# sync commit gets no test run of its own; it changes no file next didn't already have from main.
+# Pushing to next needs next's ruleset to let this workflow through.
+name: sync next
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-next
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: sync main into next
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: fast-forward or merge main into next
+        run: |
+          set -eu
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if ! git ls-remote --exit-code --heads origin next >/dev/null; then
+            echo "No next branch yet: nothing to sync."
+            exit 0
+          fi
+          # A push refused because next moved meanwhile (a pull request merged) starts over from a fresh fetch.
+          for try in 1 2 3; do
+            git fetch --quiet origin +refs/heads/main:refs/remotes/origin/main +refs/heads/next:refs/remotes/origin/next
+            if git merge-base --is-ancestor origin/main origin/next; then
+              echo "next already has main: nothing to sync."
+              exit 0
+            elif git merge-base --is-ancestor origin/next origin/main; then
+              echo "next hasn't moved since the promotion: fast-forwarding it to main."
+              git push origin refs/remotes/origin/main:refs/heads/next && exit 0
+            else
+              subject=$(git log -1 --format=%s origin/main)
+              git checkout --quiet -B next origin/next
+              if ! git merge --no-ff --no-edit -m "Sync main into next after ${subject}" origin/main; then
+                git merge --abort || true
+                echo "::error::main doesn't merge cleanly into next: main must hold nothing next lacks. Nothing was pushed; merge it by hand after finding the commit that broke that rule."
+                exit 1
+              fi
+              git push origin HEAD:refs/heads/next && exit 0
+            fi
+            echo "The push to next was refused (try ${try} of 3); fetching again."
+            sleep 5
+          done
+          echo "::error::next kept moving, or the push to next is refused: nothing was synced."
+          exit 1

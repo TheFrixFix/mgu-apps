@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# On a pull request into main (stable), the promotion gate: scripts/promote.js --check, which fails unless the pull
+# request's head is a commit on next with main as its ancestor, no part version it promotes is still on
+# docs/not-yet-tested.md, and its body's gate table says where each promoted part version was seen on the car.
+# Its own workflow, on pull_request into main only, so no other event reports a skipped job by this name
+# (test.yml's header). It reruns when the body is edited, since the gate table is filled in there.
+# The check name is a required check in main's ruleset: renaming it means changing the ruleset too.
+name: promotion
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: promotion-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: promotion gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # main's copy of the scripts judges the pull request, so a pull request can't change the gate it is judged
+      # by. The head and the body come from the event ($GITHUB_EVENT_PATH), never through the shell.
+      # promote.js's own tests run in test.yml.
+      - name: promote.js --check, as main has it
+        run: |
+          set -eu
+          gate="$RUNNER_TEMP/gate"
+          mkdir -p "$gate"
+          git show origin/main:scripts/promote.js > "$gate/promote.js"
+          git show origin/main:scripts/bump.js > "$gate/bump.js"
+          node "$gate/promote.js" --check
