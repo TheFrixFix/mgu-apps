@@ -5,10 +5,11 @@
 //
 // A feature module is an EventEmitter with:
 //   name                         its key in settings.json, in the state and in `set`'s "feature"
-//   loadSettings(raw, fileVersion) -> section
+//   loadSettings(raw, fileVersion, note) -> section
 //                                its settings section, normalized: raw is what the file holds (anything, or undefined
-//                                for a fresh or broken file), fileVersion the file's "version". The section always has
-//                                a boolean `enabled`; unknown fields should be kept (rollback)
+//                                for a fresh or broken file), fileVersion the file's "version", note(text) (may be
+//                                absent) logs a change a migration made to a saved value. The section always has a
+//                                boolean `enabled`; unknown fields should be kept (rollback)
 //   parseSet(msg, section) -> { patch } | { error }
 //                                the `set` line's fields other than cmd, id, feature and enabled (checked here):
 //                                its own settings to merge into the section, or why the line is refused; section is

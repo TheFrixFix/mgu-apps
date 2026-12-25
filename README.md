@@ -32,7 +32,6 @@ It needs an iDrive 7 head unit with robertnisipeanu's [mgu-store](https://github
 3. Optionally install **Automations: roller hook**, then Store → **Restart now**: the hook loads into the HMI at the next head-unit start.
 4. In the app, switch Automations on, then the features you want.
    Easy exit needs no hook and no restart, but the easy exit of IterioDev's Comfort (its Seats app) must be off.
-   Easy exit starts in shadow mode: it logs what it would do but moves no seat until shadow mode is turned off over SSH ([docs/automations-protocol.md](docs/automations-protocol.md), "Shadow mode").
 
 Removing: remove the hook first, then the app, then the service (the Store won't remove a part another one still needs), then restart the head unit.
 The Store's removal leaves nothing behind.

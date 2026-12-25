@@ -17,7 +17,7 @@ Change it only together with both sides and their tests (the lists that repeat i
 On connect, and to every client after any change (coalesced, at most every 100 ms), the **whole state**:
 
 ```json
-{"state":{"version":1,"master":{"enabled":true,"hookLoaded":true,"restartNeeded":false},"rollerRemap":{"enabled":true,"status":"active","detail":"","acceleration":"medium","accelerationApplied":"medium","doubleSteps":false,"pressMutes":false,"pressSupported":true},"easyExit":{"enabled":true,"status":"ready","detail":"","exitMode":"fixed","moveBack":"medium","saveAllAxes":false,"exitPosition":{"SLV":32800,"SHV":32500},"rearBlock":true,"returnIfMoved":true,"shadow":true,"passenger":{"enabled":false,"status":"off","detail":"","exitMode":"automatic","moveBack":"medium","saveAllAxes":false,"exitPosition":null,"rearBlock":true,"returnIfMoved":true}}}}
+{"state":{"version":1,"master":{"enabled":true,"hookLoaded":true,"restartNeeded":false},"rollerRemap":{"enabled":true,"status":"active","detail":"","acceleration":"medium","accelerationApplied":"medium","doubleSteps":false,"pressMutes":false,"pressSupported":true},"easyExit":{"enabled":true,"status":"ready","detail":"","exitMode":"fixed","moveBack":"medium","saveAllAxes":false,"exitPosition":{"SLV":32800,"SHV":32500},"rearBlock":true,"returnIfMoved":true,"shadow":false,"passenger":{"enabled":false,"status":"off","detail":"","exitMode":"automatic","moveBack":"medium","saveAllAxes":false,"exitPosition":null,"rearBlock":true,"returnIfMoved":true}}}}
 ```
 
 | Field | Meaning |
@@ -45,7 +45,7 @@ On connect, and to every client after any change (coalesced, at most every 100 m
 | `easyExit.passenger` | the passenger seat's own settings, nested: `enabled` (default **off**; off for a file without the part, and for an invalid part), `exitMode`, `moveBack`, `saveAllAxes`, `exitPosition`, `rearBlock`, `returnIfMoved` (the passenger's own, as the driver's below but for the passenger seat and the rear-right belt; a part without them takes the top-level values once, when loaded); plus `status` and `detail` with the same values as `easyExit.status` / `detail`. `shadow` is shared. A backend without `easyExit.passenger` is older: the app greys out the Passenger seat row and its exit position rows; one whose `passenger` has no `rearBlock` / `returnIfMoved` is older too (its top-level ones act on both seats): the app greys out the passenger's two rows |
 | `easyExit.rearBlock` | the driver's "Not with rear passengers", persisted, default on (the passenger's is `easyExit.passenger.rearBlock`, the same for its seat). Each rear belt blocks only the seat in front of it (rear-left the driver's, rear-right the passenger's), and only while that seat's own `rearBlock` is on. A belt heard buckled behind a seat is remembered for that seat until the next switch-on after the car was switched off, so the switch-off (driver) or unbuckling (passenger) moves that seat back nothing (`blocked`) even if the belt is unbuckled by then; a buckle during that seat's exit stops it, and the return's rearward hold and stop follow the belt heard buckled now |
 | `easyExit.returnIfMoved` | the driver's "Return even if moved", persisted, default on (the passenger's is `easyExit.passenger.returnIfMoved`, the same for its seat). Off: the seat moved while out (its position, read as the return is about to start, is neither where the exit left it nor where the passenger/driver sat), or moved with the driver's seat switch during the return, stays where it was put, and the sitting position is dropped. A fold for rear access never counts as moved |
-| `easyExit.shadow` | shadow mode, persisted, default **on**: a missing or non-boolean value, an old or broken settings file all count as on; only exactly `false` lets motors run. In shadow mode easy exit runs its whole logic for both seats on the car's live signals with every motor command cut off between the core and the car helper, using a virtual seat per seat (driver and passenger) and its own shadow state file and log. Not shown in the app. Changing it is refused unless easy exit is already off for both seats (`enabled` false and `passenger.enabled` false) and no move of either seat runs, and never in a `set` with `enabled: true` or `passenger.enabled: true` |
+| `easyExit.shadow` | shadow mode, persisted, default **off**, a switch for development: only exactly `true` in a settings file of version 4 or newer turns it on; a missing or non-boolean value, a broken file and any file older than version 4 count as off (a backend before 0.4.8 had it on by default). In shadow mode easy exit runs its whole logic for both seats on the car's live signals with every motor command cut off between the core and the car helper, using a virtual seat per seat (driver and passenger) and its own shadow state file and log. Not shown in the app. Changing it is refused unless easy exit is already off for both seats (`enabled` false and `passenger.enabled` false) and no move of either seat runs, and never in a `set` with `enabled: true` or `passenger.enabled: true` |
 
 `rollerRemap.status` values:
 
@@ -98,7 +98,7 @@ Replies to commands:
 {"cmd":"set","id":6,"feature":"easyExit","exitMode":"fixed"}
 {"cmd":"set","id":7,"feature":"easyExit","moveBack":"max","saveAllAxes":true}
 {"cmd":"set","id":9,"feature":"easyExit","rearBlock":false}
-{"cmd":"set","id":10,"feature":"easyExit","shadow":false}
+{"cmd":"set","id":10,"feature":"easyExit","shadow":true}
 {"cmd":"set","id":11,"feature":"easyExit","passenger":{"enabled":true,"exitMode":"fixed","saveAllAxes":false}}
 {"cmd":"set","id":13,"feature":"easyExit","passenger":{"rearBlock":false,"returnIfMoved":true}}
 {"cmd":"saveExitPosition","id":8,"seat":"driver"}
@@ -206,7 +206,7 @@ A client needs the settings and statuses above; this section adds the facts a se
   - The fold ID goes away 0.6-1.6 s before the module's first position event of its drive back after the raise.
   - A fold for rear access returns the seat exactly, or (seen after two exits) to the fore-aft position from before the exit; the height came back with it once and stayed up once.
   - The car's own memory recall after a driver-profile change moves the seat to the new profile's position.
-- **Shadow mode** (`easyExit.shadow`, on by default, both seats): the core runs unchanged on the car's live signals, but every line it sends goes through one allowlist (`lib/easy-exit/shadow.js`) before the helper.
+- **Shadow mode** (`easyExit.shadow`, off by default, both seats; a switch for development, not in the app): the core runs unchanged on the car's live signals, but every line it sends goes through one allowlist (`lib/easy-exit/shadow.js`) before the helper.
   - Passes: `sub` lines, and gateway calls that decode exactly to the position read (`22 d7 02`) or either session (`10 03`, `10 01`), to a seat's module that is on or was switched off while a move of it is still ending.
     A passenger seat that was never on sends nothing to `0x6E`.
   - Answered, never sent: motor jobs and STOPs of either seat (exact `2e d7 08 <axis> <dir> <pwm>` calls, with the STOP's optional `urgent`).
@@ -219,9 +219,9 @@ A client needs the settings and statuses above; this section adds the facts a se
   - Its state file is `/var/opt/automations/easy-exit-shadow.json` (`AUTOMATIONS_EASY_EXIT_SHADOW_STATE`, default beside `easy-exit.json`): the core's saved state and both virtual offsets.
     A file from before the passenger seat has a flat driver offset and loads as the driver's with the passenger off.
     The real `easy-exit.json` is never read, written or deleted in shadow mode.
-  - Changing `shadow` re-initialises the core from the other file; going back to real mode deletes the shadow file.
+  - Changing `shadow` re-initialises the core from the other file; going back to real mode deletes the shadow file, and so does a service start in real mode (a missing file is fine).
     A seat's offset is reset to 0 before saving once its saved state has no sitting position.
-  - To turn it off: with both seats' easy exit off and no move running, `set` `easyExit.shadow` to `false` (never in the same `set` as `enabled: true` or `passenger.enabled: true`), then switch easy exit on.
+  - To turn it on or off: with both seats' easy exit off and no move running, `set` `easyExit.shadow` to `true` or `false` (never in the same `set` as `enabled: true` or `passenger.enabled: true`), then switch easy exit on.
 - **Decision log** (both modes): `/var/opt/automations/easy-exit.log` (`AUTOMATIONS_EASY_EXIT_LOG`, default beside `easy-exit.json`).
   - Appended, one ISO wall-clock line per entry, rotated at 256 KB to one `.1` file.
   - Entries: `service start` with `mode shadow` or `mode live` and the service version; mode changes; every core log line; every status change; motor job sequences (axis, direction, start, STOP, positions; repeats summarised) with `would send` (shadow), `sent` (live) or `not sent: helper down`; the real position at the start and end of each move (shadow mode adds the virtual one).
@@ -246,8 +246,8 @@ A client needs the settings and statuses above; this section adds the facts a se
   It is on unless exactly `false`: a missing or unreadable file, or one that isn't JSON, is on; with no `/var/opt/iteriodev-comfort` folder Comfort isn't installed, and it is off.
   Comfort may stay installed; only its easy exit has to be off (Seats app).
   Details: `docs/automations-backend.md`, "Comfort's easy exit".
-- **Settings:** `easyExit: { "enabled": bool, "exitMode", "moveBack", "saveAllAxes", "exitPosition", "passenger": { "enabled": bool, "exitMode", "moveBack", "saveAllAxes", "exitPosition", "rearBlock", "returnIfMoved" }, "rearBlock", "returnIfMoved", "shadow" }` in `settings.json`, settings version 3.
-  A missing or unknown value reads as its default; `shadow` is on unless exactly `false`; `passenger.enabled` defaults to off; an invalid passenger part falls back to the whole passenger part off with defaults.
+- **Settings:** `easyExit: { "enabled": bool, "exitMode", "moveBack", "saveAllAxes", "exitPosition", "passenger": { "enabled": bool, "exitMode", "moveBack", "saveAllAxes", "exitPosition", "rearBlock", "returnIfMoved" }, "rearBlock", "returnIfMoved", "shadow" }` in `settings.json`, settings version 4.
+  A missing or unknown value reads as its default; `shadow` is off unless exactly `true` in a file of version 4 or newer: an older file reads it as off whatever it holds, and the service log says `settings: version <n> file: easy exit shadow mode turned off` when that changed a saved `true`; `passenger.enabled` defaults to off; an invalid passenger part falls back to the whole passenger part off with defaults.
   The top-level `rearBlock` and `returnIfMoved` are the driver's; `shadow` is shared by both seats.
   A passenger part without its own `rearBlock` or `returnIfMoved` (or an invalid part) takes the top-level value as loaded, and the next write saves it in the part, so from then on the two are independent.
   A backend from before the split ignores the passenger's two keys and uses the top-level ones for both seats.

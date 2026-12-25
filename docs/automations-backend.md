@@ -9,9 +9,9 @@ The service serves the control socket of [`docs/automations-protocol.md`](automa
   What is car-tested: "Status" below.
   What the backend does with the car, its files and settings: the protocol doc's "How the backend carries out `easyExit`".
 
-**Shadow mode is on by default** (`easyExit.shadow`: true unless exactly `false`): easy exit runs on the car's live signals, but no motor command reaches the car; a virtual seat per seat and the decision log (`easy-exit.log`) show what it would have done.
-It is a test aid, not a safety model.
-How to turn it off: the protocol doc's "Shadow mode".
+**Shadow mode is off by default** (`easyExit.shadow`: false unless exactly `true` in a settings file of version 4 or newer): with it on, easy exit runs on the car's live signals, but no motor command reaches the car; a virtual seat per seat and the decision log (`easy-exit.log`) show what it would have done.
+It is a test aid for development, not a safety model: it is how a new car signal or a change to the core is watched on the car without motion.
+The app has no switch for it; how to turn it on and off: the protocol doc's "Shadow mode".
 
 Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
 
@@ -181,4 +181,4 @@ Easy exit (0.2.0) decided right in shadow mode on the car and moved the seat the
 0.4.2's return waiting for the seat module's own drive back after a fold passed at visit 10 (2026-12-20), and so did 0.4.3's exit after a remote start.
 0.4.4's exit on unbuckling with the door open, with the car on, passed at visit 11 (2026-12-20), and with it 0.3.1's forward tap of the driver's switch stopping the exit and 0.3.2's return when the door shuts last.
 What isn't tested on the car yet is listed once, in [not-yet-tested.md](not-yet-tested.md).
-Shadow mode is still the default on a fresh install: real seat motion needs `easyExit.shadow` set to `false`; an update keeps the setting.
+Up to 0.4.7, shadow mode was the default on a fresh install, so the car tested here moves its seat because `easyExit.shadow` was set to `false` by hand (visit 6); 0.4.8 starts live and reads that setting as off in any older file.
