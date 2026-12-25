@@ -17,6 +17,7 @@
 //   doorShut, switchedOn, rearLeftBuckled, rearRightBuckled, passengerUnbuckled, passengerBuckled,
 //   passengerOccupied, seatHeld, memoryPressed, knownProfile, folded
 //                                      the levels the state machine checks, each from the values heard now
+//   exitProfile                        the driver profile number an exit starting now saves
 //   moduleBusy, moduleIdleAt           whether the seat module moves a seat by itself now (its backrest folded, or
 //                                      its own fore-aft position changed within MODULE_QUIET_MS), and from when not
 //   exitIdleAt                         the same for the driver's exit on unbuckling, a driver profile change included
@@ -50,8 +51,9 @@ const CC_FOLD_DR = 0x0117;
 const CC_FOLD_PS = 0x0118;
 
 // beltDRZeroAt: when the driver's belt was last heard 0 with only unknown values since, else null.
-// beltDRSure: the driver's belt when last heard exactly 0 or 1. profileSure: the last known driver profile number;
-// profileAt: when it last changed to another (not when first heard).
+// beltDRSure: the driver's belt when last heard exactly 0 or 1. profileSure: the last known driver profile number,
+// also one heard before a sleep (the core keeps it across a wake, not across a helper restart); profileAt: when it last
+// changed to another (not when first heard since the start or a helper restart).
 // posDR / posPS: the seat module's own fore-aft byte; posDRAt / posPSAt: when it last changed (not when first heard).
 // foldDR / foldPS: that front backrest heard folded; foldDRGoneAt / foldPSGoneAt: when the fold was last heard gone.
 // remoteStartSure: "no remote start" can be relied on: its value, or the car on, was heard since the start or the last
@@ -242,6 +244,13 @@ function memoryPressed(car) { return car.seatMemDR === 1 || car.seatMemDR === 2;
 // value, a non-integer or null while unheard is not known).
 function knownProfile(v) { return typeof v === 'number' && v % 1 === 0 && ((v >= 0 && v <= 6) || v === 10); }
 
+// The driver profile number an exit starting now saves: the known number heard, or with none heard since a wake the last
+// one known before the sleep; null when neither (an unknown number heard, or nothing since the start).
+function exitProfile(car) {
+  if (knownProfile(car.profile)) return car.profile;
+  return car.profile === null ? car.profileSure : null;
+}
+
 // A seat's front backrest heard folded now (driver by default, or 'passenger'); unheard is not folded.
 function folded(car, seat) { return (seat === 'passenger' ? car.foldPS : car.foldDR) === true; }
 
@@ -305,5 +314,5 @@ module.exports = { init: init, onEvent: onEvent, standing: standing, staleAt: st
   gettingOut: gettingOut,
   rearLeftBuckled: rearLeftBuckled, rearRightBuckled: rearRightBuckled, passengerUnbuckled: passengerUnbuckled,
   passengerBuckled: passengerBuckled, passengerOccupied: passengerOccupied,
-  seatHeld: seatHeld, memoryPressed: memoryPressed, knownProfile: knownProfile, folded: folded,
+  seatHeld: seatHeld, memoryPressed: memoryPressed, knownProfile: knownProfile, exitProfile: exitProfile, folded: folded,
   moduleIdleAt: moduleIdleAt, moduleBusy: moduleBusy, exitIdleAt: exitIdleAt, forgetMovedSince: forgetMovedSince, switchText: switchText, COND: COND, GEAR_P: GEAR_P };

@@ -649,7 +649,8 @@ function guard(s, ctx) {
 // monotonic one since the last input; without a boot clock (on this input or the last), the wall clock gained or
 // lost that much. A step of the wall clock alone is only logged.
 // The remote-start value is kept (the car sends it only on subscribe and on change; a remote start that wakes
-// the unit is a change). A wake forgets the driver's remembered return trigger.
+// the unit is a change). So is the last known driver profile number, to compare the first one after the wake with
+// (signals.onEvent, signals.exitProfile). A wake forgets the driver's remembered return trigger.
 function wakeCheck(s, ctx) {
   const gap = ctx.wall - ctx.now;
   const bootGap = typeof ctx.boot === 'number' && isFinite(ctx.boot) ? ctx.boot - ctx.now : null;
@@ -666,8 +667,10 @@ function wakeCheck(s, ctx) {
   if (slept !== 0) {
     ctx.log('woke from a sleep of ' + Math.round(slept / 1000) + ' s: every reading is stale');
     const remote = s.car.remoteStart;
+    const profile = s.car.profileSure;
     s.car = signals.init();
     s.car.remoteStart = remote;
+    s.car.profileSure = profile;
     s.gettingOut = freshGettingOut();
     clearPassengerWait(s, ctx, 'woke from a sleep');
     forgetDoorWait(s, ctx, 'woke from a sleep');
@@ -964,7 +967,7 @@ function driverExit(s, ctx, what, onUnbuckling) {
   s.phase = 'exiting';
   s.exitOnUnbuckling = onUnbuckling;
   s.exitTargets = targets;
-  s.profile = signals.knownProfile(s.car.profile) ? s.car.profile : null;
+  s.profile = signals.exitProfile(s.car);
   startExit(s, 'driver', ctx);
 }
 

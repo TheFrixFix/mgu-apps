@@ -411,8 +411,11 @@ const INVARIANTS = [
     step(run, input, before, r) {
       const now = run.h.t;
       if (run.wakes !== run.modWallShift || input.kind === 'helper') {
+        // the last known profile number is kept across a wake (another one first heard after it is a change), not
+        // across a helper start
+        const kept = input.kind === 'helper' || !run.mod ? null : run.mod.driver.profile;
         run.modWallShift = run.wakes;
-        run.mod = { driver: { pos: null, quietFrom: null, fold: false, profile: null, profileAt: null },
+        run.mod = { driver: { pos: null, quietFrom: null, fold: false, profile: kept, profileAt: null },
           passenger: { pos: null, quietFrom: null, fold: false } };
       }
       const msg = input.kind === 'line' ? P.parseLine(input.line) : null;

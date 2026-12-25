@@ -1753,6 +1753,102 @@ test('a driver profile change just after the exit on unbuckling started: the exi
   });
 });
 
+// Another driver after a sleep: the car off in P, unbuckled, the door shut, profile 1 heard; the head unit sleeps at
+// 3 s and wakes at 4 s with the car on (or a remote start) and the driver profile set to `after` while it slept (the
+// car sends it again at wake, 240 ms after the condition: at 4240). The driver's door opens at `doorAt`.
+const PROFILE_AT_WAKE = 4240;
+function wokeAs(after, doorAt, remote) {
+  const h = new Harness({ core: AUTOMATIC,
+    car: { car: { cond: RESIDING, gear: P, speedKmh: 0, beltDR: 0, doorDR: 0, profile: 1, remoteStart: false } } });
+  h.sleep(3000, 60000);
+  h.at(3100, () => h.car.set(Object.assign({ profile: after }, remote ? { remoteStart: true } : { cond: DRIVING }), h.t));
+  h.at(doorAt, () => h.car.set({ doorDR: 1 }, h.t));
+  return h;
+}
+
+test('another driver\'s profile number first heard after a sleep, just before the door: the exit on unbuckling waits ' +
+  '2 s from it, and on while the car moves the seat, and keeps where the car put it; also after two sleeps with no number ' +
+  'heard between them', () => {
+  [false, true].forEach((remote) => {
+    [150, 200].forEach((lag) => {   // from the number to the car moving the seat (its first position event 1 s later)
+      const what = (remote ? 'a remote start' : 'the car on') + ', the seat driven ' + lag + ' ms after the number: ';
+      const h = wokeAs(2, PROFILE_AT_WAKE + 44, remote);   // 44 ms before the door, the gap measured on the car
+      let end = null;
+      h.at(PROFILE_AT_WAKE + lag, () => { end = Math.ceil(h.car.driveTo('SLV', SAT + 200, h.t)); });
+      h.run(30000);
+      assert.ok(h.logs.some((l) => /the exit waits for the seat module/.test(l)), what + h.logs.join('\n'));
+      const first = firstJobAfter(h, 0);
+      assert.ok(first && first.t >= end + 2000, what + JSON.stringify(first) + '\n' + h.logs.join('\n'));
+      assert.ok(Math.abs(h.state.sitting.SLV - (SAT + 200)) <= TOLERANCE, what + JSON.stringify(h.state.sitting));
+      assert.strictEqual(h.status, 'out', what + h.logs.join('\n'));
+    });
+  });
+
+  // the profile not sent at the first wake (4 s); a second sleep at 5 s, and at its wake (6 s) the 2 is first heard
+  const h = wokeAs(2, 6284, false);
+  h.at(2900, () => h.car.quiet(['profile'], true));
+  h.sleep(5000, 60000);
+  h.at(5100, () => h.car.quiet(['profile'], false));
+  h.run(30000);
+  assert.strictEqual(h.logs.filter((l) => /woke from a sleep/.test(l)).length, 2, h.logs.join('\n'));
+  assert.ok(h.logs.some((l) => /^6284 .*the exit waits for the seat module/.test(l)), h.logs.join('\n'));
+  assert.ok(firstJobAfter(h, 0).t >= 6240 + 2000, h.logs.join('\n'));
+});
+
+test('another driver\'s profile number first heard after a sleep, just after the door: the exit on unbuckling had ' +
+  'started with the number from before the sleep, so it stops, and no sitting position is kept', () => {
+  [false, true].forEach((remote) => {
+    [150, 1000].forEach((lag) => {
+      const what = (remote ? 'a remote start' : 'the car on') + ', the seat driven ' + lag + ' ms after the number: ';
+      const door = 4300;
+      const h = wokeAs(1, door, remote);
+      h.at(2900, () => h.car.quiet(['profile'], true));   // not sent again at the wake: first heard 300 ms after the door
+      h.at(door + 300, () => { h.car.quiet(['profile'], false); h.car.set({ profile: 2 }, h.t); });
+      h.at(door + 300 + lag, () => h.car.driveTo('SLV', SAT + 200, h.t));
+      h.run(25000);
+      assert.ok(h.logs.indexOf(door + ' unbuckled with the door open in P: exit') >= 0, what + h.logs.join('\n'));
+      assert.ok(h.logs.some((l) => /driver profile changed \(1 -> 2\)/.test(l)), what + h.logs.join('\n'));
+      assert.deepStrictEqual(h.car.jobs, [], what + 'stopped before any motor');
+      assert.strictEqual(h.seat().SLV, SAT + 200, what + 'where the car put it');
+      assert.strictEqual(h.state.sitting, null, what + 'no sitting position');
+      assert.strictEqual(h.status, 'ready', what + h.logs.join('\n'));
+    });
+  });
+});
+
+test('the same profile number after a sleep, before or after the door, delays and stops nothing; after a helper ' +
+  'restart the first number heard counts as no change, as after a start', () => {
+  [false, true].forEach((remote) => {
+    // the number 44 ms before the door, and 300 ms after it (not sent at the wake: one line then)
+    [PROFILE_AT_WAKE + 44, 4300].forEach((door) => {
+      const h = wokeAs(1, door, remote);
+      if (door === 4300) {
+        h.at(2900, () => h.car.quiet(['profile'], true));
+        h.at(door + 300, () => h.input({ kind: 'line', line: 'ev ' + Proto.EV.profile + ' 01' }));
+      }
+      h.run(20000);
+      assertExitAt(h, door, (remote ? 'a remote start' : 'the car on') + ', the door at ' + door);
+      assert.ok(!h.logs.some((l) => /profile changed/.test(l)), h.logs.join('\n'));
+      assert.strictEqual(h.status, 'out', h.logs.join('\n'));
+    });
+  });
+
+  [[5044, 5000], [5000, 5300]].forEach((c) => {   // [the door, the first number after the restart]
+    const what = 'a helper restart, the door at ' + c[0] + ', the number at ' + c[1];
+    const h = new Harness({ core: AUTOMATIC,
+      car: { car: { cond: DRIVING, gear: P, speedKmh: 0, beltDR: 0, doorDR: 0, profile: 1 } } });
+    h.at(2900, () => h.car.quiet(['profile'], true));
+    h.at(3000, () => h.input({ kind: 'helper', up: false }));
+    h.at(4000, () => h.input({ kind: 'helper', up: true }));
+    h.at(c[1], () => { h.car.quiet(['profile'], false); h.car.set({ profile: 2 }, h.t); });
+    h.at(c[0], () => h.car.set({ doorDR: 1 }, h.t));
+    h.run(20000);
+    assertExitAt(h, c[0], what);
+    assert.ok(!h.logs.some((l) => /profile changed/.test(l)), what + h.logs.join('\n'));
+    assert.strictEqual(h.status, 'out', what + h.logs.join('\n'));
+  });
+});
+
 test('unbuckling with the door open right after a return: the return\'s own position changes delay nothing', () => {
   const h = gettingOut();
   h.at(10000, () => h.car.set({ doorDR: 0 }, h.t));

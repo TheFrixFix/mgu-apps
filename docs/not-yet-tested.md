@@ -21,3 +21,4 @@ How a line gets on and off this list: [releasing.md](releasing.md), "When a rele
 - "Roller press mutes": a short press of the roller muting and unmuting like the volume knob's (service 0.4.7, app 0.4.5, roller hook 0.2.0).
 - The lists greyed and closed while Automations is off (app 0.4.6).
 - Easy exit moving the seat right after a fresh install, or after an update from a version that kept it in shadow mode, without a setting changed over SSH (service 0.4.8).
+- Another driver's profile after the head unit slept: the exit on unbuckling waiting while the car moves the seat to that driver's place, or stopping if it had started (service 0.4.9).
