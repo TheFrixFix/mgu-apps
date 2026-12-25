@@ -20,9 +20,9 @@ The driver profile (`0x100b 0x8004`) is the worked example: search for `profile`
    - `onLine`: a value the core reacts to without an edge gets its check called here by event key (the profile's: `if (msg.key === P.EV.profile) profileCheck(s, ctx)`); an edge goes to `onEdge`.
    - `answers()`: the log text for a refused optional subscription is chosen by name (`profile`, else the seat switch's text).
      An optional signal gets its own text there.
-   - `wakeCheck`: a wake resets `s.car` to `signals.init()` and keeps only `remoteStart`, as the car doesn't resend it at a wake.
+   - `wakeCheck`: a wake resets `s.car` to `signals.init()` and keeps only `remoteStart`, as the car doesn't resend it at a wake, and `profileSure`, the last known driver profile number, which the first one after the wake is compared with.
      Decide whether the new value is forgotten too.
-     A helper restart (`onHelper`) resets all of `s.car`, `remoteStart` included.
+     A helper restart (`onHelper`) resets all of `s.car`, `remoteStart` and `profileSure` included.
 6. `lib/easy-exit/decision-log.js`: a branch in `SignalTracker.update` if its changes should show in the decision log (most signals have one; the profile hasn't, as the core logs its changes itself).
 
 ## The tests
