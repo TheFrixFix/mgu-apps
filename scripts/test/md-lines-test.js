@@ -43,6 +43,17 @@ test('code blocks, tables, headings and comments stay as they are', () => {
   assert.strictEqual(md.fix(text), text);
 });
 
+test('a changelog entry\'s Parts line stays on its own line, without a full stop', () => {
+  const text = lines([
+    '### Roller press mutes',
+    'Parts: service 0.4.7, app 0.4.5, hook 0.2.0',
+    'A short press of the roller mutes.',
+    'It unmutes on the next one.'
+  ]);
+  assert.strictEqual(md.fix(text), text);
+  assert.deepStrictEqual(md.check(text), []);
+});
+
 test('quotes, indented code, HTML comments, hard breaks, setext headings and long fences stay as they are', () => {
   const text = lines([
     '> Quote one. Two',

@@ -1,0 +1,2 @@
+# Two pull requests that each add a changelog entry keep both, with no conflict.
+changelogs/*.md merge=union

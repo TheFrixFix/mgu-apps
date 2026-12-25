@@ -13,6 +13,8 @@ const ABBREVIATION = /(^|[\s(])(e\.g|i\.e|vs|cf|approx|incl)$/i;
 const LIST_ITEM = /^\s*([-*+]|\d+[.)]) +/;
 // A heading is kept as it is; a table, HTML or a quote, up to the next blank line.
 const HEADING = /^#/;
+// A changelog entry's "Parts: service 0.4.7, app 0.4.5" line, under its heading, is kept as it is too.
+const PARTS_LINE = /^Parts: /;
 const KEPT_RUN = /^(\||<|>)/;
 const FENCE = /^(`{3,}|~{3,})/;
 const SETEXT_OR_RULE = /^(=+|-+|\*+|_+)$/;
@@ -53,8 +55,8 @@ function sentenceStarts(text) {
 
 // The text as blocks, each with its source lines { first (line number from 0), lines }. A paragraph or list item
 // also has { lead (indent and marker of its first line), indent, parts, keep }. Kept as they are: fenced and
-// indented code, headings (setext too), rules, and until the next blank line tables, HTML and quotes; keep marks a
-// paragraph with a hard line break or a setext underline.
+// indented code, headings (setext too), a changelog's Parts lines, rules, and until the next blank line tables,
+// HTML and quotes; keep marks a paragraph with a hard line break or a setext underline.
 function blocks(text) {
   const out = [];
   let para = null;
@@ -78,7 +80,7 @@ function blocks(text) {
     else if (t.indexOf('<!--') === 0 && t.indexOf('-->') < 0) until = '-->';
     else if (KEPT_RUN.test(t)) until = 'blank';
     else if (!para && !item && /^ {4}/.test(line)) until = 'blank';
-    if (until || t === '' || HEADING.test(t) || SETEXT_OR_RULE.test(t.replace(/ /g, ''))) {
+    if (until || t === '' || HEADING.test(t) || (!para && PARTS_LINE.test(line)) || SETEXT_OR_RULE.test(t.replace(/ /g, ''))) {
       if (para && SETEXT_OR_RULE.test(t)) para.keep = true; // the paragraph above is a setext heading
       para = null;
       kept(n, line);
