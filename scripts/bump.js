@@ -170,31 +170,34 @@ function occurrences(text, needle) {
   return out;
 }
 
-// The README: its "Unreleased" markers become the target version. A rerun after main moved relabels this branch's
-// own earlier labels: those of the branch's previous version on a line that the file did not have, word for word,
-// where the branch left main (a label on such an unchanged line is main's own, wherever it sits).
-function updateReadme(name, previous, target, base) {
+// The README's new text (null if none): "Unreleased" becomes the target, and as many previous-version labels as the
+// branch added beyond main's file are relabelled, on lines main lacks; if more such lines exist, it stops (die).
+function relabelReadme(name, previous, target, base) {
   const r = PARTS[name].readme;
   let text = readWork(r.path);
-  if (text === null) return false;
-  const before = text;
+  if (text === null) return null;
   text = text.split(r.marker).join(r.token(target));
-  if (previous !== target) {
-    const old = r.token(previous);
-    const atBase = base ? readAt(base, r.path) : null;
-    const mainLines = {};
-    (atBase || '').split('\n').forEach((l) => { mainLines[l] = true; });
-    const lineAt = (i) => {
-      const end = text.indexOf('\n', i);
-      return text.slice(text.lastIndexOf('\n', i) + 1, end < 0 ? text.length : end);
-    };
-    const ours = occurrences(text, old).filter((i) => !mainLines[lineAt(i)]);
-    for (let i = ours.length - 1; i >= 0; i--) {
-      text = text.slice(0, ours[i]) + r.token(target) + text.slice(ours[i] + old.length);
-    }
+  if (previous === target) return text;
+  const old = r.token(previous);
+  const atBase = (base ? readAt(base, r.path) : null) || '';
+  const extra = occurrences(text, old).length - occurrences(atBase, old).length;
+  if (extra <= 0) return text;
+  const mainLines = {};
+  atBase.split('\n').forEach((l) => { mainLines[l] = true; });
+  const lineAt = (i) => {
+    const end = text.indexOf('\n', i);
+    return text.slice(text.lastIndexOf('\n', i) + 1, end < 0 ? text.length : end);
+  };
+  const ours = occurrences(text, old).filter((i) => !mainLines[lineAt(i)]);
+  if (ours.length > extra) {
+    die(r.path + ': ' + ours.length + ' lines with ' + old + ' differ from ' + MAIN + "'s, but the branch adds only " +
+      extra + ', so which is new is unclear; nothing was changed. Set the new entry to ' + r.marker +
+      ' and run this again:\n' + ours.map((i) => '  ' + lineAt(i)).join('\n'));
   }
-  if (text !== before) writeWork(r.path, text);
-  return text !== before;
+  for (let i = ours.length - 1; i >= 0; i--) {
+    text = text.slice(0, ours[i]) + r.token(target) + text.slice(ours[i] + old.length);
+  }
+  return text;
 }
 
 function bump(name, kind) {
@@ -202,8 +205,11 @@ function bump(name, kind) {
   const target = step(fromMain, kind);
   const previous = versionsOf(name)[0].version;
   const base = (git(['merge-base', 'HEAD', MAIN], { allowFail: true }) || '').trim() || null;
-  setVersion(name, target);
-  const readme = updateReadme(name, previous, target, base);
+  relabelReadme(name, previous, target, base); // stops here, before any write, if the labels are unclear
+  setVersion(name, target); // may change the README too (the app's build line)
+  const readmeText = relabelReadme(name, previous, target, base);
+  const readme = readmeText !== null && readmeText !== readWork(PARTS[name].readme.path);
+  if (readme) writeWork(PARTS[name].readme.path, readmeText);
   if (previous === target) console.log(name + ': already ' + target + ' (' + MAIN + ' has ' + fromMain + ')');
   else console.log(name + ': ' + previous + ' -> ' + target + ' (' + MAIN + ' has ' + fromMain + ')');
   if (readme) console.log('  ' + PARTS[name].readme.path + ': version labels set to ' + target);

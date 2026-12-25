@@ -54,9 +54,10 @@ Tests (`make test`):
 
 ## Status
 
-`easy-exit-helper`: bench-tested only (2026-12-15, `easy_exit_test.sh`); not yet run on the car (shadow mode is its first car run).
+`easy-exit-helper`: bench-tested (2026-12-15, `easy_exit_test.sh`); on the car it has heard the signals in shadow mode and moved the seat since visit 6 (2026-12-15), with the service's car checks after that (`docs/automations-backend.md`, "Status").
 
 Bench-tested (2026-12-12, plus `check-prebuilt`; 2026-12-14, levels off/low/medium; 2026-12-15, with easy exit's helper).
 Car-tested once by hand at visit 4 (2026-12-13): the hook loaded beside inputgate and the roller stepped the volume 1:1; acceleration was added after.
-The press as a mute is bench-tested only (2026-12-21); its call was sent by hand on the car, where it muted and unmuted in step with the knob.
+The mute call the press sends was sent by hand on the car (visit 10, 2026-12-20), where it muted and unmuted in step with the knob.
+What isn't tested on the car yet, the press as a mute included, is listed once, in [not-yet-tested.md](not-yet-tested.md).
 Installing through the mgu-store (`mgu-repo.json`) was used at visit 5 (2026-12-14), with the acceleration; the hand install (`tools/automations/preload/`, `tools/automations/visit/`) is kept as files only.

@@ -1,7 +1,7 @@
 # thefrixfix-car-apps-dev
 
 Small comfort automations for a BMW with the MGU head unit (iDrive 7, built for an M440i on firmware P18_23w44.2-1-3).
-They install from the car's own app store, the [mgu-store](#installing), and you switch them on and off in an iDrive app.
+They install from the [mgu-store](#installing), an app store for the head unit, and you switch them on and off in an iDrive app.
 
 ## Apps
 
@@ -19,26 +19,22 @@ These run in the background on the head unit; the Store installs them for the ap
 | [**Automations: roller hook**](native/automations/) | Lets the steering-wheel roller step the volume and mute. Optional; needs a head-unit restart. |
 | [Native helpers](native/automations/) | `roller-remap-helper` and `easy-exit-helper`: the service's two small programs that talk to the car. Part of the service. |
 
-## Tested on the car
+## Not yet tested on the car
 
-The roller as volume knob: car-tested by hand at visit 4, then installed from the Store and tested again at visit 5.
-Easy exit for the driver's seat passed its parked motion test on the car with service 0.2.1 (visit 7).
-The roller's option for two volume steps per click (service 0.4.5, app 0.4.4) is tested off the car only.
-So is the roller's press as a mute (service 0.4.7, app 0.4.5, roller hook 0.2.0); the call it sends is car-tested.
-What 0.2.2 to 0.4.4 add (the rear belt memory, the seat switch signals, the passenger's seat, the return after a missed event, a driver-profile change cancelling the return, the "buckle again" hint while Out, the out position check when easy exit comes back on, each seat's own rear block and return-if-moved, a backrest fold stopping the exit, a return waiting while the seat module moves the seat after a fold, a wall-clock step no longer taken for a sleep, the driver's exit on unbuckling with the door open in P) is tested off the car only.
-So is 0.4.6 (that exit at once instead of after 1 s, and a seat position of exactly 32768 no longer failing a move).
+Every behaviour has passed its tests off the car; what hasn't been seen working on the car yet is listed in [docs/not-yet-tested.md](docs/not-yet-tested.md).
 
 ## Installing
 
-It needs a head unit that already has the mgu-store (IterioDev's Store app) and mgu-inputgate.
+It needs an iDrive 7 head unit with robertnisipeanu's [mgu-store](https://github.com/robertnisipeanu/mgu-store) installed; its README says how to set it up.
 
-1. Store → Sources → **Add source**: `TheFrixFix/thefrixfix-car-apps-dev`, channel **Branch** `main`.
+1. Store → **Sources** → **Add source**: `TheFrixFix/thefrixfix-car-apps-dev`, **Branch** `main`.
 2. Install **Automations**; the Store adds the **Automations service** with it.
-3. Optionally install **Automations: roller hook**, then Store → **Restart now**.
+3. Optionally install **Automations: roller hook**, then Store → **Restart now**: the hook loads into the HMI at the next head-unit start.
 4. In the app, switch Automations on, then the features you want.
-   Easy exit needs no hook and no restart, but Comfort's own easy exit (Seats app) must be off.
+   Easy exit needs no hook and no restart, but the easy exit of IterioDev's Comfort (its Seats app) must be off.
+   Easy exit starts in shadow mode: it logs what it would do but moves no seat until shadow mode is turned off over SSH ([docs/automations-protocol.md](docs/automations-protocol.md), "Shadow mode").
 
-Removing: uninstall the three in the Store (the hook first), then restart the head unit.
+Removing: remove the hook first, then the app, then the service (the Store won't remove a part another one still needs), then restart the head unit.
 The Store's removal leaves nothing behind.
 What the Store installs for each part: [docs/automations-backend.md](docs/automations-backend.md), "Packaging".
 
