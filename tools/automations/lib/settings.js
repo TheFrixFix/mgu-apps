@@ -10,7 +10,8 @@ const path = require('path');
 // section (loadSettings, lib/backend.js); this file owns only the version and the master switch.
 // Settings version 2 (service 0.1.2, 2026-12-14): the roller's levels were renamed (lib/roller-remap.js).
 // Settings version 3: easy exit added (lib/easy-exit.js); a file from before reads as easy exit off.
-const VERSION = 3;
+// Settings version 4 (service 0.4.8): easy exit's shadow mode off by default; a file from before reads it as off.
+const VERSION = 4;
 
 // A feature's parseSet checks (lib/backend.js): why msg[key] is refused, or '' (absent counts as fine).
 function notOneOf(msg, key, list) {
@@ -33,7 +34,8 @@ function mkdirp(dir) {
 }
 
 // Unknown fields are kept, so an older version (rollback) does not drop a newer one's settings. Each feature
-// gets its section as found (anything, or undefined) and the file's version, and returns it normalized.
+// gets its section as found (anything, or undefined), the file's version and note(text), which logs a change its
+// migration made, and returns the section normalized.
 function load(file, log, features) {
   let raw;
   try {
@@ -51,7 +53,9 @@ function load(file, log, features) {
   }
   if (!s || typeof s !== 'object' || Array.isArray(s)) s = {};
   const fileVersion = s.version;
-  features.forEach((f) => { s[f.name] = f.loadSettings(s[f.name], fileVersion); });
+  const note = (text) => log('settings: ' + (fileVersion === undefined ? 'unversioned' : 'version ' + fileVersion) +
+    ' file: ' + text);
+  features.forEach((f) => { s[f.name] = f.loadSettings(s[f.name], fileVersion, note); });
   // files from before the master switch have no master: on
   if (!s.master || typeof s.master !== 'object') s.master = {};
   s.master.enabled = s.master.enabled !== false;

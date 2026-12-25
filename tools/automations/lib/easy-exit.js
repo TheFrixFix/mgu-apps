@@ -16,7 +16,7 @@
 // "passenger"). State files from the current version load as the driver's with the passenger off; an invalid
 // passenger part falls back safely to off. Writes never happen during a move of either seat.
 //
-// Shadow mode (easyExit.shadow, default true; lib/easy-exit/shadow.js): every line the core sends goes through one
+// Shadow mode (easyExit.shadow, default false; lib/easy-exit/shadow.js): every line the core sends goes through one
 // place here, sendLine: only sub lines and exact gateway calls to a seat that is on (or switched off while a move
 // of its still ends) for a position read or either session reach the helper; motor jobs and STOPs of both seats
 // are answered by pure virtual seats, everything else
@@ -27,8 +27,8 @@
 // core's persisted state and both virtual offsets live together in easy-exit-shadow.json (never the real
 // easy-exit.json). Both modes write the same decision log (easy-exit.log, lib/easy-exit/decision-log.js); live
 // mode logs what it actually sent without letting logging delay or change the car helper. Shadow mode has its own
-// state and its own core initialisation; switching modes re-initialises the core from the right file. Node 8
-// compatible.
+// state and its own core initialisation; switching modes re-initialises the core from the right file. A start or a
+// switch into live mode deletes the shadow state file, so a later shadow mode starts clean. Node 8 compatible.
 'use strict';
 
 const EventEmitter = require('events');
@@ -44,6 +44,8 @@ const decisionLogLib = require('./easy-exit/decision-log');
 const NAME = 'easyExit';
 // Settings version 3 (easy exit added): a file from before reads as easy exit off.
 const SINCE = 3;
+// Settings version 4: a file from before reads shadow as off, whatever it holds.
+const SHADOW_KEPT_SINCE = 4;
 const STOP_WAIT_MS = 5000;   // the longest wait for a STOP to be answered (and confirmed) before the helper is stopped
 const COMFORT_POLL_MS = 2000;
 const UPTIME = '/proc/uptime';
@@ -63,8 +65,9 @@ const COMFORT_ON = 'Comfort\'s easy exit is on';
 //   returnIfMoved bool, default on: the driver's "Return even if the seat was moved": off, the seat moved while
 //                 out (or by the seat switch during the return) stays where it was put; the driver's seat switch is
 //                 the car's own 0xb512 0x8017 signal or the position fallback (lib/easy-exit/signals.js, motion.js)
-//   shadow        bool, default ON: true keeps every motor command away from the real car and logs what easy exit
-//                 would do; only exactly false lets motors run (missing, non-boolean, old or broken files mean true)
+//   shadow        bool, default off: true keeps every motor command away from the real car and logs what easy exit
+//                 would do; only exactly true in a version-4 or newer file (missing, non-boolean, older or broken
+//                 files mean false). Set only over the protocol, for watching a change on the car without motion
 const EXIT_MODES = ['fixed', 'automatic'];
 const MOVE_BACKS = Object.keys(core.MOVE_BACK);
 const AXES = ['SLV', 'SHV', 'LNV', 'SNV'];
@@ -100,15 +103,18 @@ function loadPassenger(raw, fileVersion, top) {
   };
 }
 
-function loadSettings(raw, fileVersion) {
+// note(text), when given, logs that an older file's saved shadow true was read as off.
+function loadSettings(raw, fileVersion, note) {
   const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const kept = fileVersion >= SHADOW_KEPT_SINCE;
+  if (!kept && r.shadow === true && note) note('easy exit shadow mode turned off');
+  r.shadow = kept && r.shadow === true;
   r.enabled = fileVersion >= SINCE && r.enabled === true;
   if (EXIT_MODES.indexOf(r.exitMode) < 0) r.exitMode = 'automatic';
   if (MOVE_BACKS.indexOf(r.moveBack) < 0) r.moveBack = core.DEFAULT_MOVE_BACK;
   r.saveAllAxes = r.saveAllAxes === true;
   r.rearBlock = r.rearBlock !== false;
   r.returnIfMoved = r.returnIfMoved !== false;
-  r.shadow = r.shadow !== false;
   if (!validPosition(r.exitPosition)) r.exitPosition = null;
   r.passenger = loadPassenger(r.passenger, fileVersion, r);
   return r;
@@ -220,7 +226,7 @@ function createEasyExit(opts) {
   const serviceVersion = opts.version || '';
   let state = core.init(Object.assign({}, opts.core, { saved: null }));
   let initialized = false;
-  let shadowMode = true;
+  let shadowMode = false;
   let shadowSt = null;
   let decisionLog = null;
   let signalTracker = null;
@@ -236,7 +242,7 @@ function createEasyExit(opts) {
   let lastLoggedPStatus = null;
   let status = { status: 'off', detail: '' };
   let pstatus = { status: 'off', detail: '' };
-  let section = { enabled: false, shadow: true, passenger: { enabled: false } };
+  let section = { enabled: false, shadow: false, passenger: { enabled: false } };
   let master = false;
   let comfort = false;   // Comfort's easy exit is on, as last read
   let poll = null;
@@ -287,7 +293,7 @@ function createEasyExit(opts) {
   }
 
   function initCore(sec, now) {
-    const shadow = sec.shadow !== false;
+    const shadow = sec.shadow === true;
     let saved = null;
     let offset = null;
     if (shadow) {
@@ -721,7 +727,7 @@ function createEasyExit(opts) {
     const parsed = parseSet(msg, section);
     if (parsed.error) return parsed;
     if (msg.shadow !== undefined) {
-      const current = section.shadow !== false;
+      const current = section.shadow === true;
       const changing = msg.shadow !== current;
       if (changing) {
         if (wantsOn) return { error: 'shadow can be changed only while easy exit is off, not with enabled true' };
@@ -748,7 +754,7 @@ function createEasyExit(opts) {
     else if (helper.failing) ps = { status: 'error', detail: helper.lastError };
     return { enabled: sec.enabled, status: s.status, detail: s.detail, exitMode: sec.exitMode, moveBack: sec.moveBack,
       saveAllAxes: sec.saveAllAxes, exitPosition: sec.exitPosition, rearBlock: sec.rearBlock,
-      returnIfMoved: sec.returnIfMoved, shadow: sec.shadow !== false,
+      returnIfMoved: sec.returnIfMoved, shadow: sec.shadow === true,
       passenger: { enabled: psec.enabled === true, status: ps.status, detail: ps.detail,
         exitMode: psec.exitMode || 'automatic', moveBack: psec.moveBack || core.DEFAULT_MOVE_BACK,
         saveAllAxes: psec.saveAllAxes === true, exitPosition: psec.exitPosition || null,
@@ -771,9 +777,9 @@ function createEasyExit(opts) {
   };
   f.apply = (sec, prev) => {
     const now = clock.mono();
-    const wantShadow = sec.shadow !== false;
+    const wantShadow = sec.shadow === true;
     const first = !initialized;
-    const changed = !first && prev && ((prev.shadow !== false) !== wantShadow);
+    const changed = !first && prev && ((prev.shadow === true) !== wantShadow);
     section = sec;
     master = true;
     if (first || changed) {
@@ -785,7 +791,7 @@ function createEasyExit(opts) {
         moveLog.passenger = null;
         Object.keys(jobSeq).forEach((k) => { delete jobSeq[k]; });
       }
-      if (changed && !wantShadow) deleteShadowState();
+      if (!wantShadow) deleteShadowState();
       shadowMode = wantShadow;
       initCore(sec, now);
       initialized = true;

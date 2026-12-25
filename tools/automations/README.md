@@ -6,7 +6,7 @@ It runs as root on the head unit, keeps the app's settings, and does the actual 
 
 - **Roller as volume knob:** runs the volume helper while the feature is on, with the chosen acceleration (Off, Low, Medium) and one or two volume steps per click; optionally a short press of the roller mutes and unmutes.
 - **Easy exit:** moves the driver's seat back when the car is switched off, or when the driver unbuckles and opens the door in P, and returns it when the driver is back; the passenger's seat (off by default) follows the passenger's belt.
-  Shadow mode is on by default: it decides what it would do and logs it, but sends no motor command until turned off.
+  For development it has a shadow mode, off by default and set only over the protocol: it decides what it would do and logs it, but sends no motor command.
 
 The app talks to it over a local socket ([protocol](../../docs/automations-protocol.md)).
 Plain Node, no dependencies, written for the head unit's Node 8.16.2.
@@ -40,3 +40,4 @@ It also adds the passenger seat (`easyExit.passenger`, off by default).
 **0.4.5** (works with apps 0.3.0 to 0.4.4, only 0.4.4 shows it): `rollerRemap.doubleSteps`, off by default: each roller click is two volume steps, and Low and Medium speed a fast turn up less.
 **0.4.6** (works with apps 0.3.0 to 0.4.4): the driver's exit on unbuckling with the door open in P starts at once instead of after 1 s, and a seat position of exactly 32768 is taken as a position instead of failing the move.
 **0.4.7** (works with apps 0.3.0 to 0.4.6, shown from 0.4.5 on): `rollerRemap.pressMutes`, off by default: a short press of the roller mutes and unmutes like the volume knob's, a long one does nothing, and turns while it is held are ignored; it needs the roller hook 0.2.0 (`rollerRemap.pressSupported`).
+**0.4.8** (works with apps 0.3.0 to 0.4.6): easy exit moves the seat on a fresh install, and on an install updated from a version that kept it in shadow mode; shadow mode is off by default and stays a switch for development, set over the protocol (settings version 4).

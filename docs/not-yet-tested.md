@@ -20,3 +20,4 @@ How a line gets on and off this list: [releasing.md](releasing.md), "When a rele
 - "Double volume steps": two volume steps per roller click (service 0.4.5, app 0.4.4).
 - "Roller press mutes": a short press of the roller muting and unmuting like the volume knob's (service 0.4.7, app 0.4.5, roller hook 0.2.0).
 - The lists greyed and closed while Automations is off (app 0.4.6).
+- Easy exit moving the seat right after a fresh install, or after an update from a version that kept it in shadow mode, without a setting changed over SSH (service 0.4.8).

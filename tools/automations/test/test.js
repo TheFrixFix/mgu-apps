@@ -248,7 +248,7 @@ test('first start: state sent on connect, roller off at medium, socket mode 0666
   const c = t.client();
   await c.waitFirstState();
   assert.deepStrictEqual(c.last(), { version: 1, master: { enabled: true, hookLoaded: true, restartNeeded: false }, rollerRemap: { enabled: false, status: 'off', detail: '', acceleration: 'medium', accelerationApplied: null, doubleSteps: false, pressMutes: false, pressSupported: false },
-    easyExit: { enabled: false, status: 'off', detail: '', exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null, rearBlock: true, returnIfMoved: true, shadow: true,
+    easyExit: { enabled: false, status: 'off', detail: '', exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null, rearBlock: true, returnIfMoved: true, shadow: false,
       passenger: { enabled: false, status: 'off', detail: '', exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null, rearBlock: true, returnIfMoved: true } } });
   assert.ok(!fs.existsSync(t.b.flag), 'no flag file');
   assert.deepStrictEqual(t.b.helperPids('start'), []);
@@ -283,7 +283,7 @@ test('version-1 settings: low becomes medium, medium and high become medium, a m
   d.send({ cmd: 'set', id: 2, feature: 'rollerRemap', enabled: true });
   await d.waitStatus('active');
   const saved = JSON.parse(fs.readFileSync(t.b.settings, 'utf8'));
-  assert.deepStrictEqual([saved.version, saved.rollerRemap], [3, { enabled: true, acceleration: 'medium', doubleSteps: false, pressMutes: false }]);
+  assert.deepStrictEqual([saved.version, saved.rollerRemap], [4, { enabled: true, acceleration: 'medium', doubleSteps: false, pressMutes: false }]);
   assert.ok(/^args \d+ --accel medium --control-stdin$/m.test(fs.readFileSync(t.b.helperLog, 'utf8')));
   await t.b.stop();
   // version 2: low is the new low, and a missing enabled is the default (off)
@@ -764,17 +764,16 @@ test('feature modules: set goes to the named feature (saved, applied); refused w
 const COND_ENDING = 0x0c;
 const COND_RESIDING = 0x05;
 
-test('easy exit: switched on from the app, the car switches off in P, the fake seat ends 200 counts back (Automatic, Medium); the app sees each state', async (t) => {
+test('easy exit: a fresh install, switched on from the app (nothing else set), the car switches off in P, the fake ' +
+  'seat ends 200 counts back (Automatic, Medium); the app sees each state', async (t) => {
   await t.b.start();
   const c = t.client();
   await c.waitFirstState();
-  c.send({ cmd: 'set', id: 0, feature: 'easyExit', shadow: false });
-  assert.deepStrictEqual(await c.reply(0), { ok: true, id: 0 });
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
   assert.deepStrictEqual(await c.reply(1), { ok: true, id: 1 });
   await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
   const saved = JSON.parse(fs.readFileSync(t.b.settings, 'utf8'));
-  assert.deepStrictEqual([saved.version, saved.easyExit], [3, { enabled: true, exitMode: 'automatic', moveBack: 'medium',
+  assert.deepStrictEqual([saved.version, saved.easyExit], [4, { enabled: true, exitMode: 'automatic', moveBack: 'medium',
     saveAllAxes: false, exitPosition: null, rearBlock: true, returnIfMoved: true, shadow: false,
     passenger: { enabled: false, exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null, rearBlock: true, returnIfMoved: true } }]);
   await waitFor(() => t.b.car(), 'the fake car writes its state');
@@ -879,7 +878,7 @@ test('easy exit: settings from before version 3 read as off; off stops the car h
   await t.b.start();
   const c = t.client();
   await c.waitFirstState();
-  assert.deepStrictEqual(c.last().easyExit, { enabled: false, status: 'off', detail: '', exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null, rearBlock: true, returnIfMoved: true, shadow: true,
+  assert.deepStrictEqual(c.last().easyExit, { enabled: false, status: 'off', detail: '', exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null, rearBlock: true, returnIfMoved: true, shadow: false,
     passenger: { enabled: false, status: 'off', detail: '', exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null, rearBlock: true, returnIfMoved: true } });
   assert.deepStrictEqual(t.b.helperPids('start', t.b.carLog), [], 'no car helper while off');
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', enabled: true });
@@ -938,7 +937,7 @@ test('easy exit: "save current position" from the app stores the fake seat\'s fo
   let c = t.client();
   await c.waitFirstState();
   assert.deepStrictEqual(c.last().easyExit, { enabled: false, status: 'off', detail: '', exitMode: 'automatic',
-    moveBack: 'medium', saveAllAxes: false, exitPosition: null, rearBlock: true, returnIfMoved: true, shadow: true,
+    moveBack: 'medium', saveAllAxes: false, exitPosition: null, rearBlock: true, returnIfMoved: true, shadow: false,
     passenger: { enabled: false, status: 'off', detail: '', exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null, rearBlock: true, returnIfMoved: true } });
   c.send({ cmd: 'saveExitPosition', id: 1 });
   assert.deepStrictEqual(await c.reply(1), { ok: false, id: 1, error: 'easy exit is off' });
@@ -963,7 +962,7 @@ test('easy exit: "save current position" from the app stores the fake seat\'s fo
   assert.ok(/exitPosition/.test((await c.reply(7)).error), 'the position is only saved from the seat');
   const saved = JSON.parse(fs.readFileSync(t.b.settings, 'utf8')).easyExit;
   assert.deepStrictEqual(saved, { enabled: true, exitMode: 'fixed', moveBack: 'max', saveAllAxes: true, exitPosition: seat,
-    rearBlock: true, returnIfMoved: true, shadow: true,
+    rearBlock: true, returnIfMoved: true, shadow: false,
     passenger: { enabled: false, exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null, rearBlock: true, returnIfMoved: true } });
 
   // after a restart the settings are back, and the exit goes to the saved position (here: where the seat is now,
@@ -1054,7 +1053,7 @@ test('easy exit passenger: a settings file without its own rearBlock and returnI
   'top-level values once; from then on they are independent', async (t) => {
   fs.mkdirSync(path.join(t.dir, 'var'));
   const driver = { enabled: false, exitMode: 'fixed', moveBack: 'max', saveAllAxes: true, exitPosition: null,
-    rearBlock: false, returnIfMoved: false, shadow: true };
+    rearBlock: false, returnIfMoved: false, shadow: false };
   fs.writeFileSync(t.b.settings, JSON.stringify({ version: 3, master: { enabled: true },
     easyExit: Object.assign({}, driver, { passenger: { enabled: false, exitMode: 'automatic' } }) }));
   await t.b.start();
@@ -1223,6 +1222,7 @@ test('easy exit passenger: a save answered after the passenger seat was switched
 });
 
 test('easy exit: changing shadow is refused while the passenger seat is on; switching shadow off and on covers both seats in shadow state', async (t) => {
+  shadowSettings(t);
   await t.b.start();
   const c = t.client();
   await c.waitFirstState();
@@ -1243,6 +1243,7 @@ test('easy exit: changing shadow is refused while the passenger seat is on; swit
 });
 
 test('easy exit shadow: both seats move virtually, no motor byte reaches the helper for either address, both virtual offsets persist and restore', async (t) => {
+  shadowSettings(t);
   await t.b.start();
   let c = t.client();
   await c.waitFirstState();
@@ -1481,6 +1482,13 @@ function assertShadowHelperLines(requests) {
   });
 }
 
+// Before t.b.start(): a settings file that keeps easy exit in shadow mode (off by default; set over the protocol).
+function shadowSettings(t) {
+  if (!fs.existsSync(path.join(t.dir, 'var'))) fs.mkdirSync(path.join(t.dir, 'var'));
+  fs.writeFileSync(t.b.settings, JSON.stringify({ version: 4, master: { enabled: true },
+    easyExit: { enabled: false, shadow: true } }));
+}
+
 // The fake car standing in P, switched off (ending, then residing).
 function shadowSwitchOff(t) {
   t.b.setCar({ beltDR: 1 });
@@ -1490,6 +1498,7 @@ function shadowSwitchOff(t) {
 
 test('easy exit shadow: a full exit and return run the core (exiting, out, returning, ready), no motor job or STOP ' +
   'reaches the helper, the fake seat does not move, and the decision log records the move and signals', async (t) => {
+  shadowSettings(t);
   await t.b.start();
   const c = t.client();
   await c.waitFirstState();
@@ -1547,6 +1556,7 @@ test('easy exit shadow: a full exit and return run the core (exiting, out, retur
 });
 
 test('easy exit shadow: switching the driver off mid-move still lets its finishing reads and session close pass; nothing goes to 0x6E when the passenger was never on', async (t) => {
+  shadowSettings(t);
   await t.b.start();
   const c = t.client();
   await c.waitFirstState();
@@ -1571,6 +1581,7 @@ test('easy exit shadow: switching the driver off mid-move still lets its finishi
 });
 
 test('easy exit shadow: switching the passenger off mid-move still lets its finishing reads and session close pass', async (t) => {
+  shadowSettings(t);
   await t.b.start();
   const c = t.client();
   await c.waitFirstState();
@@ -1602,6 +1613,7 @@ test('easy exit shadow: switching the passenger off mid-move still lets its fini
 
 test('easy exit shadow: an interruption during the exit (switch-on) triggers a STOP, synthesised silently: the ' +
   'helper sees no motor job or STOP and the fake seat does not move', async (t) => {
+  shadowSettings(t);
   await t.b.start();
   const c = t.client();
   await c.waitFirstState();
@@ -1639,34 +1651,102 @@ test('easy exit: the boot clock is read from /proc/uptime, which counts sleeps; 
   assert.strictEqual(reads, 1, 'tried once');
 });
 
-test('easy exit: shadow defaults on for missing, non-boolean, old-file and broken values; only exactly false is off', async (t) => {
+test('easy exit: shadow is off by default; a file older than version 4 reads it as off, a version-4 file keeps exactly true', async (t) => {
   const ee = require('../lib/easy-exit');
-  assert.strictEqual(ee.loadSettings(undefined, 3).shadow, true);
-  assert.strictEqual(ee.loadSettings({}, 3).shadow, true);
-  assert.strictEqual(ee.loadSettings({ shadow: 'false' }, 3).shadow, true);
-  assert.strictEqual(ee.loadSettings({ shadow: 0 }, 3).shadow, true);
-  assert.strictEqual(ee.loadSettings({ shadow: null }, 3).shadow, true);
-  assert.strictEqual(ee.loadSettings({ enabled: true }, 2).shadow, true);
-  assert.strictEqual(ee.loadSettings({ shadow: false }, 3).shadow, false);
+  const notes = [];
+  const note = (s) => notes.push(s);
+  assert.strictEqual(ee.loadSettings(undefined, 4, note).shadow, false);
+  assert.strictEqual(ee.loadSettings({}, 4, note).shadow, false);
+  assert.strictEqual(ee.loadSettings({ shadow: 'true' }, 4, note).shadow, false);
+  assert.strictEqual(ee.loadSettings({ shadow: 1 }, 4, note).shadow, false);
+  assert.strictEqual(ee.loadSettings({ shadow: true }, 4, note).shadow, true);
+  assert.strictEqual(ee.loadSettings({ shadow: false }, 3, note).shadow, false);
+  assert.strictEqual(ee.loadSettings({ enabled: true }, 2, note).shadow, false);
+  assert.strictEqual(ee.loadSettings({ shadow: true }, undefined, note).shadow, false, 'a file without a version is old');
+  assert.deepStrictEqual(notes, ['easy exit shadow mode turned off'], 'only the flipped true is noted');
+  notes.length = 0;
+  assert.strictEqual(ee.loadSettings({ shadow: true }, 3, note).shadow, false);
+  assert.deepStrictEqual(notes, ['easy exit shadow mode turned off']);
+  assert.strictEqual(ee.loadSettings({ shadow: true }, 3).shadow, false, 'no note function is fine');
   fs.mkdirSync(path.join(t.dir, 'var'));
+  const FLIP = 'settings: version 3 file: easy exit shadow mode turned off';
+  const V3_TRUE = '{"version":3,"master":{"enabled":true},"easyExit":{"enabled":true,"shadow":true}}';
+  // [file text (null: no file), shadow and enabled wanted, the flip logged]; missing, broken and old files are live and off
   const cases = [
-    ['{"version":2,"master":{"enabled":true},"easyExit":{"enabled":true}}', true],
-    ['{"version":3,"master":{"enabled":true},"easyExit":{"enabled":false,"shadow":"false"}}', true],
-    ['{"version":3,"master":{"enabled":true},"easyExit":', true],
-    ['{"version":3,"master":{"enabled":true},"easyExit":{"enabled":false,"shadow":false}}', false],
+    [null, false, false, false],
+    ['{"version":3,"master":{"enabled":true},"easyExit":', false, false, false],
+    ['{"version":2,"master":{"enabled":true},"easyExit":{"enabled":true}}', false, false, false],
+    [V3_TRUE, false, true, true],
+    ['{"version":3,"master":{"enabled":true},"easyExit":{"enabled":true,"shadow":false}}', false, true, false],
+    ['{"version":4,"master":{"enabled":true},"easyExit":{"enabled":false,"shadow":true}}', true, false, false],
+    ['{"version":4,"master":{"enabled":true},"easyExit":{"enabled":false,"shadow":false}}', false, false, false],
   ];
-  for (const [text, want] of cases) {
-    fs.writeFileSync(t.b.settings, text);
+  for (const [text, shadow, enabled, flipped] of cases) {
+    if (text === null) { try { fs.unlinkSync(t.b.settings); } catch (e) { /* none */ } } else fs.writeFileSync(t.b.settings, text);
+    t.b.out = '';
     await t.b.start();
     const c = t.client();
     await c.waitFirstState();
-    assert.strictEqual(c.last().easyExit.shadow, want, text);
+    assert.deepStrictEqual([c.last().easyExit.shadow, c.last().easyExit.enabled], [shadow, enabled], String(text));
+    assert.strictEqual(t.b.out.indexOf(FLIP) >= 0, flipped, 'the flip logged only for a saved true in an older file: ' +
+      text + '\n' + t.b.out);
     await t.b.stop();
   }
+  // a version-3 true, once saved, is a version-4 false
+  fs.writeFileSync(t.b.settings, V3_TRUE);
+  await t.b.start();
+  const c = t.client();
+  await c.waitFirstState();
+  c.send({ cmd: 'set', id: 1, feature: 'easyExit', moveBack: 'little' });
+  assert.deepStrictEqual(await c.reply(1), { ok: true, id: 1 });
+  const saved = JSON.parse(fs.readFileSync(t.b.settings, 'utf8'));
+  assert.deepStrictEqual([saved.version, saved.easyExit.shadow, saved.easyExit.enabled], [4, false, true]);
+});
+
+test('easy exit: a live start deletes a leftover shadow state file; a shadow start keeps it', async (t) => {
+  fs.mkdirSync(path.join(t.dir, 'var'));
+  const leftover = JSON.stringify({ core: { sitting: { SLV: 33000 }, out: { SLV: 32800 } }, offset: { SLV: -200, SHV: 0, LNV: 0, SNV: 0 } });
+  fs.writeFileSync(t.b.eeShadowState, leftover);
+  shadowSettings(t);
+  await t.b.start();
+  let c = t.client();
+  await c.waitFirstState();
+  assert.strictEqual(c.last().easyExit.shadow, true);
+  await sleep(200);   // negative: a shadow start leaves its own state file alone
+  assert.strictEqual(fs.readFileSync(t.b.eeShadowState, 'utf8'), leftover, 'kept in shadow mode');
+  await t.b.stop();
+  fs.writeFileSync(t.b.settings, JSON.stringify({ version: 3, master: { enabled: true }, easyExit: { enabled: false, shadow: true } }));
+  await t.b.start();
+  c = t.client();
+  await c.waitFirstState();
+  assert.strictEqual(c.last().easyExit.shadow, false);
+  await waitFor(() => !fs.existsSync(t.b.eeShadowState), 'the leftover shadow state deleted at the live start');
+  c.send({ cmd: 'set', id: 1, feature: 'easyExit', shadow: true });
+  assert.deepStrictEqual(await c.reply(1), { ok: true, id: 1 });
+  c.send({ cmd: 'set', id: 2, feature: 'easyExit', enabled: true });
+  await waitFor(() => c.last().easyExit.status === 'ready', 'shadow mode ready, not out from the deleted file');
+});
+
+test('easy exit: started with the master switch off, a leftover shadow state file goes when it is switched on (live)', async (t) => {
+  fs.mkdirSync(path.join(t.dir, 'var'));
+  fs.writeFileSync(t.b.eeShadowState, JSON.stringify({ core: null, offset: null }));
+  fs.writeFileSync(t.b.settings, JSON.stringify({ master: { enabled: false }, easyExit: { enabled: false, shadow: true } }));
+  t.b.out = '';
+  await t.b.start();
+  const c = t.client();
+  await c.waitFirstState();
+  assert.ok(t.b.out.indexOf('settings: unversioned file: easy exit shadow mode turned off') >= 0, t.b.out);
+  await sleep(200);   // negative: nothing of easy exit starts while the master switch is off
+  assert.ok(fs.existsSync(t.b.eeShadowState), 'kept while the master switch is off');
+  c.send({ cmd: 'set', id: 1, feature: 'master', enabled: true });
+  assert.deepStrictEqual(await c.reply(1), { ok: true, id: 1 });
+  await waitFor(() => !fs.existsSync(t.b.eeShadowState), 'deleted at the live start');
+  assert.strictEqual(c.last().easyExit.shadow, false);
 });
 
 test('easy exit: shadow is in the state and set; changing it is refused while enabled, while a move runs, and ' +
   'with enabled: true; accepted while off; saved', async (t) => {
+  shadowSettings(t);
   await t.b.start();
   const c = t.client();
   await c.waitFirstState();
@@ -1700,6 +1780,7 @@ test('easy exit: shadow is in the state and set; changing it is refused while en
 });
 
 test('easy exit: switching shadow off and on keeps the state files separate; a virtual out causes no real move', async (t) => {
+  shadowSettings(t);
   await t.b.start();
   const c = t.client();
   await c.waitFirstState();
@@ -1750,6 +1831,7 @@ test('easy exit: switching shadow off and on keeps the state files separate; a v
 
 test('easy exit shadow: a restart while virtually out restores Out from the shadow state and then returns, ' +
   'moving no real seat', async (t) => {
+  shadowSettings(t);
   await t.b.start();
   let c = t.client();
   await c.waitFirstState();
@@ -1884,7 +1966,7 @@ test('easy exit: the helper dying mid-exit and mid-return gives the same status 
     const clients = [];
     try {
       fs.mkdirSync(path.join(dir, 'var'));
-      fs.writeFileSync(b.settings, JSON.stringify({ version: 3, master: { enabled: true },
+      fs.writeFileSync(b.settings, JSON.stringify({ version: 4, master: { enabled: true },
         easyExit: { enabled: true, shadow: mode === 'shadow' } }));
       await b.start();
       const c = new Client(b.sock);
@@ -1939,6 +2021,7 @@ test('easy exit: the helper dying mid-exit and mid-return gives the same status 
 
 test('easy exit shadow: real seat movement still shows through the offset; saveExitPosition saves the real ' +
   'position (offset removed)', async (t) => {
+  shadowSettings(t);
   await t.b.start();
   const c = t.client();
   await c.waitFirstState();
@@ -1995,6 +2078,7 @@ test('easy exit shadow: real seat movement still shows through the offset; saveE
 test('easy exit shadow: an unwritable decision log and a directory there never break the feature', async (t) => {
   fs.mkdirSync(path.join(t.dir, 'var'));
   fs.mkdirSync(t.b.eeLog);   // the log path is a directory: every write fails
+  shadowSettings(t);
   await t.b.start();
   const c = t.client();
   await c.waitFirstState();
