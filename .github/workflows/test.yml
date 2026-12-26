@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Every suite on the car's Node (8.16.2) for each push, the markdown check (scripts/md-lines.js: one sentence per
-# line) and the tests of scripts/test-all.js. The version check of a pull request is in versions.yml.
+# line) and the tests of scripts/test-all.js and scripts/promote.js. The version check of a pull request is in
+# versions.yml, the promotion gate of a pull request into main in promotion.yml, the sync of main into next in
+# sync-next.yml.
 # One job per suite, each with its own cap (about 3x its time on Node 8), so a red run names its suite.
 #
 # The suites run in `docker run node:8.16.2-slim` rather than as a container job: the actions' own Node 20 doesn't
@@ -16,7 +18,8 @@
 # expanded and reports its name unexpanded (as `${{ matrix.suite }} (Node 8.16.2)` and `matrix.check`), which no
 # required check uses, while a fork's PR reports the same names as a push run, so it can meet the required checks too.
 # (Giving the fork run its own names would avoid relying on that, but a fork's PR could then never meet them.)
-# The version check runs on pull_request only, so it has its own workflow rather than a job skipped on push.
+# The version check and the promotion gate run on pull_request only, and the sync of next on a push to main only,
+# so each has its own workflow rather than a job skipped on the other events.
 # The check names are the ruleset's required checks on main: renaming one means changing the ruleset too.
 name: test
 
@@ -81,6 +84,10 @@ jobs:
           - check: test-all.js tests
             tests: scripts/test/test-all-test.js
             about: test-all.js tests (stand-in suites and a fake docker)
+            run: ''
+          - check: promote.js tests
+            tests: scripts/test/promote-test.js
+            about: promote.js tests (fake origins with main and next)
             run: ''
     steps:
       - uses: actions/checkout@v4

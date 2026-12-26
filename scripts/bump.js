@@ -11,7 +11,7 @@
 // Tests: scripts/test/bump-test.js.
 // Parts: PARTS (where each part's version lives), versions (findVersion, versionsOf, mainVersion), setVersion,
 // changelog entries (products, entries, isBranchEntry, fillChangelog), bump, check (checkChangelogs, check), main
-// (the command line).
+// (the command line). promote.js requires it for where the versions live and how changelogs read (the exports).
 'use strict';
 
 const childProcess = require('child_process');
@@ -403,4 +403,7 @@ function main(argv) {
   else bump(args[0], args[1] || 'patch');
 }
 
-main(process.argv.slice(2));
+// Run as a script; required (by promote.js), it gives where the versions live and how changelogs read.
+if (require.main === module) main(process.argv.slice(2));
+else module.exports = { PARTS: PARTS, PRODUCTS: PRODUCTS, findVersion: findVersion, entries: entries,
+  parseVersion: parseVersion, compare: compare, changelogOf: changelogOf };
