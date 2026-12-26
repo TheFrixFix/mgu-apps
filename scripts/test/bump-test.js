@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Tests for scripts/bump.js: each test builds a fake origin (a bare repo whose main holds small copies of the
-// version files) and clones of it, runs the real bump.js inside a clone, and looks at the files and the exit code.
+// Tests for scripts/bump.js: each test builds a fake origin (a bare repo whose main and next hold small copies of the
+// version files; main alone for the fallback tests) and clones of it, runs the real bump.js inside a clone, and
+// looks at the files and the exit code.
 // Plain node, no dependencies, needs git. Node 8.16.2 (the car's) or later:
 //   node scripts/test/bump-test.js
 //   docker run --rm -v "$PWD":/repo:ro -w /repo node:8.16.2 node scripts/test/bump-test.js   (the full image: it has git)
@@ -23,7 +24,8 @@ const GIT_ENV = Object.assign({}, process.env, {
 let passed = 0;
 const failures = [];
 const tests = [];
-function test(name, fn) { tests.push({ name: name, fn: fn }); }
+// opts: world()'s options for this test.
+function test(name, fn, opts) { tests.push({ name: name, fn: fn, opts: opts }); }
 
 function rmrf(p) {
   if (!fs.existsSync(p)) return;
@@ -83,8 +85,10 @@ function fixture() {
   };
 }
 
-// A fake origin whose main holds the fixture, and a helper to clone it on a new branch.
-function world() {
+// A fake origin whose main and next hold the fixture (main alone with opts.next false), and a helper to clone it on
+// a new branch, started from origin/next when the clone has it.
+function world(opts) {
+  const withNext = !opts || opts.next !== false;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bump-test-'));
   const origin = path.join(dir, 'origin.git');
   git(dir, ['init', '--quiet', '--bare', origin]);
@@ -96,14 +100,15 @@ function world() {
   Object.keys(files).forEach((f) => write(seed, f, files[f]));
   commitAll(seed, 'main');
   git(seed, ['remote', 'add', 'origin', origin]);
-  git(seed, ['push', '--quiet', 'origin', 'main']);
+  git(seed, ['push', '--quiet', 'origin', 'main'].concat(withNext ? ['main:next'] : []));
   let n = 0;
   return {
     dir: dir,
     clone(branch) {
       const c = path.join(dir, 'clone' + (++n));
       git(dir, ['clone', '--quiet', origin, c]);
-      git(c, ['checkout', '--quiet', '-b', branch]);
+      const hasNext = git(c, ['branch', '-r', '--list', 'origin/next']).trim() !== '';
+      git(c, ['checkout', '--quiet', '-b', branch].concat(hasNext ? ['origin/next'] : []));
       return c;
     }
   };
@@ -168,7 +173,7 @@ function rebase(repo, target) {
 
 // ---- bump <part>
 
-test('service: sets component.json to main\'s version plus a patch step', (w) => {
+test('service: sets component.json to next\'s version plus a patch step', (w) => {
   const repo = w.clone('feat/x');
   bumpOk(repo, ['service']);
   assert.strictEqual(version(repo, 'tools/automations/component.json'), '0.3.5');
@@ -234,8 +239,8 @@ test('idempotent: running bump twice stays at 0.3.5 in the files and the entry',
   assert.strictEqual(partsOf(repo, 'Something new'), 'Parts: service 0.3.5');
 });
 
-test('rebase: rerun after main moved sets this branch\'s entry only', (w) => {
-  // Main moves underneath branch a: another clone adds an entry, bumps service and pushes straight to origin main
+test('rebase: rerun after next moved sets this branch\'s entry only', (w) => {
+  // Next moves underneath branch a: another clone adds an entry, bumps service and pushes straight to origin next
   // (as if that change had been merged there). Both entries sit at the changelog's top: the union merge keeps both.
   const a = w.clone('feat/a');
   addEntry(a, 'Branch a change', 'service');
@@ -243,20 +248,20 @@ test('rebase: rerun after main moved sets this branch\'s entry only', (w) => {
   commitAll(a, 'branch a change');
 
   const b = w.clone('feat/b');
-  addEntry(b, 'Main change', 'service');
+  addEntry(b, 'Next change', 'service');
   bumpOk(b, ['service']);
-  commitAll(b, 'main change');
-  git(b, ['push', '--quiet', 'origin', 'HEAD:main']);
+  commitAll(b, 'next change');
+  git(b, ['push', '--quiet', 'origin', 'HEAD:next']);
 
   git(a, ['fetch', '--quiet', 'origin']);
-  rebase(a, 'origin/main');
+  rebase(a, 'origin/next');
   bumpOk(a, ['service']);
   assert.strictEqual(version(a, 'tools/automations/component.json'), '0.3.6');
   assert.strictEqual(partsOf(a, 'Branch a change'), 'Parts: service 0.3.6');
-  assert.strictEqual(partsOf(a, 'Main change'), 'Parts: service 0.3.5');
+  assert.strictEqual(partsOf(a, 'Next change'), 'Parts: service 0.3.5');
 });
 
-test('an edited entry main already has keeps its versions beside the branch\'s new one', (w) => {
+test('an edited entry next already has keeps its versions beside the branch\'s new one', (w) => {
   const repo = w.clone('feat/reword');
   edit(repo, CHANGELOG, 'The hint.\n', 'The hint, reworded.\n');
   addEntry(repo, 'Something new', 'service');
@@ -265,45 +270,45 @@ test('an edited entry main already has keeps its versions beside the branch\'s n
   assert.strictEqual(partsOf(repo, 'Something new'), 'Parts: service 0.3.5');
 });
 
-test('an entry main already has keeps its versions when the branch edits its heading', (w) => {
-  // Main's entry is known by its Parts line too, as long as that line is unchanged.
+test('an entry next already has keeps its versions when the branch edits its heading', (w) => {
+  // Next's entry is known by its Parts line too, as long as that line is unchanged.
   const a = w.clone('feat/a');
-  addEntry(a, 'Main change', 'service');
+  addEntry(a, 'Next change', 'service');
   bumpOk(a, ['service']);
-  commitAll(a, 'main change');
-  git(a, ['push', '--quiet', 'origin', 'HEAD:main']);
+  commitAll(a, 'next change');
+  git(a, ['push', '--quiet', 'origin', 'HEAD:next']);
 
   const repo = w.clone('feat/retitle');
-  edit(repo, CHANGELOG, '### Main change\n', '### Main change, retitled\n');
+  edit(repo, CHANGELOG, '### Next change\n', '### Next change, retitled\n');
   addEntry(repo, 'Something new', 'service');
   bumpOk(repo, ['service']);
-  assert.strictEqual(partsOf(repo, 'Main change, retitled'), 'Parts: service 0.3.5');
+  assert.strictEqual(partsOf(repo, 'Next change, retitled'), 'Parts: service 0.3.5');
   assert.strictEqual(partsOf(repo, 'Something new'), 'Parts: service 0.3.6');
 });
 
-test('rebase: an edited entry of the version main took keeps its versions', (w) => {
-  // The branch has not bumped yet; main takes 0.3.5 meanwhile, and after the rebase the branch rewords main's
+test('rebase: an edited entry of the version next took keeps its versions', (w) => {
+  // The branch has not bumped yet; next takes 0.3.5 meanwhile, and after the rebase the branch rewords next's
   // 0.3.5 entry: only the branch's own entry becomes 0.3.6.
   const a = w.clone('feat/a');
   addEntry(a, 'Branch a change', 'service');
   commitAll(a, 'branch a change');
 
   const b = w.clone('feat/b');
-  addEntry(b, 'Main change', 'service');
+  addEntry(b, 'Next change', 'service');
   bumpOk(b, ['service']);
-  commitAll(b, 'main change');
-  git(b, ['push', '--quiet', 'origin', 'HEAD:main']);
+  commitAll(b, 'next change');
+  git(b, ['push', '--quiet', 'origin', 'HEAD:next']);
 
   git(a, ['fetch', '--quiet', 'origin']);
-  rebase(a, 'origin/main');
-  edit(a, CHANGELOG, 'Main change.\n', 'Main change, reworded.\n');
+  rebase(a, 'origin/next');
+  edit(a, CHANGELOG, 'Next change.\n', 'Next change, reworded.\n');
   bumpOk(a, ['service']);
   assert.strictEqual(partsOf(a, 'Branch a change'), 'Parts: service 0.3.6');
-  assert.strictEqual(partsOf(a, 'Main change'), 'Parts: service 0.3.5');
+  assert.strictEqual(partsOf(a, 'Next change'), 'Parts: service 0.3.5');
 });
 
-test('an entry main lacks that names an older version than main\'s is history and keeps it', (w) => {
-  // Its version is below main's, so it is not this branch's release.
+test('an entry next lacks that names an older version than next\'s is history and keeps it', (w) => {
+  // Its version is below next's, so it is not this branch's release.
   const repo = w.clone('feat/history');
   edit(repo, CHANGELOG, '## 2026-12-18\n\n', '## 2026-12-18\n\n### Moved\nParts: service 0.3.2\nMoved.\n\n');
   addEntry(repo, 'Something new', 'service');
@@ -375,7 +380,7 @@ test('--check fails on a Parts line naming a part outside its file\'s product', 
 });
 
 test('--check fails on a Parts version that does not match the part\'s version files', (w) => {
-  // Above the files' version, and this branch's entry naming main's version while the files are past it.
+  // Above the files' version, and this branch's entry naming next's version while the files are past it.
   [{ parts: 'service 0.3.7', says: 'above' }, { parts: 'service 0.3.4', says: '0.3.5' }].forEach((c) => {
     const repo = w.clone('feat/mismatch-' + c.parts.replace(/\W/g, '-'));
     write(repo, 'tools/automations/lib/a.js', read(repo, 'tools/automations/lib/a.js') + '// changed\n');
@@ -387,7 +392,7 @@ test('--check fails on a Parts version that does not match the part\'s version f
   });
 });
 
-test('--check fails on a new entry with a heading main already has, and says so', (w) => {
+test('--check fails on a new entry with a heading next already has, and says so', (w) => {
   const repo = w.clone('feat/same-heading');
   addEntry(repo, 'The hint', 'service');
   const r = bump(repo, ['--check']);
@@ -435,13 +440,13 @@ test('two branches bumping to the same version: one must rebase and bump again',
   assert.ok(outC.indexOf('passed') >= 0, outC);
   commitAll(c, 'branch c');
 
-  git(b, ['push', '--quiet', 'origin', 'HEAD:main']);
+  git(b, ['push', '--quiet', 'origin', 'HEAD:next']);
   git(c, ['fetch', '--quiet', 'origin']);
   let r = bump(c, ['--check', '--no-fetch']);
   assert.strictEqual(r.code, 1, r.out);
-  assert.ok(r.out.indexOf("not above origin/main's 0.3.5") >= 0, r.out);
+  assert.ok(r.out.indexOf("not above origin/next's 0.3.5") >= 0, r.out);
 
-  rebase(c, 'origin/main');
+  rebase(c, 'origin/next');
   bumpOk(c, ['service']);
   assert.strictEqual(version(c, 'tools/automations/component.json'), '0.3.6');
   assert.strictEqual(partsOf(c, 'Branch c change'), 'Parts: service 0.3.6');
@@ -456,12 +461,12 @@ test('two branches adding entries at the changelog\'s top: the union merge keeps
   const c = w.clone('feat/entry-c');
   addEntry(b, 'Branch b change', 'service 0.3.4');
   commitAll(b, 'branch b');
-  git(b, ['push', '--quiet', 'origin', 'HEAD:main']);
+  git(b, ['push', '--quiet', 'origin', 'HEAD:next']);
   addEntry(c, 'Branch c change', 'app 0.3.2');
   commitAll(c, 'branch c');
 
   git(c, ['fetch', '--quiet', 'origin']);
-  const r = childProcess.spawnSync('git', ['rebase', 'origin/main'], { cwd: c, env: GIT_ENV, encoding: 'utf8' });
+  const r = childProcess.spawnSync('git', ['rebase', 'origin/next'], { cwd: c, env: GIT_ENV, encoding: 'utf8' });
   assert.strictEqual(r.status, 0, 'git rebase without a conflict: ' + r.stdout + r.stderr);
   assert.strictEqual(partsOf(c, 'Branch b change'), 'Parts: service 0.3.4');
   assert.strictEqual(partsOf(c, 'Branch c change'), 'Parts: app 0.3.2');
@@ -474,12 +479,74 @@ test('two branches adding entries at the changelog\'s top: the union merge keeps
   assert.ok(out.indexOf('passed') >= 0, out);
 });
 
+// ---- the base: origin/next, or origin/main while origin has no next
+
+// Pushes a service bump with an entry to origin's `branch` from a new clone, as a merged change.
+function landServiceBump(w, branch) {
+  const b = w.clone('feat/landed-' + branch);
+  addEntry(b, 'Landed on ' + branch, 'service');
+  bumpOk(b, ['service', '--no-fetch']);
+  commitAll(b, 'landed');
+  git(b, ['push', '--quiet', 'origin', 'HEAD:' + branch]);
+}
+const WARNING = 'warning: origin has no next branch';
+
+test('base: compares with next, not main, and says nothing of a fallback', (w) => {
+  landServiceBump(w, 'next'); // next 0.3.5, main still 0.3.4
+  const repo = w.clone('feat/on-next');
+  const out = bumpOk(repo, ['service']);
+  assert.strictEqual(version(repo, 'tools/automations/component.json'), '0.3.6');
+  assert.ok(out.indexOf('origin/next has 0.3.5') >= 0, out);
+  assert.strictEqual(out.indexOf(WARNING), -1, out);
+});
+
+test('fallback: without next on origin, bump and --check compare with main and warn', (w) => {
+  const repo = w.clone('feat/no-next');
+  write(repo, 'tools/automations/lib/a.js', read(repo, 'tools/automations/lib/a.js') + '// changed\n');
+  addEntry(repo, 'Something new', 'service');
+  const out = bumpOk(repo, ['service']);
+  assert.strictEqual(version(repo, 'tools/automations/component.json'), '0.3.5');
+  assert.ok(out.indexOf(WARNING) >= 0 && out.indexOf('origin/main has 0.3.4') >= 0, out);
+  const check = bumpOk(repo, ['--check']);
+  assert.ok(check.indexOf(WARNING) >= 0 && check.indexOf('origin/main 0.3.4: ok') >= 0, check);
+  const quiet = bumpOk(repo, ['--check', '--no-fetch']);
+  assert.ok(quiet.indexOf(WARNING + ' (not fetched)') >= 0, quiet);
+}, { next: false });
+
+test('fallback: --check without next fails on a changed part as against main', (w) => {
+  const repo = w.clone('feat/no-next-no-bump');
+  write(repo, 'tools/automations/lib/a.js', read(repo, 'tools/automations/lib/a.js') + '// changed\n');
+  const r = bump(repo, ['--check']);
+  assert.strictEqual(r.code, 1, r.out);
+  assert.ok(r.out.indexOf("not above origin/main's 0.3.4") >= 0, r.out);
+}, { next: false });
+
+test('base: a next made on origin after the clone is fetched and used', (w) => {
+  const repo = w.clone('feat/before-next');
+  landServiceBump(w, 'main');
+  const seed = w.clone('feat/make-next');
+  git(seed, ['push', '--quiet', 'origin', 'origin/main:refs/heads/next']);
+  const out = bumpOk(repo, ['service']);
+  assert.strictEqual(version(repo, 'tools/automations/component.json'), '0.3.6');
+  assert.ok(out.indexOf('origin/next has 0.3.5') >= 0 && out.indexOf(WARNING) === -1, out);
+}, { next: false });
+
+test('base: a next deleted on origin is no base after a fetch, even if its old ref is left', (w) => {
+  const repo = w.clone('feat/next-gone');
+  landServiceBump(w, 'next'); // a stale origin/next in repo would give 0.3.6
+  git(repo, ['fetch', '--quiet', 'origin']);
+  git(w.clone('feat/delete-next'), ['push', '--quiet', 'origin', ':next']);
+  const out = bumpOk(repo, ['service']);
+  assert.strictEqual(version(repo, 'tools/automations/component.json'), '0.3.5');
+  assert.ok(out.indexOf(WARNING) >= 0, out);
+});
+
 // ---- runner
 
 function run() {
   const only = process.argv[2];
   tests.filter((t) => !only || t.name.indexOf(only) >= 0).forEach((t) => {
-    const w = world();
+    const w = world(t.opts);
     try {
       t.fn(w);
       passed++;

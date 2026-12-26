@@ -1,10 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# On a pull request, a check that each part it changes has a version above main's (docs/releasing.md).
-# Its own workflow, on pull_request only, so no push run reports a skipped job by this name (test.yml's header).
+# On a pull request into next, a check that each part it changes has a version above next's (scripts/bump.js
+# --check; docs/releasing.md). Its own workflow, on pull_request only, so no push run reports a skipped job by this
+# name (test.yml's header).
+# It also runs on pull requests into main: until next exists they are the work's pull requests (bump.js then
+# compares with main), and after that they are promotions, whose head is a commit on next, so it finds nothing
+# changed and passes.
+# The check name is a required check in main's ruleset: renaming it means changing the ruleset too.
 name: versions
 
 on:
   pull_request:
+    branches: [next, main]
 
 permissions:
   contents: read
