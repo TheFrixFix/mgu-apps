@@ -1,24 +1,30 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Raises a part's version to origin/main's plus one step, in every place the version lives and on the Parts line of
-// the branch's changelog entry, or checks that the branch's versions are ahead of main's and its changelog names
-// them. How and when to use it: docs/releasing.md.
+// Raises a part's version to the base's plus one step, in every place the version lives and on the Parts line of
+// the branch's changelog entry, or checks that the branch's versions are ahead of the base's and its changelog names
+// them. The base is origin/next, the branch every pull request goes to; while origin has no next it is origin/main,
+// with a warning. How and when to use it: docs/releasing.md.
 //
 //   scripts/bump.js service|app|hook [patch|minor] [--no-fetch]
 //   scripts/bump.js --check [--no-fetch]
 //
 // Runs in the git repo of the current folder. Plain Node, no dependencies, Node 8.16.2 or later.
 // Tests: scripts/test/bump-test.js.
-// Parts: PARTS (where each part's version lives), versions (findVersion, versionsOf, mainVersion), setVersion,
+// Parts: PARTS (where each part's version lives), versions (findVersion, versionsOf, baseVersion), setVersion,
 // changelog entries (products, entries, isBranchEntry, fillChangelog), bump, check (checkChangelogs, check), main
-// (the command line). promote.js requires it for where the versions live and how changelogs read (the exports).
+// (the command line; pickBase with fetchRef and hasRef). promote.js requires it for where the versions live and how
+// changelogs read (the exports).
 'use strict';
 
 const childProcess = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
+const NEXT = 'origin/next';
 const MAIN = 'origin/main';
+
+// The ref this branch is compared with: NEXT, or MAIN while origin has no next (pickBase).
+let BASE = NEXT;
 
 // Which product each part belongs to; a product's changelog is changelogs/<product>.md.
 const PRODUCTS = 'changelogs/products.json';
@@ -141,10 +147,10 @@ function versionsOf(name) {
   });
   return out;
 }
-function mainVersion(name) {
+function baseVersion(name) {
   const spec = PARTS[name].files[0];
-  const v = findVersion(readAt(MAIN, spec.path), spec);
-  if (!v || !parseVersion(v.version)) die(spec.path + ' on ' + MAIN + ' has no version');
+  const v = findVersion(readAt(BASE, spec.path), spec);
+  if (!v || !parseVersion(v.version)) die(spec.path + ' on ' + BASE + ' has no version');
   return v.version;
 }
 
@@ -207,9 +213,9 @@ function entries(text) {
 }
 function partsLine(parts) { return 'Parts: ' + parts.map((p) => p.name + (p.version ? ' ' + p.version : '')).join(', '); }
 
-// What tells main's entries in its copy of a changelog: { headings: set, partsLines: { Parts line: heading } }.
-function mainEntries(file) {
-  const doc = entries(readAt(MAIN, file));
+// What tells the base's entries in its copy of a changelog: { headings: set, partsLines: { Parts line: heading } }.
+function baseEntries(file) {
+  const doc = entries(readAt(BASE, file));
   const out = { headings: {}, partsLines: {} };
   doc.entries.forEach((e) => {
     out.headings[e.heading] = true;
@@ -217,34 +223,34 @@ function mainEntries(file) {
   });
   return out;
 }
-// Whether an entry of the working tree's changelog `doc` is one of main's: main has its heading, or it has main's
-// Parts line where main's heading for that line is gone (the branch retitled main's entry).
-function isOnMain(e, doc, onMain) {
-  if (onMain.headings[e.heading]) return true;
-  const was = e.partsAt >= 0 ? onMain.partsLines[doc.lines[e.partsAt]] : undefined;
+// Whether an entry of the working tree's changelog `doc` is one of the base's: the base has its heading, or it has
+// the base's Parts line where the base's heading for that line is gone (the branch retitled the base's entry).
+function isOnBase(e, doc, onBase) {
+  if (onBase.headings[e.heading]) return true;
+  const was = e.partsAt >= 0 ? onBase.partsLines[doc.lines[e.partsAt]] : undefined;
   return was !== undefined && !doc.entries.some((x) => x.heading === was);
 }
 
-// Whether an entry's mention of a part is this branch's release: the entry isn't main's (isOnMain), and the
-// version is unset or not below main's (an older version is history, even in an entry main lacks).
-function isBranchEntry(e, p, mainsOwn, fromMain) {
-  return !mainsOwn && (!p.version || compare(p.version, fromMain) >= 0);
+// Whether an entry's mention of a part is this branch's release: the entry isn't the base's (isOnBase), and the
+// version is unset or not below the base's (an older version is history, even in an entry the base lacks).
+function isBranchEntry(e, p, basesOwn, fromBase) {
+  return !basesOwn && (!p.version || compare(p.version, fromBase) >= 0);
 }
 
 // The part's changelog with the target set on each of the branch's entries naming it: { file, text, headings }.
-function fillChangelog(name, target, fromMain) {
+function fillChangelog(name, target, fromBase) {
   const prods = products();
   const product = productOf(name, prods);
   if (!product) die(name + ' is in no product of ' + PRODUCTS);
   const file = changelogOf(product);
   const text = readWork(file);
   if (text === null) die(file + ' is missing');
-  const onMain = mainEntries(file);
+  const onBase = baseEntries(file);
   const doc = entries(text);
   const headings = [];
   doc.entries.forEach((e) => {
-    const mainsOwn = isOnMain(e, doc, onMain);
-    const mine = e.parts.filter((p) => p.name === name && isBranchEntry(e, p, mainsOwn, fromMain));
+    const basesOwn = isOnBase(e, doc, onBase);
+    const mine = e.parts.filter((p) => p.name === name && isBranchEntry(e, p, basesOwn, fromBase));
     if (!mine.length) return;
     mine.forEach((p) => { p.version = target; });
     doc.lines[e.partsAt] = partsLine(e.parts);
@@ -254,21 +260,21 @@ function fillChangelog(name, target, fromMain) {
 }
 
 function bump(name, kind) {
-  const fromMain = mainVersion(name);
-  const target = step(fromMain, kind);
+  const fromBase = baseVersion(name);
+  const target = step(fromBase, kind);
   const previous = versionsOf(name)[0].version;
-  const log = fillChangelog(name, target, fromMain); // stops here, before any write, if the changelog is missing
+  const log = fillChangelog(name, target, fromBase); // stops here, before any write, if the changelog is missing
   setVersion(name, target);
   if (log.text !== readWork(log.file)) writeWork(log.file, log.text);
-  if (previous === target) console.log(name + ': already ' + target + ' (' + MAIN + ' has ' + fromMain + ')');
-  else console.log(name + ': ' + previous + ' -> ' + target + ' (' + MAIN + ' has ' + fromMain + ')');
+  if (previous === target) console.log(name + ': already ' + target + ' (' + BASE + ' has ' + fromBase + ')');
+  else console.log(name + ': ' + previous + ' -> ' + target + ' (' + BASE + ' has ' + fromBase + ')');
   if (log.headings.length) console.log('  ' + log.file + ': ' + name + ' ' + target + ' on ' + log.headings.join(', '));
   else {
     console.log('  note: no entry in ' + log.file + ' names ' + name + ': ' + addEntryHint(name) + ' and run this again');
   }
-  const base = (git(['merge-base', 'HEAD', MAIN], { allowFail: true }) || '').trim();
-  if (base && git(['rev-list', '--count', 'HEAD..' + MAIN]).trim() !== '0') {
-    console.log('  note: ' + MAIN + ' has commits this branch lacks; rebase onto it and run this again before the PR');
+  const base = (git(['merge-base', 'HEAD', BASE], { allowFail: true }) || '').trim();
+  if (base && git(['rev-list', '--count', 'HEAD..' + BASE]).trim() !== '0') {
+    console.log('  note: ' + BASE + ' has commits this branch lacks; rebase onto it and run this again before the PR');
   }
   if (PARTS[name].reminder) {
     const repo = parse(readWork('mgu-repo.json'));
@@ -280,10 +286,10 @@ function bump(name, kind) {
 
 // ---- check
 
-// The files changed on this branch (since it left main), working tree included.
+// The files changed on this branch (since it left the base), working tree included.
 function changedFiles() {
-  const base = (git(['merge-base', 'HEAD', MAIN], { allowFail: true }) || '').trim();
-  if (!base) die('no common history with ' + MAIN);
+  const base = (git(['merge-base', 'HEAD', BASE], { allowFail: true }) || '').trim();
+  if (!base) die('no common history with ' + BASE);
   const tracked = git(['diff', '--name-only', base, '--']).split('\n');
   const untracked = git(['ls-files', '--others', '--exclude-standard']).split('\n');
   return tracked.concat(untracked).filter(Boolean);
@@ -294,9 +300,9 @@ function touches(files, shipped) {
 }
 
 // Checks the changelog of every product in `prods` against the part versions in `current` ({ part: version } of
-// the working tree) and `fromMain` (main's); adds to `problems`. Returns the entries' parts by product:
+// the working tree) and `fromBase` (the base's); adds to `problems`. Returns the entries' parts by product:
 // { product: [{ name, version }] }.
-function checkChangelogs(prods, current, fromMain, problems) {
+function checkChangelogs(prods, current, fromBase, problems) {
   const named = {};
   Object.keys(PARTS).forEach((name) => {
     if (!productOf(name, prods)) problems.push(name + ': in no product of ' + PRODUCTS);
@@ -310,12 +316,12 @@ function checkChangelogs(prods, current, fromMain, problems) {
     const text = readWork(file);
     named[product] = [];
     if (text === null) { problems.push(file + ': missing (' + PRODUCTS + ' lists ' + product + ')'); return; }
-    const onMain = mainEntries(file);
+    const onBase = baseEntries(file);
     const doc = entries(text);
     doc.entries.forEach((e) => {
       const at = file + ': "' + e.heading + '"';
       if (e.partsAt < 0) { problems.push(at + ' has no Parts: line right under its heading'); return; }
-      const mainsOwn = isOnMain(e, doc, onMain);
+      const basesOwn = isOnBase(e, doc, onBase);
       e.bad.forEach((b) => problems.push(at + ': "' + b + '" on its Parts line is not "<part>" or "<part> <x.y.z>"'));
       e.parts.forEach((p) => {
         named[product].push(p);
@@ -323,14 +329,14 @@ function checkChangelogs(prods, current, fromMain, problems) {
           problems.push(at + ' names ' + p.name + ', which is not a part of ' + product + ' (' + PRODUCTS + ')');
         } else if (!current[p.name]) {
           return; // the part's own line already says its version files have no version
-        } else if (!p.version && mainsOwn) {
-          problems.push(at + ' names ' + p.name + ' without a version, under a heading ' + MAIN + "'s changelog " +
+        } else if (!p.version && basesOwn) {
+          problems.push(at + ' names ' + p.name + ' without a version, under a heading ' + BASE + "'s changelog " +
             'already has: give the entry a heading of its own, then run scripts/bump.js ' + p.name);
         } else if (!p.version) {
           problems.push(at + ' names ' + p.name + ' without a version: run scripts/bump.js ' + p.name);
         } else if (compare(p.version, current[p.name]) > 0) {
           problems.push(at + ' names ' + p.name + ' ' + p.version + ', above its version files\' ' + current[p.name]);
-        } else if (isBranchEntry(e, p, mainsOwn, fromMain[p.name]) && p.version !== current[p.name]) {
+        } else if (isBranchEntry(e, p, basesOwn, fromBase[p.name]) && p.version !== current[p.name]) {
           problems.push(at + ' names ' + p.name + ' ' + p.version + ', but its version files have ' + current[p.name] +
             ': run scripts/bump.js ' + p.name);
         }
@@ -343,14 +349,14 @@ function checkChangelogs(prods, current, fromMain, problems) {
 function check() {
   const changed = changedFiles();
   const problems = [];
-  const current = {}, fromMains = {};
+  const current = {}, fromBases = {};
   Object.keys(PARTS).forEach((name) => {
     const v = versionsOf(name)[0].version;
     if (parseVersion(v)) current[name] = v;
-    fromMains[name] = mainVersion(name);
+    fromBases[name] = baseVersion(name);
   });
   const prods = products();
-  const named = checkChangelogs(prods, current, fromMains, problems);
+  const named = checkChangelogs(prods, current, fromBases, problems);
   Object.keys(PARTS).forEach((name) => {
     const part = PARTS[name];
     const versions = versionsOf(name);
@@ -362,14 +368,14 @@ function check() {
       problems.push(name + ': the version files disagree: ' + versions.map((v) => v.where + ' ' + v.version).join(', ') +
         ' (scripts/bump.js ' + name + ' sets them all)');
     }
-    const fromMain = fromMains[name];
-    const shipped = part.shipped(readWork).concat(part.shipped((p) => readAt(MAIN, p)));
+    const fromBase = fromBases[name];
+    const shipped = part.shipped(readWork).concat(part.shipped((p) => readAt(BASE, p)));
     const hits = touches(changed, shipped);
-    if (!hits.length) { console.log(name + ': unchanged (' + mine + ', ' + MAIN + ' ' + fromMain + ')'); return; }
-    if (parseVersion(mine) && compare(mine, fromMain) <= 0) {
+    if (!hits.length) { console.log(name + ': unchanged (' + mine + ', ' + BASE + ' ' + fromBase + ')'); return; }
+    if (parseVersion(mine) && compare(mine, fromBase) <= 0) {
       problems.push(name + ': changed (' + hits.slice(0, 3).join(', ') + (hits.length > 3 ? ', ...' : '') + '), but ' +
-        mine + ' is not above ' + MAIN + "'s " + fromMain + ': run scripts/bump.js ' + name +
-        ' (after a git rebase ' + MAIN + ' if main moved)');
+        mine + ' is not above ' + BASE + "'s " + fromBase + ': run scripts/bump.js ' + name +
+        ' (after a git rebase ' + BASE + ' if it moved)');
       return;
     }
     const product = productOf(name, prods);
@@ -378,7 +384,7 @@ function check() {
         ': ' + addEntryHint(name) + ' and run scripts/bump.js ' + name);
       return;
     }
-    console.log(name + ': changed, ' + mine + ' > ' + MAIN + ' ' + fromMain + ': ok');
+    console.log(name + ': changed, ' + mine + ' > ' + BASE + ' ' + fromBase + ': ok');
   });
   problems.forEach((p) => console.log('FAIL ' + p));
   if (problems.length) {
@@ -390,6 +396,29 @@ function check() {
 
 // ---- main
 
+// Fetches origin's branch into `ref` (origin/<branch>); false if origin has no such branch, stops on any other error.
+function fetchRef(ref) {
+  const branch = ref.replace(/^origin\//, '');
+  const args = ['fetch', '--quiet', 'origin', '+refs/heads/' + branch + ':refs/remotes/' + ref];
+  const env = Object.assign({}, process.env, { LC_ALL: 'C' }); // git's message in English, to match it
+  const r = childProcess.spawnSync('git', args, { cwd: ROOT, env: env, encoding: 'utf8' });
+  if (r.error) die('git: ' + r.error.message);
+  if (r.status === 0) return true;
+  if (/couldn't find remote ref/i.test(r.stderr || '')) return false;
+  die('git ' + args.join(' ') + ' failed: ' + (r.stderr || '').trim());
+}
+function hasRef(ref) { return git(['rev-parse', '--verify', '--quiet', ref + '^{commit}'], { allowFail: true }) !== null; }
+
+// The base: NEXT once origin has it, else MAIN with a warning on stderr. With `fetch`, refreshes the one it picks
+// (a next origin no longer has is no base, even if a stale remote-tracking ref is left).
+function pickBase(fetch) {
+  if (fetch ? fetchRef(NEXT) : hasRef(NEXT)) return NEXT;
+  if (fetch && !fetchRef(MAIN)) die('origin has neither next nor main');
+  process.stderr.write('bump.js: warning: origin has no next branch' + (fetch ? '' : ' (not fetched)') +
+    '; comparing with ' + MAIN + ' instead\n');
+  return MAIN;
+}
+
 function main(argv) {
   const args = argv.filter((a) => a !== '--no-fetch');
   const fetch = args.length === argv.length;
@@ -398,7 +427,7 @@ function main(argv) {
   if (!isCheck && !PARTS[args[0]]) die(usage);
   if (isCheck ? args.length !== 1 : args.length > 2 || (args[1] && args[1] !== 'patch' && args[1] !== 'minor')) die(usage);
   ROOT = (git(['rev-parse', '--show-toplevel']) || '').trim();
-  if (fetch) git(['fetch', '--quiet', 'origin', '+refs/heads/main:refs/remotes/origin/main']);
+  BASE = pickBase(fetch);
   if (isCheck) check();
   else bump(args[0], args[1] || 'patch');
 }

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Every suite on the car's Node (8.16.2) for each push, the markdown check (scripts/md-lines.js: one sentence per
-# line) and the tests of scripts/test-all.js and scripts/promote.js. The version check of a pull request is in
-# versions.yml, the promotion gate of a pull request into main in promotion.yml, the sync of main into next in
+# line) and the tests of scripts/test-all.js and scripts/promote.js. The version check of a pull request into next is
+# in versions.yml, the promotion gate of a pull request into main in promotion.yml, the sync of main into next in
 # sync-next.yml.
 # One job per suite, each with its own cap (about 3x its time on Node 8), so a red run names its suite.
 #
@@ -9,8 +9,10 @@
 # run on that image's glibc (Debian stretch), so actions/checkout runs on the runner and only the tests in the image.
 # The runners are x86_64, as the car is (a Mac's colima runs the image as arm64).
 #
-# A branch in this repo runs these on push, and its pull request shows those results; the pull_request event runs
-# them only for a pull request from a fork (which has no push run here).
+# Pull requests go to next (main moves only by a promotion from next). A branch in this repo runs these on push, so
+# next and main do after each merge, and a pull request from a branch here shows its branch's push results; the
+# pull_request event, into next or main, runs them only for a pull request from a fork (which has no push run here).
+# Push stays on every branch: limited to next and main, a pull request from a branch here would get no results.
 #
 # Each check name must show up once on a commit, or a required check could pass on a skipped twin. A job skipped by
 # its `if:` still reports a check run under its name, so a same-repo PR's run would add a skipped twin of every job
@@ -26,6 +28,7 @@ name: test
 on:
   push:
   pull_request:
+    branches: [next, main]
 
 permissions:
   contents: read
