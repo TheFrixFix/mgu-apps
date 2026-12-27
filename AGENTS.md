@@ -39,17 +39,17 @@ A suite's FAILED line names its failed tests (at most five, then `and N more`) a
 **A flake** is told from a regression by load and by count:
 - `--serial` rules load in or out.
 - `AUTOMATIONS_TEST_KEEP=<folder>` keeps a failed process test's tmpdir and whole backend output, for when the 15 backend lines its FAIL prints aren't enough.
-- Run the test N times on the branch and N times on `origin/main` (a detached `git worktree add`), and compare the counts.
+- Run the test N times on the branch and N times on `origin/next` (a detached `git worktree add`), and compare the counts.
 
 **CI** (`.github/workflows/test.yml`; its header says what runs when, and why) runs the same suites on GitHub's x86_64 runners, the car's architecture: a Mac's colima runs the image as arm64.
-`.github/workflows/versions.yml` runs `scripts/bump.js --check` on each pull request.
+`.github/workflows/versions.yml` runs `scripts/bump.js --check` on each pull request into `next` (and `main`, where it passes on a promotion).
 `.github/workflows/promotion.yml` runs `scripts/promote.js --check` (the promotion gate) on each pull request into `main`, and `sync-next.yml` brings each push to `main` back into `next`.
 Each check name shows up once on a commit, so any of them can be a required check: a new job in `test.yml` takes its name from its matrix, as the others do, and one that runs on a single event goes in a workflow of its own on that event (`test.yml`'s header says why).
 
 ## Releasing
 
 A change that ships (any file the Store installs) needs a new version of its part.
-`docs/releasing.md` has the steps, `scripts/bump.js` sets the version and `--check` proves it is above `main`'s.
+`docs/releasing.md` has the steps, `scripts/bump.js` sets the version and `--check` proves it is above `next`'s (`main`'s, with a warning, while the repo has no `next`).
 A change to a signal easy exit reads follows `docs/adding-a-car-signal.md`, step by step.
 
 ## Backend (`tools/automations/`)
