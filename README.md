@@ -27,7 +27,9 @@ Every behaviour has passed its tests off the car; what hasn't been seen working 
 
 It needs an iDrive 7 head unit with robertnisipeanu's [mgu-store](https://github.com/robertnisipeanu/mgu-store) installed; its README says how to set it up.
 
-1. Store → **Sources** → **Add source**: `TheFrixFix/mgu-apps`, **Branch** `main`.
+1. Store → **Sources** → **Add source**: `TheFrixFix/mgu-apps`, with no channel (or **Branch** `main`) for the stable builds.
+   For test builds, which haven't been seen working on a car yet, pick **Branch** `next` instead.
+   Going back from `next` to stable takes effect once stable catches up, since the Store won't step a part down.
 2. Install **Automations**; the Store adds the **Automations service** with it.
 3. Optionally install **Automations: roller hook**, then Store → **Restart now**: the hook loads into the HMI at the next head-unit start.
 4. In the app, switch Automations on, then the features you want.
@@ -42,6 +44,7 @@ What the Store installs for each part: [docs/automations-backend.md](docs/automa
 - [`CHANGELOG.md`](CHANGELOG.md): what changed in each version, one changelog per product.
 - [`docs/`](docs/): how each part works, the protocol between the app and the service, releasing.
 - [`AGENTS.md`](AGENTS.md): working on the code: conventions, tests and CI.
+  Pull requests go to `next`; `main` is stable and moves only by a promotion ([`docs/releasing.md`](docs/releasing.md)).
 
 ## License
 
