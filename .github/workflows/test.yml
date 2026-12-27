@@ -22,7 +22,7 @@
 # (Giving the fork run its own names would avoid relying on that, but a fork's PR could then never meet them.)
 # The version check and the promotion gate run on pull_request only, and the sync of next on a push to main only,
 # so each has its own workflow rather than a job skipped on the other events.
-# The check names are the ruleset's required checks on main: renaming one means changing the ruleset too.
+# The check names are required checks in the rulesets of next and main: renaming one means changing both rulesets.
 name: test
 
 on:
