@@ -50,7 +50,7 @@ Its branch starts from `origin/next` (from `origin/main` while the repo has no `
    A behaviour this release replaces drops its line, and a line it narrows names only what is left.
 5. Update the other texts that name versions by hand (`git grep -n '<old version>'` finds them), such as any "works with app/service X" notes.
 6. `scripts/bump.js --check` must pass (the completion criterion is below).
-   CI runs it on every pull request (the `versions ahead of main` job in `.github/workflows/versions.yml`, a name from before `next`), so a PR whose version isn't ahead of `next`'s shows red.
+   CI runs it on every pull request (the `versions ahead of next` job in `.github/workflows/versions.yml`, a required check of `next`), so a PR whose version isn't ahead of `next`'s shows red.
 
 **Two PRs bump to the same version:** the first to merge wins.
 The other then fails `--check` (its version is no longer above `next`'s; CI shows it once the PR is updated or rerun, since a merge doesn't rerun other PRs' checks); fix it with `git rebase origin/next` and `scripts/bump.js <part>` again, which also sets the new version on the changelog entry this branch added.
