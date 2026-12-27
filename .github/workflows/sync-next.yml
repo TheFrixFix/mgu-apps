@@ -3,9 +3,10 @@
 # moved since the promoted commit, else a merge commit of main into next ("Sync main into next after <promotion>").
 # It never resolves a conflict: main holds nothing next lacks, so a merge that isn't clean means that rule was
 # broken, and the job fails for a person to look at.
-# Before next exists it does nothing. A push it makes with the workflow's token starts no other workflow, so the
-# sync commit gets no test run of its own; it changes no file next didn't already have from main.
-# Pushing to next needs next's ruleset to let this workflow through.
+# Before next exists it does nothing.
+# It pushes over SSH with the repo's write deploy key, whose private half is the secret SYNC_DEPLOY_KEY: next's
+# ruleset lets deploy keys through, and a repo owned by a user can't let the workflow's own token through a ruleset.
+# A push by the key starts test.yml like any other push, so the sync commit gets its test run.
 name: sync next
 
 on:
@@ -13,7 +14,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: sync-next
@@ -25,9 +26,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: the deploy key is set
+        env:
+          KEY: ${{ secrets.SYNC_DEPLOY_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::The secret SYNC_DEPLOY_KEY isn't set: nothing was synced (docs/releasing.md, \"The repo's settings\")."
+            exit 1
+          fi
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ssh-key: ${{ secrets.SYNC_DEPLOY_KEY }}
       - name: fast-forward or merge main into next
         run: |
           set -eu

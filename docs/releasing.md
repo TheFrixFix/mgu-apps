@@ -130,6 +130,7 @@ It is due when a batch on `next` has been seen on the car.
 4. The owner merges it as a **merge commit**, the only method `main` allows: squash or rebase would give `main` commits `next` lacks.
    `git log --first-parent main` lists the promotions.
 5. `.github/workflows/sync-next.yml` then brings `main` back into `next`: a fast-forward when `next` hasn't moved, else a merge commit, which can't conflict since `main` holds nothing `next` lacks.
+   It pushes with the repo's deploy key (below).
 
 **When untested work blocks a promotion,** wait for its car check.
 Revert it on `next` only when it holds up a fix stable users need; its line leaves the list with it.
@@ -140,3 +141,18 @@ A broken stable is fixed through `next`, like any other change: there is no hotf
 - Revert any untested work queued on `next` ahead of the fix, so the promotion can go through.
 - A fix that is a revert to code already seen on the car needs only the gate into `next`, and its versions may be promoted at once.
 - A new fix must be seen on the car first, like any other change.
+
+## The repo's settings
+
+The flow above relies on these GitHub settings; the owner changes them in the repo's settings.
+A check name below that is renamed in a workflow must be renamed in its ruleset in the same go, or every pull request waits on a check that never comes.
+
+- **Merging:** squash and merge commits allowed, rebase off; a merge commit's message is the pull request's title and body, so a promotion's merge commit carries its gate table.
+- **Ruleset "Protect next"** (the branch `next`): changes only by pull request, squash only; no deletion or force push; no linear history, since the sync after a promotion can be a merge commit.
+  Required checks: `core`, `random`, `process` and `app (Node 8.16.2)`, `markdown one sentence per line`, `test-all.js tests`, `promote.js tests` and `versions ahead of next`.
+  Deploy keys may bypass it: that is how `sync-next.yml` pushes.
+- **Ruleset "Protect Main"** (the default branch, `main`): changes only by pull request, merge commits only; no deletion or force push; nobody may bypass it, the owner included, so `main` takes no direct push and no merge past a red check.
+  Required checks: the same, with `promotion gate` in place of `versions ahead of next`.
+- **The deploy key:** a write deploy key whose private half is the Actions secret `SYNC_DEPLOY_KEY`.
+  A repo owned by a user can't let the workflow's own token through a ruleset (GitHub refuses it as a bypass actor), so `sync-next.yml` pushes with the key.
+  Without the secret the sync fails and says so; then merge `main` into `next` by hand once the key is back.
