@@ -1,7 +1,9 @@
 # Not yet tested on the car
 
 What the current versions do that hasn't been seen working on the car yet; each has passed its tests off the car.
-How a line gets on and off this list: [releasing.md](releasing.md), "When a release counts as checked".
+On `next`, the test channel, this is the queue of car checks: a part version is promoted to stable (`main`) only once none of its lines is left.
+On `main` it is empty but for lines from before that gate existed, for versions that were already on stable.
+How a line gets on and off this list: [releasing.md](releasing.md), "The gates".
 
 - Easy exit for the passenger's seat, its own seat switch stopping its move included (service 0.3.0, 0.3.1).
 - The driver's seat switch stopping a move when pressed on the height, backrest or tilt axis (service 0.3.1).
