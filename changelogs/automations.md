@@ -4,6 +4,13 @@
 What changed in the Automations app, its service and its roller hook, one entry per change, newest first, under the date it was merged.
 An entry's `Parts:` line names each part it changed and the version that first has it; `scripts/bump.js` fills the versions in ([docs/releasing.md](../docs/releasing.md)).
 
+## 2026-12-29
+
+### A stray roller turn can't send the volume to maximum
+Parts: service 0.4.10
+Service 0.4.10 (works with apps 0.3.0 to 0.4.6): the roller's helper ignores a turn notification of more than 10 clicks (a real one carries at most 6), and lets at most 12 clicks up through at once, refilled at 20 a second, so a corrupt or repeated notification can't send the volume to maximum; it logs what it held back.
+Turning the roller, even at its fastest, is unchanged.
+
 ## 2026-12-25
 
 ### Another driver's profile after a sleep counts as a profile change

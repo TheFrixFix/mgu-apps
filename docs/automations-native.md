@@ -15,6 +15,8 @@ The steering-wheel roller steps the volume exactly like the center-console knob 
   Each datagram becomes `CommandControl.volumeStep(sink 1, value - 0x7f)` (`0xB020`, instance 1, method 4), the call the knob ends in, scaled by the acceleration (`src/accel.h`): `--accel off|low|medium` (default off = exactly the clicks), and with `--control-stdin` a line `accel LEVEL` on stdin changes it live; it logs `acceleration LEVEL` at start and after each change.
   With `--double` (or a line `double on` / `double off`; logged as `double steps on` / `off`) every click is two steps and the acceleration adds less.
   A slow click is always one step (two with `--double`); faster turning multiplies, with caps per notification and an upward budget per second (the numbers and the visit-4 data behind them: the workspace's `car-docs/steering-wheel-remap.md`).
+  Before that, a guard (`src/guard.h`) ignores a notification of more than 10 clicks either way (a real one carries at most 6; `0xff` would be +128) and lets at most 12 clicks up through at once, refilled at 20 a second (down is never limited).
+  It logs what it held back on stderr, at most once a second: `turn ignored: value 0xff (+128 click(s)), more than 10` and `turn limited: +1 click(s) passed as +0, upward burst`, with `; N more not logged` when lines were left out.
   With `--mute` (or a line `mute on` / `mute off`; logged as `press mutes on` / `off`) it listens on the press socket too, and a short press (`src/press.h`: up to 729 ms, the knob's limit) sends one `CommandControl.setMainSinkSoundProperty(sink 1, {27, 1})` (method 6), on the release.
   That call toggles the mute, so it is sent once per press and never repeated, also when no answer comes; a longer press does nothing.
   Turns are ignored while the roller is held, for at most 5 s (a lost release).
@@ -46,10 +48,11 @@ The build is reproducible (same sha256 from a fresh build folder), so `check-pre
 
 Tests (`make test`):
 - `accel_test`: the acceleration curve (slow clicks 1, fast spin multiplied, caps, upward budget, reversal and pause reset, Off exact, the same with double steps) and a replay of the visit-4 fast spin's timing.
+- `guard_test`: the guard (implausible notifications ignored, the upward burst limit and its refill, down never limited, the log once a second) and replays of the visit-4 and visit-5 fast spins, which pass untouched.
 - `press_test`: the press's timing (the 729 ms limit, a `00` with no `01`, a lost release).
 - `check-symbol`: the hook exports the car's mangled symbol and nothing else.
 - `hook_test` against a fake CommonAPI, three times: alone, preloaded before and after the car's `mgu-inputgate.so`; the press with the mute on, off, and switched or the helper gone between down and up.
-- `helper_test.sh`: the helper against `fake_audiomanager` on the car's own libvsomeip3, including its core-file limit, `--accel` and `--double`, the live `accel`, `double` and `mute` commands over stdin, the press (short, long, turns while held, a lost release, no AudioManager, one call only when no answer comes), and stdin left alone without `--control-stdin`.
+- `helper_test.sh`: the helper against `fake_audiomanager` on the car's own libvsomeip3, including its core-file limit, the guard (`0xff`, `0x00` and +11 ignored, an upward burst cut to 12, both logged), `--accel` and `--double`, the live `accel`, `double` and `mute` commands over stdin, the press (short, long, turns while held, a lost release, no AudioManager, one call only when no answer comes), and stdin left alone without `--control-stdin`.
 - `easy_exit_test.sh`: `easy-exit-helper` against `fake_car` (VehicleCondition `0x1531`, speed and brake `0xb519` with two methods, and the diagnostic gateway `0xf8a6` instance 128: method 1, then the module's answer as event `0x8001`; a reply delay, a silent mode, services stopped and offered again), on the car's own libvsomeip3: subscriptions answered and their values delivered, calls answered (and refused), diagnostic requests carried and answered, a STOP sent while a request is out and another held goes out before the held one, `no reply`, `not there`, a lost service reported (`down`, its calls failed) and back (`up`, values again without a new `sub`), bad lines, a second client beside it on the gateway (as Comfort's helper is on the car), EOF and SIGTERM.
 
 ## Status

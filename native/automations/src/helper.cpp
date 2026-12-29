@@ -3,8 +3,9 @@
 //
 // Each roller turn datagram (protocol.h) becomes one CommandControl.volumeStep(sink, clicks) request to the
 // AudioManager (0xB020, instance 1, method 4): the call the center-console knob's own handler ends in
-// (car-docs/steering-wheel-remap.md; car-tested as root on 2026-12-11, volume popup included). With acceleration on,
-// the clicks are first scaled by how fast the roller turns (accel.h).
+// (car-docs/steering-wheel-remap.md; car-tested as root on 2026-12-11, volume popup included). First a guard drops an
+// implausible notification and limits an upward burst (guard.h, on_turn), logging what it held back at most once a
+// second (log_guarded); then, with acceleration on, the clicks are scaled by how fast the roller turns (accel.h).
 //
 // With the mute on, a short press of the roller (press.h) becomes one setMainSinkSoundProperty(sink, {27, 1}) request
 // (method 6): the call a short press of the knob ends in. It toggles the mute, so it is sent once per press and never
@@ -58,6 +59,7 @@
 #include <vector>
 
 #include "accel.h"
+#include "guard.h"
 #include "press.h"
 #include "protocol.h"
 
@@ -87,6 +89,8 @@ std::shared_ptr<vsomeip::application> g_app;
 std::atomic<bool> g_available{false};
 int g_stop_pipe[2] = {-1, -1};
 // touched only by the socket thread (after main sets them up)
+roller_remap::TurnGuard g_guard;
+roller_remap::LogGate g_guard_log;
 roller_remap::Accelerator g_accel;
 roller_remap::PressTimer g_press;
 int g_press_fd = -1;  // the presses' socket, open only while the mute is on
@@ -279,10 +283,26 @@ void on_press(int value) {
     else if (value == roller_remap::kPressUp && g_press.up(now_ms())) toggle_mute();
 }
 
+// Logs what the guard held back, at most once a second.
+void log_guarded(int value, int clicks, const roller_remap::GuardedTurn &r, int64_t now) {
+    int left_out = 0;
+    if (!g_guard_log.allow(now, &left_out)) return;
+    char more[48] = "";
+    if (left_out > 0) snprintf(more, sizeof more, "; %d more not logged", left_out);
+    if (r.verdict == roller_remap::TurnVerdict::Implausible)
+        logf("turn ignored: value 0x%02x (%+d click(s)), more than %d%s", value, clicks, roller_remap::kMaxTurnClicks,
+             more);
+    else
+        logf("turn limited: %+d click(s) passed as %+d, upward burst%s", clicks, r.clicks, more);
+}
+
 void on_turn(int value) {
     const int clicks = roller_remap::roller_clicks(static_cast<uint8_t>(value));
-    if (clicks == 0 || g_press.held(now_ms())) return;
-    volume_step(clicks, g_accel.steps(clicks, now_ms()));
+    const int64_t now = now_ms();
+    if (clicks == 0 || g_press.held(now)) return;
+    const roller_remap::GuardedTurn r = g_guard.check(clicks, now);
+    if (r.verdict != roller_remap::TurnVerdict::Ok) log_guarded(value, clicks, r, now);
+    if (r.clicks != 0) volume_step(r.clicks, g_accel.steps(r.clicks, now));
 }
 
 void socket_loop(int fd) {
