@@ -51,6 +51,12 @@ check "six turns give +1, -1, +5, -6 (idle, press and bad datagrams ignored)" \
   "[ \"\$(grep '^volumeStep' $T/am.log | tr '\n' ,)\" = 'volumeStep 1 1,volumeStep 1 -1,volumeStep 1 5,volumeStep 1 -6,' ]"
 check "every reply E_OK" "[ \$(grep -c 'volumeStep E_OK' $T/helper.log) -eq 4 ]"
 check "no failure logged" "! grep -q failed $T/helper.log"
+n=$(steps); send 52 07 ff , 52 07 00 , 52 07 8a; sleep 1
+check "0xff, 0x00 and 0x8a (+128, -127, +11 clicks): no step" "[ \$(steps) -eq $n ]"
+check "  ...logged as ignored with the raw value, once a second at most" \
+  "grep -q 'turn ignored: value 0xff (+128 click(s))' $T/helper.log && ! grep -q 'value 0x00' $T/helper.log"
+send 52 07 89; sleep 0.5
+check "  ...while 0x89 (+10 clicks) still steps" "[ \"\$(last_steps 1)\" = '10,' ]"
 
 # AudioManager goes away and comes back
 kill $AM; wait $AM 2>/dev/null; AM=
@@ -62,9 +68,14 @@ i=0; while [ "$(grep -c 'CommandControl available' "$T/helper.log")" -lt 2 ] && 
 n=$(steps); send 52 07 80; sleep 1
 check "after it is back, turns step again" "[ \$(steps) -eq \$((n+1)) ]"
 
-# a burst: 40 quick clicks, none lost
-n=$(steps); k=0; while [ $k -lt 20 ]; do send 52 07 80; send 52 07 7f; k=$((k+1)); done; sleep 1
-check "a burst of 20 clicks gives 20 steps" "[ \$(steps) -eq \$((n+20)) ]"
+# a burst: 40 quick datagrams down (never limited), none lost; up, the guard lets 12 clicks through
+n=$(steps); k=0; while [ $k -lt 20 ]; do send 52 07 7e; send 52 07 7f; k=$((k+1)); done; sleep 1
+check "a burst of 20 clicks down gives 20 steps" "[ \$(steps) -eq \$((n+20)) ]"
+: > "$T/helper.log"
+burst=52; k=1; while [ $k -lt 20 ]; do burst="$burst 07 80 , 52"; k=$((k+1)); done
+n=$(steps); send $burst 07 80; sleep 1  # one process: 20 datagrams within milliseconds
+check "a burst of 20 clicks up at once gives 12 steps" "[ \$(steps) -eq \$((n+12)) ]"
+check "  ...logged as limited" "grep -q 'turn limited: +1 click(s) passed as +0' $T/helper.log"
 
 kill -TERM $HELPER; i=0; while kill -0 $HELPER 2>/dev/null && [ $i -lt 50 ]; do i=$((i+1)); sleep 0.1; done
 check "SIGTERM stops the helper within 5 s" "! kill -0 $HELPER 2>/dev/null"
