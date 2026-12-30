@@ -71,13 +71,14 @@ No test compares these with each other, so a change to one means a change to all
 
 | Values | Backend | App (`apps/automations/`) | Elsewhere |
 |---|---|---|---|
-| `rollerRemap.acceleration` | `LEVELS` in `lib/roller-remap.js` | `ACCEL_LEVELS` in `src/view.js` | `native/automations/src/accel.h`, `test/fake-helper.js`, `visit/roller-test.sh` |
+| `rollerRemap.steps` | `STEPS` in `lib/roller-remap.js` | `STEPS` in `src/view.js` (`tools/fakes.js` uses it) | `native/automations/src/accel.h`, `test/fake-helper.js`, `visit/roller-test.sh` |
 | `easyExit.exitMode` | `EXIT_MODES` in `lib/easy-exit.js` | `EXIT_MODES` in `src/view.js` | |
 | `easyExit.moveBack` | `MOVE_BACK` in `lib/easy-exit/core.js` | `MOVE_BACKS` in `src/view.js` | |
 | `rollerRemap.status` | `lib/roller-remap.js` (`status`), `master-off` in `lib/backend.js` | `STATUS_TEXT` in `src/view.js` | |
 | `easyExit.status` and the `detail` texts of `blocked` and `out` | `status` in `lib/easy-exit/core.js`; `comfort`, `off`, `error` in `lib/easy-exit.js` | `EASY_EXIT_TEXT`, `EASY_EXIT_DETAIL` in `src/view.js` | |
 
-The app sends the pick in a value list (a drop-down at full width) by its row number, so its three setting lists must also be in the order of the items in `apps/automations/ui/half/uiDescription.json` (the source; `node tools/layout.js --write` copies the order into the package).
+The app sends the pick in a value list (a drop-down at full width) by its row number, so `EXIT_MODES` and `MOVE_BACKS` must also be in the order of the items in `apps/automations/ui/half/uiDescription.json` (the source; `node tools/layout.js --write` copies the order into the package).
+Likewise `STEPS`, with `STEP_SHORT` and `HELP.stepModes` beside it, must be in the order of the Roller steps page's rows (`autoRollerStep0` to `autoRollerStep8`).
 The backend's order doesn't matter.
 
 **Stand-ins for the car** (or for its helper):

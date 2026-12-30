@@ -4,7 +4,7 @@
 The detail behind [`tools/automations/README.md`](../tools/automations/README.md); file paths below are inside `tools/automations/` unless they start at the repo root.
 
 The service serves the control socket of [`docs/automations-protocol.md`](automations-protocol.md) and carries out the **master switch** and its features:
-- `rollerRemap`: while on, it runs `roller-remap-helper` (`native/automations/`) as a child process, with the user's volume acceleration level (`rollerRemap.acceleration`: off, low, medium (default)).
+- `rollerRemap`: while on, it runs `roller-remap-helper` (`native/automations/`) as a child process, with the user's step mode (`rollerRemap.steps`: `1`, `1-low`, `1-medium`, `2`, `2-accel`, `button-250`, `button-400`, `button-600` or `1.5`, default `1-low`).
 - `easyExit`: the driver's seat moves back when the car is switched off while it stands, or when the driver unbuckles and opens the door in P, and returns when the driver is back; the passenger's seat (`easyExit.passenger`, off by default) follows the passenger's belt.
   What is car-tested: "Status" below.
   What the backend does with the car, its files and settings: the protocol doc's "How the backend carries out `easyExit`".
@@ -20,7 +20,7 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
 - `lib/backend.js`: the settings, the master switch and the features, behind the protocol's `get` and `set`.
   Each feature is a **module** with one interface (the file's header): `name`; `loadSettings(raw, fileVersion)` reads its own section of `settings.json`; `parseSet(msg)` checks its own `set` fields and returns a patch or an error; `state(section)` is its part of the state; `apply(section, prev)` brings what it runs in line with its settings (only while the master switch is on); `stop(cb)`; it emits `change`.
   The backend does the rest the same way for every feature: unknown features and `set`s while the master is off are refused, `enabled` is checked, a change is saved and then applied, master off stops every feature and writes the flag once all have stopped, master on removes it and applies every feature, and status reads `master-off` while the master is off.
-- `lib/roller-remap.js`: the `rollerRemap` feature module: its settings (levels, version-1 carry-over below), the helper (`lib/helper.js`) and its status.
+- `lib/roller-remap.js`: the `rollerRemap` feature module: its settings (the step mode, `pressMutes` and the version-1 `enabled` rule below), the helper (`lib/helper.js`) and its status.
 - `lib/easy-exit.js`: the `easyExit` feature module, the **shell** around easy exit's pure core.
   It runs the car helper (`lib/helper.js`; `AUTOMATIONS_EASY_EXIT_HELPER`, default `easy-exit-helper` beside `automations.js`, built from `native/automations/src/easy_exit_helper.cpp`).
   It feeds the core every helper line, the helper's start and end, the settings, Comfort's setting and ticks, each with `Date.now()` and a monotonic time from `process.hrtime`.
@@ -48,16 +48,16 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
   - `protocol.js`: the helper's line protocol and the diagnostic frames;
   - `shadow.js`: shadow mode's cut-off between the core and the helper, and a virtual seat per seat;
   - `decision-log.js`: the bounded decision log file, and the tracker of car-signal changes it logs.
-- `lib/settings.js`: `settings.json` (on the car `/var/opt/automations/settings.json`), written atomically (temp file, fsync, rename, fsync of the folder); owns the file's `version` and `master`, each feature module reads its own section; unknown fields are kept; a broken file means defaults (off, medium); a missing or unknown `rollerRemap.acceleration` means `medium`.
-  Settings version 2: a version-1 file (service 0.1.0 and 0.1.1) has its level carried over (`low`, `medium`, `high` → `medium`, `off` stays) and, without `rollerRemap.enabled`, stays on (0.1.1's default); in a version-2 file a missing `enabled` means off.
+- `lib/settings.js`: `settings.json` (on the car `/var/opt/automations/settings.json`), written atomically (temp file, fsync, rename, fsync of the folder); owns the file's `version` and `master`, each feature module reads its own section; unknown fields are kept; a broken file means defaults (off, `1-low`); a missing or unknown `rollerRemap.steps` means `1-low`; the old `acceleration` and `doubleSteps` fields are dropped.
+  Settings version 2: a version-1 file (service 0.1.0 and 0.1.1) without `rollerRemap.enabled` stays on (0.1.1's default); in a version-2 file a missing `enabled` means off.
+  Settings version 5 (service 0.5.0): the roller's acceleration and double steps are replaced by one step mode; a file from before starts on `1-low`.
 - `lib/server.js`: `/run/automations/ctl.sock`, mode 0666, newline-delimited JSON, state on connect and after every change (coalesced to one per 100 ms).
   Transport only: `set` lines and other commands (`saveExitPosition`, answered when done) go whole to `lib/backend.js`, which hands a command to the feature that has it (`commands`) and saves the settings it returns as a `set` would.
 - `lib/helper.js`: runs the helper, restarts it with backoff (1 s doubling to 30 s; reset after 30 s up or once it reaches the AudioManager).
   Status from its stderr: `CommandControl available` = `active`, otherwise `starting`; 3 failures in a row without reaching `active` = `error` (detail: exit code and last stderr line).
   On stop: SIGTERM, SIGKILL after 3 s.
-  Started as `roller-remap-helper --accel <level> --control-stdin`; a level changed while it runs goes to its stdin as `accel <level>` (no restart), and its `acceleration <level>` line is reported back as `accelerationApplied`.
-  `rollerRemap.doubleSteps` (default off) adds `--double`, and goes to a running helper as `double on` / `double off`.
-  `rollerRemap.pressMutes` (default off) likewise: `--mute`, `mute on` / `mute off`.
+  Started as `roller-remap-helper --steps <mode> --control-stdin`; a mode changed while it runs goes to its stdin as `steps <mode>` (no restart), and its `steps <mode>` line is reported back as `stepsApplied`.
+  `rollerRemap.pressMutes` (default off) adds `--mute`, and goes to a running helper as `mute on` / `mute off`.
   The helper's guard lines (`turn ignored:`, `turn limited:`) and its start, stop and backoff also go to `/var/opt/automations/roller.log`, a second `DecisionLog` (`lib/easy-exit/decision-log.js`) bounded at 64 KB with one `.1`, so they outlive the journal, which keeps a few minutes and is cleared at each wake (`docs/automations-protocol.md`, "Roller log").
 - Master switch (`master.enabled`, default on; old settings files without it read as on): off stops the helper, then writes the flag file `/var/opt/automations/hook-disabled` atomically (`AUTOMATIONS_HOOK_FLAG` for tests), and refuses feature `set`s (`master off`); every feature reports `master-off`.
   On removes the flag and starts the enabled features.
@@ -169,7 +169,7 @@ Streamed over SSH, nothing copied to the unit first.
   Leaves out recmgr's and the crash handler's lists, mgu-deploy's state and drop-ins, enable links, and any `systemctl` reload/start/stop.
   Uninstall removes exactly the manifest's paths plus the tool's own files beside `versions/`, and restores the parent folders' times.
   Its header says what each refusal guards against.
-- `roller-test.sh` (`hu 'sh -s 180 90 [off|low|medium]' < …`): the helper by hand for a fixed time, with the given acceleration (default off, as on visit 4), with `0xB505`/`0xB020` subscriptions running on until the second time; ends by itself, removes `/run/roller-remap/` if it made it.
+- `roller-test.sh` (`hu 'sh -s 180 90 [step mode]' < …`): the helper by hand for a fixed time, with the given step mode (one of `1`, `1-low`, `1-medium`, `2`, `2-accel`, `button-250`, `button-400`, `button-600`, `1.5`; default `1`), with `0xB505`/`0xB020` subscriptions running on until the second time; ends by itself, removes `/run/roller-remap/` if it made it.
 - `backend-run.sh` (`hu 'sh -s 240' < …`): `automations.js` by hand in four steps (feature on, master off, master on, feature off); ends by itself.
 
 ## Status

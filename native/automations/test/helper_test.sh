@@ -39,7 +39,7 @@ $B/fake_audiomanager > "$T/am.log" 2>"$T/am.err" & AM=$!
 wait_for "$T/am.log" "audiomanager up" || bad "fake AudioManager started"
 $B/roller-remap-helper --socket "$SOCK" --verbose 2> "$T/helper.log" & HELPER=$!
 check "helper sees CommandControl available" "wait_for '$T/helper.log' 'CommandControl available'"
-check "acceleration off by default (logged at start)" "grep -q 'acceleration off' $T/helper.log"
+check "step mode 1-low by default (logged at start)" "grep -q 'steps 1-low' $T/helper.log"
 check "core-file limit 1 byte, soft and hard (no core dump for the crash handler)" \
   "grep -E '^Max core file size +1 +1 +bytes' /proc/$HELPER/limits >/dev/null"
 check "socket owned by uid 5000 (the HMI), mode 600" "[ \"\$(stat -c '%u %a' $SOCK)\" = '5000 600' ]"
@@ -68,6 +68,13 @@ i=0; while [ "$(grep -c 'CommandControl available' "$T/helper.log")" -lt 2 ] && 
 n=$(steps); send 52 07 80; sleep 1
 check "after it is back, turns step again" "[ \$(steps) -eq \$((n+1)) ]"
 
+# the guard burst below needs exact clicks (1 step each), so restart in the flat mode
+stop_helper
+: > "$T/helper.log"
+$B/roller-remap-helper --socket "$SOCK" --verbose --steps 1 2> "$T/helper.log" & HELPER=$!
+check "--steps 1: logged at start" "wait_for '$T/helper.log' 'steps 1$'"
+wait_for "$T/helper.log" 'CommandControl available'
+
 # a burst: 40 quick datagrams down (never limited), none lost; up, the guard lets 12 clicks through
 n=$(steps); k=0; while [ $k -lt 20 ]; do send 52 07 7e; send 52 07 7f; k=$((k+1)); done; sleep 1
 check "a burst of 20 clicks down gives 20 steps" "[ \$(steps) -eq \$((n+20)) ]"
@@ -93,54 +100,61 @@ check "helper started first finds the AudioManager when it comes" "wait_for '$T/
 n=$(steps); send 52 07 7e; sleep 1
 check "  ...and steps" "[ \$(steps) -eq \$((n+1)) ] && tail -1 $T/am.log | grep -q 'volumeStep 1 -1'"
 
-# acceleration: --accel on the command line, then live over stdin (--control-stdin)
+# step modes: --steps on the command line, then live over stdin (--control-stdin)
 stop_helper
 mkfifo "$T/ctl"
 : > "$T/helper.log"
-$B/roller-remap-helper --socket "$SOCK" --verbose --accel medium --control-stdin < "$T/ctl" 2> "$T/helper.log" & HELPER=$!
+$B/roller-remap-helper --socket "$SOCK" --verbose --steps 1-medium --control-stdin < "$T/ctl" 2> "$T/helper.log" & HELPER=$!
 exec 3> "$T/ctl"
-check "--accel medium: logged at start" "wait_for '$T/helper.log' 'acceleration medium'"
+check "--steps 1-medium: logged at start" "wait_for '$T/helper.log' 'steps 1-medium'"
 wait_for "$T/helper.log" 'CommandControl available'
 n=$(steps); send 52 07 80 , 52 07 7f , 52 07 80 , 52 07 7f , 52 07 80; sleep 1
-check "medium, three clicks back to back: steps 1, 2, 2" "[ \$(steps) -eq \$((n+3)) ] && [ \"\$(last_steps 3)\" = '1,2,2,' ]"
-check "  ...and logged as accelerated" "grep -q 'volumeStep(1, +2) sent (+1 click(s), accelerated)' $T/helper.log"
+check "1-medium, three clicks back to back: steps 1, 2, 2" "[ \$(steps) -eq \$((n+3)) ] && [ \"\$(last_steps 3)\" = '1,2,2,' ]"
+check "  ...and logged with the step mode" \
+  "grep -q 'volumeStep(1, +2) sent (+1 click(s), steps 1-medium)' $T/helper.log"
 n=$(steps); send 52 07 80; sleep 0.5; send 52 07 80; sleep 1
-check "medium, two clicks 500 ms apart: 1 step each" "[ \$(steps) -eq \$((n+2)) ] && [ \"\$(last_steps 2)\" = '1,1,' ]"
+check "1-medium, two clicks 500 ms apart: 1 step each" "[ \$(steps) -eq \$((n+2)) ] && [ \"\$(last_steps 2)\" = '1,1,' ]"
 n=$(steps); send 52 07 7e , 52 07 7f , 52 07 7e , 52 07 80 , 52 07 7f , 52 07 80; sleep 1
-check "medium, reversal resets: -1, -2, +1, +2" "[ \"\$(last_steps 4)\" = '-1,-2,1,2,' ]"
-echo "accel off" >&3
-check "live 'accel off' over stdin: logged" "wait_for '$T/helper.log' 'acceleration off'"
+check "1-medium, reversal resets: -1, -2, +1, +2" "[ \"\$(last_steps 4)\" = '-1,-2,1,2,' ]"
+echo "steps 1" >&3
+check "live 'steps 1' over stdin: logged" "wait_for '$T/helper.log' 'steps 1$'"
 sleep 0.4; n=$(steps); send 52 07 80 , 52 07 7f , 52 07 80 , 52 07 7f , 52 07 80; sleep 1
 check "  ...then three clicks back to back: 1, 1, 1 (exactly the clicks)" "[ \"\$(last_steps 3)\" = '1,1,1,' ]"
-echo "accel low" >&3; echo "accel high" >&3
-check "live 'accel low': logged" "wait_for '$T/helper.log' 'acceleration low'"
-check "a removed level (accel high) is logged and ignored" "wait_for '$T/helper.log' 'ignored command: accel high'"
-# double steps: live over stdin, then --double at the start
-check "double steps off by default (logged at start)" "grep -q 'double steps off' $T/helper.log"
-echo "double on" >&3
-check "live 'double on': logged" "wait_for '$T/helper.log' 'double steps on'"
-sleep 0.4; send 52 07 80; sleep 0.5; send 52 07 7e , 52 07 7f , 52 07 7e; sleep 1
-check "double, low: a slow click 2 steps, a fast one 3: 2, -2, -3" "[ \"\$(last_steps 3)\" = '2,-2,-3,' ]"
-check "  ...logged as doubled, the fast one as accelerated" \
-  "grep -q 'volumeStep(1, +2) sent (+1 click(s), doubled)' $T/helper.log && grep -q 'volumeStep(1, -3) sent (-1 click(s), accelerated)' $T/helper.log"
-: > "$T/helper.log"; echo "accel off" >&3
-wait_for "$T/helper.log" 'acceleration off'
+echo "accel low" >&3; echo "steps foo" >&3
+check "an old 'accel low' and a bad 'steps foo' are logged and ignored" \
+  "wait_for '$T/helper.log' 'ignored command: accel low' && wait_for '$T/helper.log' 'ignored command: steps foo'"
+echo "steps 1.5" >&3
+check "live 'steps 1.5': logged" "wait_for '$T/helper.log' 'steps 1.5$'"
 sleep 0.4; send 52 07 80 , 52 07 7f , 52 07 80 , 52 07 7f , 52 07 81; sleep 1
-check "a new level keeps double steps: off gives exactly twice the clicks: 2, 2, 4" "[ \"\$(last_steps 3)\" = '2,2,4,' ]"
-echo "double off" >&3; echo "double maybe" >&3
-check "live 'double off': logged; a bad value is ignored" \
-  "wait_for '$T/helper.log' 'double steps off' && wait_for '$T/helper.log' 'ignored command: double maybe'"
+check "1.5: clicks give 1, 2 and then 2 clicks 3 steps: 1, 2, 3" "[ \"\$(last_steps 3)\" = '1,2,3,' ]"
 exec 3>&-
 sleep 0.4; n=$(steps); send 52 07 80; sleep 1
-check "stdin closed (EOF): the helper keeps stepping, 1 per click again" \
+check "stdin closed (EOF): the helper keeps stepping, next 1.5 click is 1 after a pause" \
   "kill -0 $HELPER && [ \$(steps) -eq \$((n+1)) ] && [ \"\$(last_steps 1)\" = '1,' ]"
 stop_helper
 : > "$T/helper.log"
-$B/roller-remap-helper --socket "$SOCK" --verbose --accel medium --double 2> "$T/helper.log" & HELPER=$!
-check "--double: logged at start" "wait_for '$T/helper.log' 'double steps on'"
+$B/roller-remap-helper --socket "$SOCK" --verbose --steps 1.5 2> "$T/helper.log" & HELPER=$!
+check "--steps 1.5: logged at start" "wait_for '$T/helper.log' 'steps 1.5$'"
 wait_for "$T/helper.log" 'CommandControl available'
-send 52 07 80 , 52 07 7f , 52 07 80; sleep 1
-check "  ...with --accel medium, two clicks back to back: 2, 3" "[ \"\$(last_steps 2)\" = '2,3,' ]"
+send 52 07 80 , 52 07 7f , 52 07 80 , 52 07 7f , 52 07 81; sleep 1
+check "  ...and 1, 1 and 2 clicks give 1, 2, 3 steps" "[ \"\$(last_steps 3)\" = '1,2,3,' ]"
+stop_helper
+: > "$T/helper.log"
+$B/roller-remap-helper --socket "$SOCK" --verbose --steps 2 2> "$T/helper.log" & HELPER=$!
+check "--steps 2: logged at start" "wait_for '$T/helper.log' 'steps 2$'"
+wait_for "$T/helper.log" 'CommandControl available'
+send 52 07 80 , 52 07 7f , 52 07 80 , 52 07 7f , 52 07 81; sleep 1
+check "--steps 2: 1, 1 and 2 clicks give 2, 2, 4 steps" "[ \"\$(last_steps 3)\" = '2,2,4,' ]"
+stop_helper
+: > "$T/helper.log"
+$B/roller-remap-helper --socket "$SOCK" --verbose --steps button-400 2> "$T/helper.log" & HELPER=$!
+check "--steps button-400: logged at start" "wait_for '$T/helper.log' 'steps button-400$'"
+wait_for "$T/helper.log" 'CommandControl available'
+send 52 07 80 , 52 07 80; sleep 1
+check "button-400: a first click is 1 step, a quick second 2: 1, 2" "[ \"\$(last_steps 2)\" = '1,2,' ]"
+send 52 07 80 , 52 07 82 , 52 07 7e; sleep 1
+check "button-400: after a pause 1, a 3-click notification 6, a reversal -1: 1, 6, -1" \
+  "[ \"\$(last_steps 3)\" = '1,6,-1,' ]"
 stop_helper
 
 # the press as a mute: off by default, live over stdin, then --mute at the start
@@ -209,12 +223,12 @@ restart_am
 
 # without --control-stdin stdin is never read (a hand run streamed over SSH must not eat its script)
 : > "$T/helper.log"
-printf 'accel low\n' | { $B/roller-remap-helper --socket "$SOCK" --verbose 2> "$T/helper.log" & echo $! > "$T/pid"; wait; } &
+printf 'steps 1\n' | { $B/roller-remap-helper --socket "$SOCK" --verbose 2> "$T/helper.log" & echo $! > "$T/pid"; wait; } &
 wait_for "$T/helper.log" 'CommandControl available'; HELPER=$(cat "$T/pid"); sleep 0.5
-check "without --control-stdin a command on stdin changes nothing" "! grep -q 'acceleration low' $T/helper.log && grep -q 'acceleration off' $T/helper.log"
+check "without --control-stdin a command on stdin changes nothing" "! grep -q 'steps 1\$' $T/helper.log && grep -q 'steps 1-low' $T/helper.log"
 stop_helper
-$B/roller-remap-helper --socket "$SOCK" --accel max 2>/dev/null; rc=$?
-check "an unknown --accel level: usage, exit 2" "[ $rc -eq 2 ]"
+$B/roller-remap-helper --socket "$SOCK" --steps max 2>/dev/null; rc=$?
+check "an unknown --steps mode: usage, exit 2" "[ $rc -eq 2 ]"
 
 if [ $fail -ne 0 ]; then echo "--- helper.log"; cat "$T/helper.log"; echo "--- am.log"; cat "$T/am.log" "$T/am.err"; fi
 echo "$( [ $fail -eq 0 ] && echo PASSED || echo FAILED ): $fail failure(s)"

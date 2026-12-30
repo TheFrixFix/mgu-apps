@@ -241,13 +241,13 @@ function killIfAlive(pid) {
 const tests = [];
 function test(name, fn, timeout) { tests.push({ name: name, fn: fn, timeout: timeout }); }
 
-test('first start: state sent on connect, roller off at medium, socket mode 0666', async (t) => {
+test('first start: state sent on connect, roller off at 1-low, socket mode 0666', async (t) => {
   await t.b.start();
   // the server chmods right after listen: start() may see the socket a moment before
   await waitFor(() => (fs.statSync(t.b.sock).mode & 0o777) === 0o666, 'socket mode 0666');
   const c = t.client();
   await c.waitFirstState();
-  assert.deepStrictEqual(c.last(), { version: 1, master: { enabled: true, hookLoaded: true, restartNeeded: false }, rollerRemap: { enabled: false, status: 'off', detail: '', acceleration: 'medium', accelerationApplied: null, doubleSteps: false, pressMutes: false, pressSupported: false },
+  assert.deepStrictEqual(c.last(), { version: 1, master: { enabled: true, hookLoaded: true, restartNeeded: false }, rollerRemap: { enabled: false, status: 'off', detail: '', steps: '1-low', stepsApplied: null, pressMutes: false, pressSupported: false },
     easyExit: { enabled: false, status: 'off', detail: '', exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null, rearBlock: true, returnIfMoved: true, shadow: false,
       passenger: { enabled: false, status: 'off', detail: '', exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null, rearBlock: true, returnIfMoved: true } } });
   assert.ok(!fs.existsSync(t.b.flag), 'no flag file');
@@ -255,43 +255,42 @@ test('first start: state sent on connect, roller off at medium, socket mode 0666
   assert.ok(!fs.existsSync(t.b.settings), 'defaults are not written until something is set');
 });
 
-test('version-1 settings: low becomes medium, medium and high become medium, a missing enabled stays on (0.1.1 default)', async (t) => {
+test('version-1 settings: a missing enabled stays on (0.1.1 default); old roller fields dropped, steps 1-low', async (t) => {
   fs.mkdirSync(path.join(t.dir, 'var'));
   const cases = [
-    [{ version: 1, master: { enabled: true }, rollerRemap: { enabled: false, acceleration: 'low' } }, 'off', 'medium'],
-    [{ version: 1, master: { enabled: true }, rollerRemap: { enabled: false, acceleration: 'high' } }, 'off', 'medium'],
-    [{ version: 1, master: { enabled: true }, rollerRemap: { acceleration: 'medium' } }, 'active', 'medium'],
-    [{ version: 1, rollerRemap: { enabled: true, acceleration: 'off' } }, 'active', 'off'],
-    [{ master: { enabled: true } }, 'active', 'medium']
+    [{ version: 1, master: { enabled: true }, rollerRemap: { enabled: false, acceleration: 'low', doubleSteps: true } }, 'off', '1-low'],
+    [{ version: 1, master: { enabled: true }, rollerRemap: { acceleration: 'medium', doubleSteps: true } }, 'active', '1-low'],
+    [{ version: 1, rollerRemap: { enabled: true, acceleration: 'off' } }, 'active', '1-low'],
+    [{ master: { enabled: true } }, 'active', '1-low']
   ];
-  for (const [file, status, level] of cases) {
+  for (const [file, status, steps] of cases) {
     fs.writeFileSync(t.b.settings, JSON.stringify(file));
     await t.b.start();
     const c = t.client();
     await c.waitStatus(status);
-    assert.strictEqual(c.last().rollerRemap.acceleration, level, JSON.stringify(file));
+    assert.strictEqual(c.last().rollerRemap.steps, steps, JSON.stringify(file));
     if (status === 'off') assert.deepStrictEqual(t.b.helperPids('start'), [], 'a saved off stays off');
     c.send({ cmd: 'set', id: 1, feature: 'master', enabled: true });
     await c.reply(1);
     await t.b.stop();
   }
-  // a set writes version 2 and the migrated level
-  fs.writeFileSync(t.b.settings, JSON.stringify({ version: 1, rollerRemap: { enabled: false, acceleration: 'low' } }));
+  // a set writes version 5 and the normalized section
+  fs.writeFileSync(t.b.settings, JSON.stringify({ version: 1, rollerRemap: { enabled: false, acceleration: 'low', doubleSteps: true } }));
   await t.b.start();
   const d = t.client();
   await d.waitStatus('off');
   d.send({ cmd: 'set', id: 2, feature: 'rollerRemap', enabled: true });
   await d.waitStatus('active');
   const saved = JSON.parse(fs.readFileSync(t.b.settings, 'utf8'));
-  assert.deepStrictEqual([saved.version, saved.rollerRemap], [4, { enabled: true, acceleration: 'medium', doubleSteps: false, pressMutes: false }]);
-  assert.ok(/^args \d+ --accel medium --control-stdin$/m.test(fs.readFileSync(t.b.helperLog, 'utf8')));
+  assert.deepStrictEqual([saved.version, saved.rollerRemap], [5, { enabled: true, steps: '1-low', pressMutes: false }]);
+  assert.ok(/^args \d+ --steps 1-low --control-stdin$/m.test(fs.readFileSync(t.b.helperLog, 'utf8')));
   await t.b.stop();
-  // version 2: low is the new low, and a missing enabled is the default (off)
+  // version 2: low is not an old acceleration anymore, and a missing enabled is the default (off)
   fs.writeFileSync(t.b.settings, JSON.stringify({ version: 2, rollerRemap: { acceleration: 'low' } }));
   await t.b.start();
   const e = t.client();
   await e.waitStatus('off');
-  assert.strictEqual(e.last().rollerRemap.acceleration, 'low');
+  assert.strictEqual(e.last().rollerRemap.steps, '1-low');
 });
 
 test('set on: ok reply, starting then active; setting saved atomically', async (t) => {
@@ -301,7 +300,7 @@ test('set on: ok reply, starting then active; setting saved atomically', async (
   c.send({ cmd: 'set', id: 7, feature: 'rollerRemap', enabled: true });
   assert.deepStrictEqual(await t.c(c).reply(7), { ok: true, id: 7 });
   await c.waitStatus('active');
-  assert.deepStrictEqual(JSON.parse(fs.readFileSync(t.b.settings, 'utf8')).rollerRemap, { enabled: true, acceleration: 'medium', doubleSteps: false, pressMutes: false });
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(t.b.settings, 'utf8')).rollerRemap, { enabled: true, steps: '1-low', pressMutes: false });
   assert.deepStrictEqual(fs.readdirSync(path.dirname(t.b.settings)).sort(), ['roller.log', 'settings.json']);
   assert.strictEqual(t.b.helperPids('start').length, 1);
 });
@@ -334,13 +333,13 @@ test('setting persists across restarts; restart with it on starts the helper', a
   assert.strictEqual(saved.rollerRemap.enabled, false);
 });
 
-test('a corrupt settings file means defaults (off at medium), no crash', async (t) => {
+test('a corrupt settings file means defaults (off at 1-low), no crash', async (t) => {
   fs.mkdirSync(path.join(t.dir, 'var'));
   fs.writeFileSync(t.b.settings, '{"rollerRemap": ');
   await t.b.start();
   const c = t.client();
   await c.waitStatus('off');
-  assert.strictEqual(c.last().rollerRemap.acceleration, 'medium');
+  assert.strictEqual(c.last().rollerRemap.steps, '1-low');
 });
 
 test('set off stops the helper with SIGTERM; same value again is ok', async (t) => {
@@ -578,111 +577,103 @@ test('a settings file from before the master switch reads as master on', async (
   assert.ok(!fs.existsSync(t.b.flag));
 });
 
-test('acceleration: default medium, passed to the helper at start and confirmed back', async (t) => {
+test('steps: default 1-low, passed to the helper at start and confirmed back', async (t) => {
   await t.b.start();
   const c = t.client();
   c.send({ cmd: 'set', id: 1, feature: 'rollerRemap', enabled: true });
   await c.waitStatus('active');
-  await waitFor(() => c.last().rollerRemap.accelerationApplied === 'medium', 'applied medium');
-  assert.strictEqual(c.last().rollerRemap.acceleration, 'medium');
-  assert.ok(/^args \d+ --accel medium --control-stdin$/m.test(fs.readFileSync(t.b.helperLog, 'utf8')));
+  await waitFor(() => c.last().rollerRemap.stepsApplied === '1-low', 'applied 1-low');
+  assert.strictEqual(c.last().rollerRemap.steps, '1-low');
+  assert.ok(/^args \d+ --steps 1-low --control-stdin$/m.test(fs.readFileSync(t.b.helperLog, 'utf8')));
 });
 
-test('acceleration: set live goes to the running helper (no restart), saved, confirmed', async (t) => {
+test('steps: set live goes to the running helper (no restart), saved, confirmed', async (t) => {
   await t.b.start();
   const c = t.client();
   c.send({ cmd: 'set', id: 1, feature: 'rollerRemap', enabled: true });
   await c.waitStatus('active');
   const pid = t.b.helperPids('start')[0];
-  c.send({ cmd: 'set', id: 2, feature: 'rollerRemap', acceleration: 'low' });
+  c.send({ cmd: 'set', id: 2, feature: 'rollerRemap', steps: 'button-400' });
   assert.deepStrictEqual(await c.reply(2), { ok: true, id: 2 });
-  await waitFor(() => c.last().rollerRemap.acceleration === 'low' && c.last().rollerRemap.accelerationApplied === 'low', 'low applied');
-  assert.ok(new RegExp('^cmd ' + pid + ' accel low$', 'm').test(fs.readFileSync(t.b.helperLog, 'utf8')), 'sent over stdin');
+  await waitFor(() => c.last().rollerRemap.steps === 'button-400' && c.last().rollerRemap.stepsApplied === 'button-400', 'button-400 applied');
+  assert.ok(new RegExp('^cmd ' + pid + ' steps button-400$', 'm').test(fs.readFileSync(t.b.helperLog, 'utf8')), 'sent over stdin');
   assert.deepStrictEqual(t.b.helperPids('start'), [pid], 'same helper, no restart');
-  assert.strictEqual(JSON.parse(fs.readFileSync(t.b.settings, 'utf8')).rollerRemap.acceleration, 'low');
-  c.send({ cmd: 'set', id: 3, feature: 'rollerRemap', acceleration: 'off' });
-  await waitFor(() => c.last().rollerRemap.accelerationApplied === 'off', 'off applied');
+  assert.strictEqual(JSON.parse(fs.readFileSync(t.b.settings, 'utf8')).rollerRemap.steps, 'button-400');
+  c.send({ cmd: 'set', id: 3, feature: 'rollerRemap', steps: '2' });
+  await waitFor(() => c.last().rollerRemap.stepsApplied === '2', '2 applied');
   assert.strictEqual(c.last().rollerRemap.status, 'active');
 });
 
-test('acceleration: set while the feature is off is saved and used at the next start; persists across restarts', async (t) => {
+test('steps: set while the feature is off is saved and used at the next start; persists across restarts', async (t) => {
   await t.b.start();
   const c = t.client();
-  c.send({ cmd: 'set', id: 1, feature: 'rollerRemap', acceleration: 'low' });
+  c.send({ cmd: 'set', id: 1, feature: 'rollerRemap', steps: '2-accel' });
   assert.deepStrictEqual(await c.reply(1), { ok: true, id: 1 });
-  await waitFor(() => c.last().rollerRemap.acceleration === 'low', 'low in the state');
-  assert.strictEqual(c.last().rollerRemap.accelerationApplied, null, 'no helper runs');
+  await waitFor(() => c.last().rollerRemap.steps === '2-accel', '2-accel in the state');
+  assert.strictEqual(c.last().rollerRemap.stepsApplied, null, 'no helper runs');
   c.send({ cmd: 'set', id: 2, feature: 'rollerRemap', enabled: true });
-  await waitFor(() => c.last().rollerRemap.accelerationApplied === 'low', 'started with low');
-  assert.ok(/^args \d+ --accel low --control-stdin$/m.test(fs.readFileSync(t.b.helperLog, 'utf8')));
+  await waitFor(() => c.last().rollerRemap.stepsApplied === '2-accel', 'started with 2-accel');
+  assert.ok(/^args \d+ --steps 2-accel --control-stdin$/m.test(fs.readFileSync(t.b.helperLog, 'utf8')));
   await t.b.stop();
   await t.b.start();
   const c2 = t.client();
-  await waitFor(() => c2.last() && c2.last().rollerRemap.accelerationApplied === 'low', 'low after a backend restart');
+  await waitFor(() => c2.last() && c2.last().rollerRemap.stepsApplied === '2-accel', '2-accel after a backend restart');
 });
 
-test('acceleration: bad values refused; master off refuses; enabled and acceleration in one set', async (t) => {
+test('steps: bad values refused; master off refuses; enabled and steps in one set', async (t) => {
   fs.mkdirSync(path.join(t.dir, 'var'));
-  fs.writeFileSync(t.b.settings, JSON.stringify({ version: 2, rollerRemap: { enabled: false, acceleration: 'ludicrous' } }));
+  fs.writeFileSync(t.b.settings, JSON.stringify({ version: 2, rollerRemap: { enabled: false, steps: 'ludicrous' } }));
   await t.b.start();
   const c = t.client();
-  await waitFor(() => c.last() && c.last().rollerRemap.acceleration === 'medium', 'an unknown saved level reads as medium');
-  c.send({ cmd: 'set', id: 1, feature: 'rollerRemap', acceleration: 'high' });
-  c.send({ cmd: 'set', id: 2, feature: 'master', acceleration: 'low' });
+  await waitFor(() => c.last() && c.last().rollerRemap.steps === '1-low', 'an unknown saved mode reads as 1-low');
+  c.send({ cmd: 'set', id: 1, feature: 'rollerRemap', steps: 'high' });
+  c.send({ cmd: 'set', id: 2, feature: 'master', steps: '2' });
   c.send({ cmd: 'set', id: 3, feature: 'rollerRemap' });
-  assert.deepStrictEqual(await c.reply(1), { ok: false, id: 1, error: 'acceleration must be one of off, low, medium' });
+  assert.deepStrictEqual(await c.reply(1), { ok: false, id: 1, error: 'steps must be one of 1, 1-low, 1-medium, 2, 2-accel, button-250, button-400, button-600, 1.5' });
   assert.strictEqual((await c.reply(2)).ok, false);
   assert.strictEqual((await c.reply(3)).ok, false);
-  c.send({ cmd: 'set', id: 4, feature: 'rollerRemap', enabled: true, acceleration: 'low' });
+  c.send({ cmd: 'set', id: 4, feature: 'rollerRemap', enabled: true, steps: '2' });
   assert.deepStrictEqual(await c.reply(4), { ok: true, id: 4 });
-  await waitFor(() => c.last().rollerRemap.status === 'active' && c.last().rollerRemap.accelerationApplied === 'low', 'on with low');
+  await waitFor(() => c.last().rollerRemap.status === 'active' && c.last().rollerRemap.stepsApplied === '2', 'on with 2');
   c.send({ cmd: 'set', id: 5, feature: 'master', enabled: false });
   await c.waitStatus('master-off');
-  await waitFor(() => c.last().rollerRemap.accelerationApplied === null, 'no helper, nothing applied');
-  c.send({ cmd: 'set', id: 6, feature: 'rollerRemap', acceleration: 'medium' });
+  await waitFor(() => c.last().rollerRemap.stepsApplied === null, 'no helper, nothing applied');
+  c.send({ cmd: 'set', id: 6, feature: 'rollerRemap', steps: '1-low' });
   assert.deepStrictEqual(await c.reply(6), { ok: false, id: 6, error: 'master off' });
-  assert.strictEqual(c.last().rollerRemap.acceleration, 'low');
+  assert.strictEqual(c.last().rollerRemap.steps, '2');
 });
 
-test('double steps: live to the running helper, passed at the next start, saved, bad values refused', async (t) => {
+test('old settings: acceleration and doubleSteps are dropped, steps starts on 1-low and the saved file has no old fields', async (t) => {
   fs.mkdirSync(path.join(t.dir, 'var'));
-  fs.writeFileSync(t.b.settings, JSON.stringify({ version: 3, rollerRemap: { enabled: true, acceleration: 'low', doubleSteps: 'yes' } }));
+  fs.writeFileSync(t.b.settings, JSON.stringify({ version: 4, master: { enabled: true },
+    rollerRemap: { enabled: true, acceleration: 'off', doubleSteps: true } }));
   await t.b.start();
   const c = t.client();
   await c.waitStatus('active');
-  assert.strictEqual(c.last().rollerRemap.doubleSteps, false, 'only a real true is on');
+  assert.strictEqual(c.last().rollerRemap.steps, '1-low');
+  await waitFor(() => c.last().rollerRemap.stepsApplied === '1-low', 'helper started on 1-low');
   const log = () => fs.readFileSync(t.b.helperLog, 'utf8');
-  assert.ok(/^args \d+ --accel low --control-stdin$/m.test(log()), 'off: no --double');
-  const pid = t.b.helperPids('start')[0];
-  c.send({ cmd: 'set', id: 1, feature: 'rollerRemap', doubleSteps: true });
+  assert.ok(/^args \d+ --steps 1-low --control-stdin$/m.test(log()), 'no old flags');
+  assert.ok(!('acceleration' in c.last().rollerRemap) && !('doubleSteps' in c.last().rollerRemap));
+  c.send({ cmd: 'set', id: 1, feature: 'rollerRemap', pressMutes: true });
   assert.deepStrictEqual(await c.reply(1), { ok: true, id: 1 });
-  await waitFor(() => c.last().rollerRemap.doubleSteps === true, 'on in the state');
-  await waitFor(() => new RegExp('^cmd ' + pid + ' double on$', 'm').test(log()), 'sent over stdin');
-  assert.deepStrictEqual(t.b.helperPids('start'), [pid], 'same helper, no restart');
-  assert.strictEqual(c.last().rollerRemap.acceleration, 'low', 'the level stays');
-  c.send({ cmd: 'set', id: 2, feature: 'rollerRemap', doubleSteps: 1 });
-  assert.strictEqual((await c.reply(2)).ok, false);
-  assert.deepStrictEqual(JSON.parse(fs.readFileSync(t.b.settings, 'utf8')).rollerRemap, { enabled: true, acceleration: 'low', doubleSteps: true, pressMutes: false });
-  await t.b.stop();
-  await t.b.start();
-  const c2 = t.client();
-  await c2.waitStatus('active');
-  assert.ok(/^args \d+ --accel low --control-stdin --double$/m.test(log()), 'passed at the start');
-  c2.send({ cmd: 'set', id: 3, feature: 'rollerRemap', doubleSteps: false, acceleration: 'medium' });
-  assert.deepStrictEqual(await c2.reply(3), { ok: true, id: 3 });
-  await waitFor(() => /^cmd \d+ double off$/m.test(log()) && /^cmd \d+ accel medium$/m.test(log()), 'both changes sent');
-  await waitFor(() => c2.last().rollerRemap.doubleSteps === false && c2.last().rollerRemap.acceleration === 'medium', 'both in the state');
+  const saved = JSON.parse(fs.readFileSync(t.b.settings, 'utf8')).rollerRemap;
+  assert.deepStrictEqual(saved, { enabled: true, steps: '1-low', pressMutes: true });
+  assert.ok(!('acceleration' in saved) && !('doubleSteps' in saved), 'old fields gone from the saved file');
+  // an old app's unknown fields are ignored: nothing to set from the roller's point of view
+  c.send({ cmd: 'set', id: 2, feature: 'rollerRemap', acceleration: 'low', doubleSteps: false });
+  assert.deepStrictEqual(await c.reply(2), { ok: false, id: 2, error: 'enabled must be true or false' });
 });
 
 test('press mutes: off by default, live to the running helper, passed at the next start, saved, bad values refused', async (t) => {
   fs.mkdirSync(path.join(t.dir, 'var'));
-  fs.writeFileSync(t.b.settings, JSON.stringify({ version: 3, rollerRemap: { enabled: true, acceleration: 'low', pressMutes: 1 } }));
+  fs.writeFileSync(t.b.settings, JSON.stringify({ version: 3, rollerRemap: { enabled: true, steps: '1-low', pressMutes: 1 } }));
   await t.b.start();
   const c = t.client();
   await c.waitStatus('active');
   assert.strictEqual(c.last().rollerRemap.pressMutes, false, 'only a real true is on');
   const log = () => fs.readFileSync(t.b.helperLog, 'utf8');
-  assert.ok(/^args \d+ --accel low --control-stdin$/m.test(log()), 'off: no --mute');
+  assert.ok(/^args \d+ --steps 1-low --control-stdin$/m.test(log()), 'off: no --mute');
   const pid = t.b.helperPids('start')[0];
   c.send({ cmd: 'set', id: 1, feature: 'rollerRemap', pressMutes: true });
   assert.deepStrictEqual(await c.reply(1), { ok: true, id: 1 });
@@ -695,13 +686,13 @@ test('press mutes: off by default, live to the running helper, passed at the nex
   await c.waitStatus('off');
   assert.strictEqual(c.last().rollerRemap.pressMutes, true, 'kept while the roller is off');
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(t.b.settings, 'utf8')).rollerRemap,
-    { enabled: false, acceleration: 'low', pressMutes: true, doubleSteps: false });
+    { enabled: false, steps: '1-low', pressMutes: true });
   await t.b.stop();
   await t.b.start();
   const c2 = t.client();
   c2.send({ cmd: 'set', id: 4, feature: 'rollerRemap', enabled: true });
   await c2.waitStatus('active');
-  assert.ok(/^args \d+ --accel low --control-stdin --mute$/m.test(log()), 'passed at the start');
+  assert.ok(/^args \d+ --steps 1-low --control-stdin --mute$/m.test(log()), 'passed at the start');
   c2.send({ cmd: 'set', id: 5, feature: 'rollerRemap', pressMutes: false });
   await waitFor(() => /^cmd \d+ mute off$/m.test(log()) && c2.last().rollerRemap.pressMutes === false, 'off again, live');
 });
@@ -806,7 +797,7 @@ test('easy exit: a fresh install, switched on from the app (nothing else set), t
   assert.deepStrictEqual(await c.reply(1), { ok: true, id: 1 });
   await waitFor(() => c.last().easyExit.status === 'ready', 'ready');
   const saved = JSON.parse(fs.readFileSync(t.b.settings, 'utf8'));
-  assert.deepStrictEqual([saved.version, saved.easyExit], [4, { enabled: true, exitMode: 'automatic', moveBack: 'medium',
+  assert.deepStrictEqual([saved.version, saved.easyExit], [5, { enabled: true, exitMode: 'automatic', moveBack: 'medium',
     saveAllAxes: false, exitPosition: null, rearBlock: true, returnIfMoved: true, shadow: false,
     passenger: { enabled: false, exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null, rearBlock: true, returnIfMoved: true } }]);
   await waitFor(() => t.b.car(), 'the fake car writes its state');
@@ -1733,7 +1724,7 @@ test('easy exit: shadow is off by default; a file older than version 4 reads it 
   c.send({ cmd: 'set', id: 1, feature: 'easyExit', moveBack: 'little' });
   assert.deepStrictEqual(await c.reply(1), { ok: true, id: 1 });
   const saved = JSON.parse(fs.readFileSync(t.b.settings, 'utf8'));
-  assert.deepStrictEqual([saved.version, saved.easyExit.shadow, saved.easyExit.enabled], [4, false, true]);
+  assert.deepStrictEqual([saved.version, saved.easyExit.shadow, saved.easyExit.enabled], [5, false, true]);
 });
 
 test('easy exit: a live start deletes a leftover shadow state file; a shadow start keeps it', async (t) => {

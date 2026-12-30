@@ -9,9 +9,8 @@
 //   stubborn  available, ignores SIGTERM
 //   guard     available, then one "turn ignored" and one "turn limited" line as the guard writes them
 // Appends "start <pid>" / "term <pid>" / "args <pid> <args>" / "cmd <pid> <line>" to $FAKE_HELPER_LOG.
-// Like the real one: "acceleration LEVEL" at start (--accel, default off) and after each "accel LEVEL" on stdin
-// (read only with --control-stdin), and "double steps on|off" likewise (--double, "double on|off"), and "press mutes on|off"
-// (--mute, "mute on|off").
+// Like the real one: "steps MODE" at start (--steps, default 1-low) and after each "steps MODE" on stdin
+// (read only with --control-stdin), and "press mutes on|off" (--mute, "mute on|off").
 'use strict';
 const fs = require('fs');
 const mode = (function () { try { return fs.readFileSync(process.env.FAKE_HELPER_MODE_FILE, 'utf8').trim(); } catch (e) { return 'ok'; } })();
@@ -21,9 +20,8 @@ function err(s) { process.stderr.write('roller-remap-helper: ' + s + '\n'); }
 note('start');
 const argv = process.argv.slice(2);
 if (logf) fs.appendFileSync(logf, 'args ' + process.pid + ' ' + argv.join(' ') + '\n');
-const ai = argv.indexOf('--accel');
-err('acceleration ' + (ai >= 0 ? argv[ai + 1] : 'off'));
-err('double steps ' + (argv.indexOf('--double') >= 0 ? 'on' : 'off'));
+const si = argv.indexOf('--steps');
+err('steps ' + (si >= 0 ? argv[si + 1] : '1-low'));
 err('press mutes ' + (argv.indexOf('--mute') >= 0 ? 'on' : 'off'));
 if (argv.indexOf('--control-stdin') >= 0 && mode !== 'crash') {  // crash: nothing may keep it alive
   let buf = '';
@@ -35,11 +33,9 @@ if (argv.indexOf('--control-stdin') >= 0 && mode !== 'crash') {  // crash: nothi
       const line = buf.slice(0, i);
       buf = buf.slice(i + 1);
       if (logf) fs.appendFileSync(logf, 'cmd ' + process.pid + ' ' + line + '\n');
-      const m = /^accel (off|low|medium)$/.exec(line);
-      const dbl = /^double (on|off)$/.exec(line);
+      const m = /^steps (1|1-low|1-medium|2|2-accel|button-250|button-400|button-600|1\.5)$/.exec(line);
       const mute = /^mute (on|off)$/.exec(line);
-      if (m) err('acceleration ' + m[1]);
-      else if (dbl) err('double steps ' + dbl[1]);
+      if (m) err('steps ' + m[1]);
       else if (mute) err('press mutes ' + mute[1]);
       else err('ignored command: ' + line);
     }

@@ -19,7 +19,7 @@ How a line gets on and off this list: [releasing.md](releasing.md), "The gates".
 - The exit on unbuckling with the door open starting at once (service 0.4.6).
 - A seat position of exactly 32768 no longer failing a move (service 0.4.6).
 - The page shown in the pane beside the main page's Driver seat, Passenger seat and Steering wheel rows (app 0.4.3).
-- "Double volume steps": two volume steps per roller click (service 0.4.5, app 0.4.4).
+- "Roller steps": its page of nine opening from the Steering wheel page, and each entry turning roller clicks into volume steps as its help says (service 0.5.0, app 0.5.0).
 - "Roller press mutes": a short press of the roller muting and unmuting like the volume knob's (service 0.4.7, app 0.4.5, roller hook 0.2.0).
 - The lists greyed and closed while Automations is off (app 0.4.6).
 - Easy exit moving the seat right after a fresh install, or after an update from a version that kept it in shadow mode, without a setting changed over SSH (service 0.4.8).

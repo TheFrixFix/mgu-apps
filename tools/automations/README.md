@@ -4,7 +4,7 @@
 The background service behind the [Automations app](../../apps/automations/).
 It runs as root on the head unit, keeps the app's settings, and does the actual work:
 
-- **Roller as volume knob:** runs the volume helper while the feature is on, with the chosen acceleration (Off, Low, Medium) and one or two volume steps per click; optionally a short press of the roller mutes and unmutes.
+- **Roller as volume knob:** runs the volume helper while the feature is on, with the chosen way of turning clicks into volume steps; optionally a short press of the roller mutes and unmutes.
 - **Easy exit:** moves the driver's seat back when the car is switched off, or when the driver unbuckles and opens the door in P, and returns it when the driver is back; the passenger's seat (off by default) follows the passenger's belt.
   For development it has a shadow mode, off by default and set only over the protocol: it decides what it would do and logs it, but sends no motor command.
 

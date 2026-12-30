@@ -975,8 +975,8 @@
           ]
         },
         "73": {
-          "type": "valueList",
-          "name": "autoRollerAccel",
+          "type": "button",
+          "name": "autoRollerStepsEntry",
           "properties": {
             "Preview": {
               "value": 75,
@@ -995,92 +995,23 @@
               "type": "UInt"
             }
           },
-          "cells": {
-            "HeaderText": {
-              "value": "Volume acceleration",
-              "type": "Text"
-            },
-            "SelectedItem": {
-              "value": 2,
-              "type": "UInt"
-            }
-          },
           "rows": [
             {
-              "ItemText": {
-                "value": "Off",
-                "type": "Text"
-              },
-              "ItemSelectionText": {
-                "value": "Off",
-                "type": "Text"
-              }
-            },
-            {
-              "ItemText": {
-                "value": "Low",
-                "type": "Text"
-              },
-              "ItemSelectionText": {
-                "value": "Low",
-                "type": "Text"
-              }
-            },
-            {
-              "ItemText": {
-                "value": "Medium",
-                "type": "Text"
-              },
-              "ItemSelectionText": {
-                "value": "Medium",
+              "Text": {
+                "value": "Roller steps",
                 "type": "Text"
               }
             }
           ]
         },
         "74": { "type": "preview", "name": "autoRollerPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
-        "75": { "type": "preview", "name": "autoRollerAccelPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
+        "75": { "type": "preview", "name": "autoRollerStepsEntryPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
         "76": {
-          "type": "checkBox",
-          "name": "autoRollerDouble",
-          "properties": {
-            "Preview": {
-              "value": 77,
-              "type": "UInt"
-            },
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 3,
-              "type": "UInt"
-            },
-            "Enabled": {
-              "value": 0,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "Double volume steps",
-                "type": "Text"
-              },
-              "eParam_RowSelected": {
-                "value": false,
-                "type": "Bool"
-              }
-            }
-          ]
-        },
-        "77": { "type": "preview", "name": "autoRollerDoublePane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
-        "78": {
           "type": "checkBox",
           "name": "autoRollerPress",
           "properties": {
             "Preview": {
-              "value": 79,
+              "value": 77,
               "type": "UInt"
             },
             "Visible": {
@@ -1109,7 +1040,352 @@
             }
           ]
         },
-        "79": { "type": "preview", "name": "autoRollerPressPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] }
+        "77": { "type": "preview", "name": "autoRollerPressPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] }
+      }
+    },
+    "5": {
+      "type": "state",
+      "name": "ST_OnlineApps_AutomationsRollerSteps",
+      "properties": {
+        "ParentState": {
+          "value": 4,
+          "type": "UInt"
+        }
+      },
+      "components": {
+        "80": {
+          "type": "title",
+          "name": "autoRollerStepsTitle",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "SID_AUTO_ROLLER_STEPS_TITLE",
+                "type": "StringId"
+              }
+            }
+          ]
+        },
+        "82": {
+          "type": "checkBox",
+          "name": "autoRollerStep0",
+          "properties": {
+            "Preview": {
+              "value": 91,
+              "type": "UInt"
+            },
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            },
+            "Enabled": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "1 step",
+                "type": "Text"
+              },
+              "eParam_RowSelected": {
+                "value": false,
+                "type": "Bool"
+              }
+            }
+          ]
+        },
+        "83": {
+          "type": "checkBox",
+          "name": "autoRollerStep1",
+          "properties": {
+            "Preview": {
+              "value": 92,
+              "type": "UInt"
+            },
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            },
+            "Enabled": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "1 step, Low acceleration",
+                "type": "Text"
+              },
+              "eParam_RowSelected": {
+                "value": true,
+                "type": "Bool"
+              }
+            }
+          ]
+        },
+        "84": {
+          "type": "checkBox",
+          "name": "autoRollerStep2",
+          "properties": {
+            "Preview": {
+              "value": 93,
+              "type": "UInt"
+            },
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            },
+            "Enabled": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "1 step, Medium acceleration",
+                "type": "Text"
+              },
+              "eParam_RowSelected": {
+                "value": false,
+                "type": "Bool"
+              }
+            }
+          ]
+        },
+        "85": {
+          "type": "checkBox",
+          "name": "autoRollerStep3",
+          "properties": {
+            "Preview": {
+              "value": 94,
+              "type": "UInt"
+            },
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            },
+            "Enabled": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "2 steps",
+                "type": "Text"
+              },
+              "eParam_RowSelected": {
+                "value": false,
+                "type": "Bool"
+              }
+            }
+          ]
+        },
+        "86": {
+          "type": "checkBox",
+          "name": "autoRollerStep4",
+          "properties": {
+            "Preview": {
+              "value": 95,
+              "type": "UInt"
+            },
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            },
+            "Enabled": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "2 steps, with acceleration",
+                "type": "Text"
+              },
+              "eParam_RowSelected": {
+                "value": false,
+                "type": "Bool"
+              }
+            }
+          ]
+        },
+        "87": {
+          "type": "checkBox",
+          "name": "autoRollerStep5",
+          "properties": {
+            "Preview": {
+              "value": 96,
+              "type": "UInt"
+            },
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            },
+            "Enabled": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Button-like, 250 ms",
+                "type": "Text"
+              },
+              "eParam_RowSelected": {
+                "value": false,
+                "type": "Bool"
+              }
+            }
+          ]
+        },
+        "88": {
+          "type": "checkBox",
+          "name": "autoRollerStep6",
+          "properties": {
+            "Preview": {
+              "value": 97,
+              "type": "UInt"
+            },
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            },
+            "Enabled": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Button-like, 400 ms",
+                "type": "Text"
+              },
+              "eParam_RowSelected": {
+                "value": false,
+                "type": "Bool"
+              }
+            }
+          ]
+        },
+        "89": {
+          "type": "checkBox",
+          "name": "autoRollerStep7",
+          "properties": {
+            "Preview": {
+              "value": 98,
+              "type": "UInt"
+            },
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            },
+            "Enabled": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Button-like, 600 ms",
+                "type": "Text"
+              },
+              "eParam_RowSelected": {
+                "value": false,
+                "type": "Bool"
+              }
+            }
+          ]
+        },
+        "90": {
+          "type": "checkBox",
+          "name": "autoRollerStep8",
+          "properties": {
+            "Preview": {
+              "value": 99,
+              "type": "UInt"
+            },
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            },
+            "Enabled": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "1.5 steps",
+                "type": "Text"
+              },
+              "eParam_RowSelected": {
+                "value": false,
+                "type": "Bool"
+              }
+            }
+          ]
+        },
+        "91": { "type": "preview", "name": "autoRollerStep0Pane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
+        "92": { "type": "preview", "name": "autoRollerStep1Pane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
+        "93": { "type": "preview", "name": "autoRollerStep2Pane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
+        "94": { "type": "preview", "name": "autoRollerStep3Pane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
+        "95": { "type": "preview", "name": "autoRollerStep4Pane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
+        "96": { "type": "preview", "name": "autoRollerStep5Pane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
+        "97": { "type": "preview", "name": "autoRollerStep6Pane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
+        "98": { "type": "preview", "name": "autoRollerStep7Pane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
+        "99": { "type": "preview", "name": "autoRollerStep8Pane", "rows": [{ "Description": { "value": "", "type": "Text" } }] }
       }
     }
   }

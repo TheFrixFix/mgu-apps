@@ -23,14 +23,14 @@
  * to the chosen exit mode are hidden.
  *
  * Steering wheel page: under a "Roller remap" header, "Roller controls volume" with
- * its status after a "·", "Volume acceleration" (Off, Low, Medium),
- * "Double volume steps" and "Roller press mutes".
+ * its status after a "·", "Roller steps" (which opens the Roller steps page of
+ * nine checkbox rows, one ticked) and "Roller press mutes".
  *
  * That is the full-width layout. The package ships the half-width one it is
  * derived from (ui/half, tools/layout.js): each page a narrow list with a
  * pane on the right, a preview per focusable row that the HMI shows while
  * the row has focus. The main page's entry rows name the page they open
- * instead, so the pane shows that page (the HMI's state preview). The three
+ * instead, so the pane shows that page (the HMI's state preview). The four
  * settings with choices are drop-downs at full width and value lists at half
  * width, which the HMI opens in place; the app drives both the same way.
  * At half width the rows have short labels ("Save as exit position", "Not with
@@ -46,7 +46,7 @@
  * and the next state push writes the backend's answer over it.
  *
  * Parts: _setupPage (finds the widgets and wires presses), _openState (an
- * entry row), _onPress / _onAccel / _onPick / _onSeatBox / _onSave (what a
+ * entry row), _onPress / _onStep / _onPick / _onSeatBox / _onSave (what a
  * press or pick sends), _exitView (a seat's exit position rows), _render and
  * its _render* helpers (state -> widgets).
  */
@@ -54,8 +54,8 @@ const OnlineApp = require('oap-sdk/src/core/OnlineApp.js');
 const logging = require('oap-sdk/src/logging/logging');
 const { BackendClient } = require('./backend_client.js');
 const filelog = require('./filelog.js');
-const { HELP, LONG_LABELS, paneText, withStatus, rollerView, masterView, accelView, doubleStepsView, pressMutesView, easyExitView,
-    passengerEasyExitView, rearBlockView, returnIfMovedView, exitPositionView, ACCEL_LEVELS, EXIT_MODES, MOVE_BACKS } = require('./view.js');
+const { HELP, LONG_LABELS, paneText, withStatus, rollerView, masterView, stepsView, stepsEntryView, pressMutesView,
+    easyExitView, passengerEasyExitView, rearBlockView, returnIfMovedView, exitPositionView, STEPS, EXIT_MODES, MOVE_BACKS } = require('./view.js');
 
 const logger = logging.getSDKLogger();
 
@@ -63,23 +63,23 @@ const STATE_NAME = 'ST_OnlineApps_Automations';
 const PAGES = {
     driver: 'ST_OnlineApps_AutomationsDriver',
     passenger: 'ST_OnlineApps_AutomationsPassenger',
-    wheel: 'ST_OnlineApps_AutomationsWheel'
+    wheel: 'ST_OnlineApps_AutomationsWheel',
+    steps: 'ST_OnlineApps_AutomationsRollerSteps'
 };
 /* entry row on the main page -> the page it opens */
 const ENTRIES = { autoDriverSeat: PAGES.driver, autoPassengerSeat: PAGES.passenger, autoWheel: PAGES.wheel };
 const MASTER_NAME = 'autoMaster';
 const MASTER_STATUS_NAME = 'autoMasterStatus';
 const ROLLER_NAME = 'autoRoller';
-const ACCEL_NAME = 'autoRollerAccel';
-const DOUBLE_NAME = 'autoRollerDouble';
+const STEPS_ENTRY_NAME = 'autoRollerStepsEntry';
+const STEP_NAMES = STEPS.map((mode, i) => `autoRollerStep${i}`);
 const PRESS_NAME = 'autoRollerPress';
 const ROLLER_LABEL = 'Roller for volume';
+const STEPS_ENTRY_LABEL = 'Roller steps';
 const PRESS_LABEL = 'Roller press mutes';
 const EASY_EXIT_LABEL = 'Easy exit';
 /* the preview a focusable row names (half width only): its pane */
 const paneOf = (name) => `${name}Pane`;
-/* the fixed help of the wheel page's setting rows (the main page's entry rows have no help: their pane shows the page they open) */
-const MAIN_HELP = { autoRollerAccel: HELP.accel, autoRollerDouble: HELP.double };
 /* each seat page's rows, and the view of its "Easy exit" row */
 const SEATS = {
     driver: { on: 'autoEeOn', mode: 'autoEeMode', save: 'autoEeSave', saved: 'autoEeSaved', all: 'autoEeAllAxes',
@@ -191,7 +191,7 @@ class AutomationsApp extends OnlineApp {
         const stateNames = [STATE_NAME].concat(Object.keys(PAGES).map((k) => PAGES[k]));
         this._states = stateNames.map((name) => rhmi.getByName(name));
         this._state = this._states[0];
-        const names = [MASTER_NAME, MASTER_STATUS_NAME, ROLLER_NAME, ACCEL_NAME, DOUBLE_NAME, PRESS_NAME].concat(Object.keys(ENTRIES));
+        const names = [MASTER_NAME, MASTER_STATUS_NAME, ROLLER_NAME, STEPS_ENTRY_NAME, PRESS_NAME].concat(Object.keys(ENTRIES), STEP_NAMES);
         Object.keys(SEATS).forEach((seat) => Object.keys(SEATS[seat]).filter((k) => k !== 'view')
             .forEach((k) => names.push(SEATS[seat][k])));
         /* half width: every focusable row but an entry row has its pane */
@@ -205,8 +205,9 @@ class AutomationsApp extends OnlineApp {
         const presses = {};
         presses[MASTER_NAME] = () => this._onPress(MASTER_NAME, masterView, (v) => this._client.set('master', !v.checked));
         presses[ROLLER_NAME] = () => this._onPress(ROLLER_NAME, rollerView, (v) => this._client.set('rollerRemap', !v.checked));
-        presses[DOUBLE_NAME] = () => this._onPress(DOUBLE_NAME, doubleStepsView, (v) => this._client.setDoubleSteps(!v.checked));
         presses[PRESS_NAME] = () => this._onPress(PRESS_NAME, pressMutesView, (v) => this._client.setPressMutes(!v.checked));
+        presses[STEPS_ENTRY_NAME] = () => this._openState(STEPS_ENTRY_NAME, PAGES.steps);
+        STEP_NAMES.forEach((name, i) => { presses[name] = () => this._onStep(name, i); });
         Object.keys(ENTRIES).forEach((name) => { presses[name] = () => this._openState(name, ENTRIES[name]); });
         Object.keys(SEATS).forEach((seat) => {
             const s = SEATS[seat];
@@ -231,7 +232,6 @@ class AutomationsApp extends OnlineApp {
         const onChoice = (name, take) => this._components[name].on('action', (ev) => {
             if (ev && ev.row !== undefined && ev.row !== NO_ROW) take(ev.row);
         });
-        onChoice(ACCEL_NAME, (row) => this._onAccel(row));
         Object.keys(SEATS).forEach((seat) => {
             const s = SEATS[seat];
             onChoice(s.mode, (row) => this._onPick(s.mode, row, EXIT_MODES, 'exitMode', 'mode', seat));
@@ -326,20 +326,28 @@ class AutomationsApp extends OnlineApp {
         });
     }
 
-    _onAccel(row) {
-        if (!this._fresh(ACCEL_NAME)) {
+    /* A step mode row pressed: sets that mode unless it is the current one; a press on a
+     * ticked or greyed row sends nothing and the backend's tick is written back. */
+    _onStep(name, index) {
+        if (!this._fresh(name)) {
             return;
         }
-        delete this._written[`${ACCEL_NAME}:selected`];
-        const level = ACCEL_LEVELS[Number(row)];
-        const view = accelView(this._client.state);
-        if (!view.available || !level) {
-            logger.info(`${ACCEL_NAME} item ${row} picked while unavailable or unknown; ignored`);
+        /* the HMI flipped the tick itself: write the backend's value again */
+        delete this._written[`${name}:checked`];
+        const mode = STEPS[index];
+        const view = stepsView(this._client.state);
+        if (!view.available || !mode) {
+            logger.info(`${name} pressed while unavailable; ignored`);
             this._render();
             return;
         }
-        const id = this._client.setAcceleration(level);
-        logger.info(`set rollerRemap acceleration ${level} (id ${id})`);
+        if (index === view.selected) {
+            logger.info(`${name} pressed while already selected; ignored`);
+            this._render();
+            return;
+        }
+        const id = this._client.setSteps(mode);
+        logger.info(`set rollerRemap steps ${mode} (id ${id})`);
     }
 
     /* A press is taken once per dedupe window, PRESS_DEDUPE_MS on the car (action and userEvent may both come). */
@@ -404,13 +412,19 @@ class AutomationsApp extends OnlineApp {
         this._renderBox(MASTER_NAME, master);
         this._renderLine(MASTER_STATUS_NAME, master.status, master.status !== '');
         this._renderPane(MASTER_NAME, paneText(master.live, HELP.master));
-        Object.keys(MAIN_HELP).forEach((name) => this._renderPane(name, MAIN_HELP[name]));
         const roller = rollerView(state);
         this._renderBox(ROLLER_NAME, roller);
         this._renderStatusRow(ROLLER_NAME, ROLLER_LABEL, roller);
         this._renderPane(ROLLER_NAME, paneText(roller.live, HELP.roller));
-        this._renderChoices(ACCEL_NAME, accelView(state));
-        this._renderBox(DOUBLE_NAME, doubleStepsView(state));
+        const entry = stepsEntryView(state);
+        this._renderEnabled(STEPS_ENTRY_NAME, entry.available);
+        this._renderStatusRow(STEPS_ENTRY_NAME, STEPS_ENTRY_LABEL, entry);
+        this._renderPane(STEPS_ENTRY_NAME, paneText(entry.live, HELP.stepsEntry));
+        const steps = stepsView(state);
+        STEP_NAMES.forEach((name, i) => {
+            this._renderBox(name, { available: steps.available, checked: i === steps.selected });
+            this._renderPane(name, HELP.stepModes[i]);
+        });
         const press = pressMutesView(state);
         this._renderBox(PRESS_NAME, press);
         this._renderStatusRow(PRESS_NAME, PRESS_LABEL, press);

@@ -33,7 +33,8 @@ const LAYOUTS = ['half', 'full'];
 const SHIPPED = 'half';
 
 const FULL_COMMENT = '<!-- Automations: the main page, and under it (property 9 = the parent state) the Driver seat, Passenger seat and ' +
-    'Steering wheel pages,\n     full width (made by tools/layout.js). property 2 = visible, property 3 = focus (0 skipped, 3 stops). -->';
+    'Steering wheel pages,\n     and under the Steering wheel page the Roller steps page, full width (made by tools/layout.js). ' +
+    'property 2 = visible, property 3 = focus (0 skipped, 3 stops). -->';
 
 /* { xml, ui } of the half-width description -> the same pages at full width. */
 function fullWidth(desc) {
