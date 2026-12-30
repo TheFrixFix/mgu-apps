@@ -7,6 +7,7 @@
 //   flap      available, not available, available
 //   crash     a log line, then exit 1
 //   stubborn  available, ignores SIGTERM
+//   guard     available, then one "turn ignored" and one "turn limited" line as the guard writes them
 // Appends "start <pid>" / "term <pid>" / "args <pid> <args>" / "cmd <pid> <line>" to $FAKE_HELPER_LOG.
 // Like the real one: "acceleration LEVEL" at start (--accel, default off) and after each "accel LEVEL" on stdin
 // (read only with --control-stdin), and "double steps on|off" likewise (--double, "double on|off"), and "press mutes on|off"
@@ -55,6 +56,11 @@ process.on('SIGTERM', function () {
 const keep = setInterval(function () {}, 1000);
 if (mode === 'crash') { err('vsomeip init failed'); clearInterval(keep); process.exitCode = 1; }
 else if (mode === 'ok' || mode === 'stubborn') setTimeout(function () { err('AudioManager CommandControl available'); }, 50);
+else if (mode === 'guard') {
+  setTimeout(function () { err('AudioManager CommandControl available'); }, 50);
+  setTimeout(function () { err('turn ignored: value 0xff (+128 click(s)), more than 10'); }, 100);
+  setTimeout(function () { err('turn limited: +4 click(s) passed as +1, upward burst; 2 more not logged'); }, 150);
+}
 else if (mode === 'flap') {
   setTimeout(function () { err('AudioManager CommandControl available'); }, 50);
   setTimeout(function () { err('AudioManager CommandControl not available'); }, 400);

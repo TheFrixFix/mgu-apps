@@ -166,6 +166,10 @@ In the backend each feature is a module behind one interface (`tools/automations
 - **Off:** stops the helper (SIGTERM).
   Its sockets disappear, and the HMI hook passes roller turns and presses to the HMI again: **no HMI restart is needed either way.**
 - **`no-hook`:** the hook is loaded when `/proc/<HmiMain3D pid>/maps` lists `libroller-remap-hook.so`.
+- **Roller log:** `/var/opt/automations/roller.log` (`AUTOMATIONS_ROLLER_LOG`, default beside `settings.json`), removed with the tool.
+  - Appended, one ISO wall-clock time and the entry per line, rotated at 64 KB to one `.1` file.
+  - Entries: the helper's guard lines as it wrote them (`roller-remap-helper: turn ignored: value 0x.. (+N click(s)), more than 10`, `roller-remap-helper: turn limited: +N click(s) passed as +M, upward burst`, either with `; K more not logged` when the helper held lines back within its once-a-second limit), and the helper's phases: `helper: starting (pid N)`, `helper: stopped (<exit code or signal>)`, `helper: backoff (<reason>; restart in N ms, failure K)`.
+  - Lines that can't be written while the disk is read-only around a sleep are kept in memory and written later, as for the decision log (below).
 
 ## How the backend carries out `easyExit`
 

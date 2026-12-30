@@ -2,15 +2,21 @@
 // Automations backend: the rollerRemap feature module (the interface: lib/backend.js). The steering-wheel roller
 // steps the volume like the center-console knob, through roller-remap-helper (native/automations/), with the
 // acceleration level and the steps per click the user picked, and with pressMutes on its press mutes (passed as
-// --accel, --double and --mute at start, changed live over the helper's stdin).
+// --accel, --double and --mute at start, changed live over the helper's stdin). Its log (opts.logFile, roller.log,
+// a DecisionLog bounded at LOG_MAX_BYTES) keeps the helper's guard lines and its start, stop and backoff
+// (logHelper), so they outlive the journal.
 // Node 8 compatible.
 'use strict';
 
 const EventEmitter = require('events');
 const HelperRunner = require('./helper').HelperRunner;
+const DecisionLog = require('./easy-exit/decision-log').DecisionLog;
 const settingsLib = require('./settings');
 
 const NAME = 'rollerRemap';
+const LOG_MAX_BYTES = 64 * 1024;
+// the guard's lines, as the helper writes them (prefixed with its name)
+const GUARD_LINE = /^(roller-remap-helper: )?turn (ignored|limited): /;
 // acceleration: the roller's volume acceleration (native/automations/src/accel.h), one of LEVELS.
 // Settings version 2 (service 0.1.2, 2026-12-14): the levels were renamed. Version 1's 'low' (the level the user
 // picked on the car at visit 5) is now 'medium', 'high' and version 1's 'medium' are gone, and a new, gentler
@@ -54,7 +60,17 @@ function parseSet(msg) {
   return { patch: patch };
 }
 
-// opts: { helper (path), env (the helper's environment), hook (lib/hook.js HookWatcher), timing, log }
+// Writes the helper's guard lines and its phases (starting, stopped, backoff) to log.
+function logHelper(helper, log) {
+  helper.on('up', () => log.write('helper: starting (pid ' + ((helper.child && helper.child.pid) || '?') + ')'));
+  helper.on('stopped', (why) => log.write('helper: stopped (' + why + ')'));
+  helper.on('backoff', (reason, delay, failures) => log.write('helper: backoff (' + reason + '; restart in ' + delay +
+    ' ms, failure ' + failures + ')'));
+  helper.on('line', (line) => { if (GUARD_LINE.test(line)) log.write(line); });
+}
+
+// opts: { helper (path), env (the helper's environment), hook (lib/hook.js HookWatcher), timing, log,
+//   logFile (roller.log; none: no log) }
 function createRollerRemap(opts) {
   const f = new EventEmitter();
   let accel = DEFAULT_ACCELERATION;   // the level the next start gets
@@ -66,6 +82,10 @@ function createRollerRemap(opts) {
       pressMutes ? ['--mute'] : []), env: opts.env,
     log: opts.log, timing: opts.timing });
   helper.on('change', () => f.emit('change'));
+  if (opts.logFile) {
+    logHelper(helper, new DecisionLog({ file: opts.logFile, maxBytes: LOG_MAX_BYTES, log: opts.log,
+      name: 'roller log' }));
+  }
 
   function status(section) {
     if (!section.enabled) return { status: 'off', detail: '' };

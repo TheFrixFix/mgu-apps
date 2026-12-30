@@ -6,6 +6,10 @@ An entry's `Parts:` line names each part it changed and the version that first h
 
 ## 2026-12-29
 
+### The roller guard's log lines are kept in a file
+Parts: service 0.4.11
+Service 0.4.11 (works with apps 0.3.0 to 0.4.6): the service writes what the roller's guard held back (each ignored or limited turn, with its raw value) and the roller helper's start, stop and restarts to `/var/opt/automations/roller.log`, with their time, bounded at 64 KB with one older file; it outlives a sleep, which the journal doesn't, and goes with the tool on uninstall.
+
 ### A stray roller turn can't send the volume to maximum
 Parts: service 0.4.10
 Service 0.4.10 (works with apps 0.3.0 to 0.4.6): the roller's helper ignores a turn notification of more than 10 clicks (a real one carries at most 6), and lets at most 12 clicks up through at once, refilled at 20 a second, so a corrupt or repeated notification can't send the volume to maximum; it logs what it held back.

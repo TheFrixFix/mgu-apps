@@ -58,6 +58,7 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
   Started as `roller-remap-helper --accel <level> --control-stdin`; a level changed while it runs goes to its stdin as `accel <level>` (no restart), and its `acceleration <level>` line is reported back as `accelerationApplied`.
   `rollerRemap.doubleSteps` (default off) adds `--double`, and goes to a running helper as `double on` / `double off`.
   `rollerRemap.pressMutes` (default off) likewise: `--mute`, `mute on` / `mute off`.
+  The helper's guard lines (`turn ignored:`, `turn limited:`) and its start, stop and backoff also go to `/var/opt/automations/roller.log`, a second `DecisionLog` (`lib/easy-exit/decision-log.js`) bounded at 64 KB with one `.1`, so they outlive the journal, which keeps a few minutes and is cleared at each wake (`docs/automations-protocol.md`, "Roller log").
 - Master switch (`master.enabled`, default on; old settings files without it read as on): off stops the helper, then writes the flag file `/var/opt/automations/hook-disabled` atomically (`AUTOMATIONS_HOOK_FLAG` for tests), and refuses feature `set`s (`master off`); every feature reports `master-off`.
   On removes the flag and starts the enabled features.
   `master.hookLoaded` comes from the HMI's maps; `restartNeeded` is on but not loaded.

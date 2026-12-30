@@ -21,7 +21,8 @@
 //       hmi.service.d/zzz-automations-hook.conf   (hmi.service.d made only if missing)
 // Written later by the tool itself, removed by uninstall with the rest of /var/opt/automations/: hook-strikes (the
 // guard), hook-disabled (the master switch), settings.json, easy-exit.json (the backend) and its shadow state and
-// decision log (easy-exit-shadow.json, easy-exit.log, easy-exit.log.1).
+// decision log (easy-exit-shadow.json, easy-exit.log, easy-exit.log.1), and the roller remap's log (roller.log,
+// roller.log.1).
 // Not written (store-tool-lifecycle.md has why each is safe to leave out for this test): recmgr's and the crash
 // handler's lists, mgu-deploy's limits drop-ins (LimitCORE=1 is in our units; the helper sets its own), enable links
 // (the hmi drop-in pulls both units in), mgu-deploy's state, restart-requested (the restart used is the HMI's own,
@@ -65,7 +66,7 @@ const ETC_FILES = [   // unit path, payload name
   [SYSD + '/hmi.service.d/zzz-automations-hook.conf', 'zzz-automations-hook.conf'],
 ];
 const TOOL_DATA = ['hook-strikes', 'hook-disabled', 'settings.json', 'easy-exit.json', 'easy-exit-shadow.json',
-  'easy-exit.log', 'easy-exit.log.1'];   // the tool's own files beside versions/
+  'easy-exit.log', 'easy-exit.log.1', 'roller.log', 'roller.log.1'];   // the tool's own files beside versions/
 const HOOK = 'libroller-remap-hook.so';
 
 const out = (s) => process.stdout.write(s + '\n');

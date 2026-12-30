@@ -243,10 +243,13 @@ check "  ...rollerRemap on: helper started and reached the AudioManager (active)
 check "  ...with the default acceleration, medium, passed to the helper" "grep -q '\"acceleration\":\"medium\"' '$T/br' && grep -q 'listening (--accel medium --control-stdin)' '$T/br'" "$T/br"
 check "  ...master off wrote the flag file, master on removed it" "grep -q 'flag after master off: .*hook-disabled' '$T/br' && grep -q 'flag after master on: none' '$T/br'" "$T/br"
 check "  .../run left clean, nothing running" "grep -q 'left in /run: nothing' '$T/br' && ! ps | grep -v grep | grep -q -E 'automations.js|$T/helper'" "$T/br"
+check "  ...the roller log beside the settings, with the helper's start and stop" "grep -q 'helper: starting (pid' $R/var/opt/automations/roller.log && grep -q 'helper: stopped (' $R/var/opt/automations/roller.log"
 unset ROLLER_TEST_HELPER
+vis uninstall
+check "uninstall dry run: the roller log is named as the tool's own, not unexpected" "[ \$(rc) = 0 ] && grep -q 'beside its versions: /var/opt/automations/roller.log\$' '$T/out'" "$T/out"
 vis uninstall --go
 snap > "$T/send"
-check "uninstall after both runs (settings.json written by the backend): file list identical to the start" "[ \$(rc) = 0 ] && cmp -s '$T/send' '$T/s0'" "$T/out"
+check "uninstall after both runs (settings.json and roller.log written by the backend): file list identical to the start" "[ \$(rc) = 0 ] && cmp -s '$T/send' '$T/s0'" "$T/out"
 cmp -s "$T/send" "$T/s0" || { awk 'NR==FNR{a[$0];next} !($0 in a)' "$T/s0" "$T/send" | sed 's/^/     + /'; awk 'NR==FNR{a[$0];next} !($0 in a)' "$T/send" "$T/s0" | sed 's/^/     - /'; }
 
 echo "$( [ $fail -eq 0 ] && echo PASSED || echo FAILED ): $((n-fail))/$n"

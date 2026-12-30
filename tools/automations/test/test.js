@@ -302,7 +302,7 @@ test('set on: ok reply, starting then active; setting saved atomically', async (
   assert.deepStrictEqual(await t.c(c).reply(7), { ok: true, id: 7 });
   await c.waitStatus('active');
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(t.b.settings, 'utf8')).rollerRemap, { enabled: true, acceleration: 'medium', doubleSteps: false, pressMutes: false });
-  assert.deepStrictEqual(fs.readdirSync(path.dirname(t.b.settings)), ['settings.json']);
+  assert.deepStrictEqual(fs.readdirSync(path.dirname(t.b.settings)).sort(), ['roller.log', 'settings.json']);
   assert.strictEqual(t.b.helperPids('start').length, 1);
 });
 
@@ -401,6 +401,39 @@ test('helper keeps crashing: restarted with backoff, then error with the reason;
   assert.strictEqual(c.last().rollerRemap.detail, '');
 });
 
+test('roller log: the guard\'s lines and the helper\'s phases, with their time, beside the settings; kept across a ' +
+  'backend restart', async (t) => {
+  const file = path.join(t.dir, 'var', 'roller.log');
+  const read = () => { try { return fs.readFileSync(file, 'utf8'); } catch (e) { return ''; } };
+  const T = '\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z ';
+  t.b.mode('guard');
+  await t.b.start();
+  const c = t.client();
+  c.send({ cmd: 'set', id: 1, feature: 'rollerRemap', enabled: true });
+  await waitFor(() => /turn limited/.test(read()), 'the limited turn in roller.log');
+  let lines = read().split('\n').filter(Boolean);
+  assert.ok(new RegExp('^' + T + 'helper: starting \\(pid \\d+\\)$').test(lines[0]), lines.join('\n'));
+  assert.ok(new RegExp('^' + T + 'roller-remap-helper: turn ignored: value 0xff \\(\\+128 click\\(s\\)\\), more than 10$')
+    .test(lines[1]), lines.join('\n'));
+  assert.ok(new RegExp('^' + T + 'roller-remap-helper: turn limited: \\+4 click\\(s\\) passed as \\+1, upward burst; ' +
+    '2 more not logged$').test(lines[2]), lines.join('\n'));
+  assert.strictEqual(lines.length, 3, 'nothing else of the helper\'s: ' + lines.join('\n'));
+  c.end();
+  await t.b.stop();
+  lines = read().split('\n').filter(Boolean);
+  assert.ok(new RegExp('^' + T + 'helper: stopped \\(').test(lines[3]), lines.join('\n'));
+  // a crashing helper after the restart: its backoff, after the earlier lines
+  t.b.mode('crash');
+  t.b.out = '';
+  await t.b.start();
+  await waitFor(() => /helper: backoff/.test(read()), 'a backoff line in roller.log');
+  lines = read().split('\n').filter(Boolean);
+  assert.ok(/turn ignored/.test(lines[1]) && /turn limited/.test(lines[2]), 'the earlier lines are kept: ' + lines.join('\n'));
+  const back = lines.filter((l) => /helper: backoff/.test(l))[0];
+  assert.ok(new RegExp('^' + T + 'helper: backoff \\(helper exit code 1: vsomeip init failed; restart in \\d+ ms, ' +
+    'failure 1\\)$').test(back), back);
+});
+
 test('missing helper binary: error, no crash of the backend', async (t) => {
   t.b.helper = path.join(t.dir, 'no-such-helper');
   await t.b.start();
@@ -492,7 +525,7 @@ test('master off: helper stopped, then flag written; status master-off with the 
   assert.strictEqual(s.rollerRemap.enabled, true, 'feature setting kept');
   await waitFor(() => !alive(pid) && fs.existsSync(t.b.flag), 'helper gone and flag written');
   assert.deepStrictEqual(t.b.helperPids('term'), [pid]);
-  assert.deepStrictEqual(fs.readdirSync(path.dirname(t.b.flag)).sort(), ['hook-disabled', 'settings.json']);
+  assert.deepStrictEqual(fs.readdirSync(path.dirname(t.b.flag)).sort(), ['hook-disabled', 'roller.log', 'settings.json']);
   const saved = JSON.parse(fs.readFileSync(t.b.settings, 'utf8'));
   assert.deepStrictEqual([saved.master.enabled, saved.rollerRemap.enabled], [false, true]);
   await waitFor(() => c.last().master.enabled === false, 'master off in the state');
