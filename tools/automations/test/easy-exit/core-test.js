@@ -2653,6 +2653,159 @@ test('visit 11 D10 replayed: the door opened just after a profile change: the ex
   assertMotorsStopped(h);
 });
 
+// Visit 12: the settings of its visit ("Disabled with rear passengers" off: its log read's rear-left belt reads
+// buckled), with the Fixed position of the log read's days, and every signal its fixtures replay (the simulated car
+// adds the seat).
+const VISIT12_FIXED = { exitMode: 'fixed', exitPosition: { SLV: 32885, SHV: 32885 }, rearBlock: false };
+const VISIT12_LOG_FIXED = { exitMode: 'fixed', exitPosition: { SLV: 32845, SHV: 32913 }, rearBlock: false };
+const VISIT12_QUIET = ['cond', 'gear', 'speed', 'brake', 'belt', 'door', 'interlock', 'profile', 'checkControl',
+  'remote', 'seat'];
+function visit12(file) { return loadRecording(path.join(__dirname, 'fixtures', file)).events; }
+
+// A fixture cut from the decision log has only the changes of each signal, but the car repeats the gear about every
+// 500 ms and standing needs a P heard within 2 s: its events with a P added every 500 ms after a gear line while the
+// gear is P and the car is not in standby (condition 3), up to end.
+function withGearRepeats(events, end) {
+  const out = [];
+  let inP = false, standby = false, last = null;
+  const fill = (until) => {
+    if (!inP || standby) return;
+    for (let t = last + 500; t < until; t += 500) { out.push({ t: t, line: 'ev ' + Proto.EV.gear + ' 03' }); last = t; }
+  };
+  events.forEach((e) => {
+    fill(e.t);
+    out.push(e);
+    const w = e.line.split(' ');
+    if (w[1] + ' ' + w[2] === Proto.EV.gear) { inP = parseInt(w[3], 16) === P; last = e.t; }
+    if (w[1] + ' ' + w[2] === Proto.EV.cond) {
+      const was = standby;
+      standby = Proto.bytes(w[3])[5] === 3;
+      if (was && !standby) last = e.t;
+    }
+  });
+  fill(end);
+  return out;
+}
+
+// Visit 12's M4 (fixtures/visit12-long-car-move.tsv, its header has the timeline); the car's own positions are replayed
+// and the simulated car's seat is driven back to the user's own place as the module drove it.
+const VISIT12M = { firstMoved: 6054, doorOpen: 6211, lastMoved: 9055, doorShut: 22096, buckled: 26996, end: 35800 };
+test('visit 12 M4 replayed: the door opened 1.1 s into the car\'s 4 s move back to the user\'s profile\'s place: the ' +
+  'exit waits until the seat has been still for 2 s, starts from where the car\'s move ended, and the buckle returns ' +
+  'it there', () => {
+  const own = { SLV: 33089, SHV: 32731 };
+  const h = new Harness({ core: AUTOMATIC, settings: VISIT12_FIXED,
+    car: { seat: { SLV: 33253, SHV: own.SHV }, quiet: VISIT12_QUIET } });
+  h.replay(visit12('visit12-long-car-move.tsv'));
+  h.at(VISIT12M.firstMoved, () => h.car.driveTo('SLV', own.SLV, h.t));
+  h.run(VISIT12M.buckled - 1);
+  assert.ok(h.logs.indexOf(VISIT12M.doorOpen +
+    ' unbuckled with the door open in P: the exit waits for the seat module to stop moving the seat') >= 0, h.logs.join('\n'));
+  assertNoJobs(h, 0, VISIT12M.lastMoved + 2000, 'nothing until the seat has been still for 2 s');
+  assertStartsAt(h, VISIT12M.lastMoved + 2000, 'the exit');
+  assert.ok(h.logs.some((l) => /^\d+ unbuckled with the door open in P for 4\.8 s: exit$/.test(l)), h.logs.join('\n'));
+  assertAt(h, VISIT12_FIXED.exitPosition, 'out');
+  assert.strictEqual(h.status, 'out', h.logs.join('\n'));
+  h.run(VISIT12M.end);
+  assertStartsAt(h, VISIT12M.buckled, 'the return');
+  assertAt(h, own, 'returned to where the car\'s move ended');
+  assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+  assertMotorsStopped(h);
+});
+
+// Visit 12's log read, a guest's cycle (fixtures/visit12-guest-stopped-return.tsv, cut from the decision log, its
+// header has the timeline): the core starts Out, saved on profile 0; the simulated car's seat is driven as the module
+// drove it (to the guest's place after the profile change, forward with the guest's switch while Out).
+const VISIT12G = { profile: 6501, carMoved: 6666, doorOpen: 30048, outAgain: 46969, switched: 57910, buckled: 70052,
+  tilt: 78350, drive: 522103, inP: 1346046, unbuckled: 1349597, switchOff: 1364905, end: 1383000 };
+test('visit 12 log read, a guest: a profile change while Out cancels the return; the exit at the guest\'s ' +
+  'unbuckling; the guest\'s switch while Out; a tilt press while their return is being confirmed still stops it ' +
+  '(Out, buckle again); Out through their whole drive, and no exit at their switch-off', () => {
+  const guest = { SLV: 33240, SHV: 32744 };
+  const saved = { automatic: true, sitting: { SLV: 33087, SHV: 32731 }, out: { SLV: 32850, SHV: 32907 }, profile: 0 };
+  const h = new Harness({ core: { saved: saved }, settings: VISIT12_LOG_FIXED,
+    car: { seat: saved.out, quiet: VISIT12_QUIET } });
+  h.replay(withGearRepeats(visit12('visit12-guest-stopped-return.tsv'), VISIT12G.end));
+  h.at(VISIT12G.carMoved, () => Object.keys(guest).forEach((axis) => h.car.driveTo(axis, guest[axis], h.t)));
+  h.at(VISIT12G.switched, () => h.car.driveTo('SLV', 32917, h.t));
+  h.run(VISIT12G.profile - 1);
+  assert.strictEqual(h.status, 'out', h.logs.join('\n'));
+  h.run(VISIT12G.doorOpen - 1);
+  assert.ok(h.logs.some((l) => /^6501 driver profile changed \(0 -> 10\): the return is cancelled/.test(l)), h.logs.join('\n'));
+  assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+  assertNoJobs(h, 0, VISIT12G.doorOpen, 'the car\'s own move moves nothing of ours');
+  h.run(VISIT12G.buckled - 1);
+  assert.ok(h.logs.indexOf(VISIT12G.doorOpen + ' unbuckled with the door open in P: exit') >= 0, h.logs.join('\n'));
+  assertStartsAt(h, VISIT12G.doorOpen, 'the exit');
+  assert.ok(h.logs.indexOf(VISIT12G.outAgain + ' unbuckled with the door open in P, the seat out: no exit') >= 0,
+    h.logs.join('\n'));
+  assertNoJobs(h, VISIT12G.doorOpen + 13000, VISIT12G.buckled, 'nothing at the next door or the guest\'s switch');
+  assert.strictEqual(h.status, 'out', h.logs.join('\n'));
+  h.run(VISIT12G.drive - 1);
+  assertStartsAt(h, VISIT12G.buckled, 'the return');
+  assert.ok(h.logs.indexOf(VISIT12G.tilt + ' the seat switch: stop') >= 0, h.logs.join('\n'));
+  assert.strictEqual(h.status, 'out: buckle again', h.logs.join('\n'));
+  const stopped = h.car.jobs.length;
+  h.run(VISIT12G.inP - 1);
+  assert.strictEqual(h.status, 'out', 'Out through the drive: ' + h.logs.slice(-12).join('\n'));
+  h.run(VISIT12G.unbuckled - 1);
+  assert.strictEqual(h.status, 'out: buckle again', 'standing in P again, still buckled: ' + h.logs.slice(-12).join('\n'));
+  h.run(VISIT12G.end);
+  assert.strictEqual(h.car.jobs.length, stopped, 'nothing moves after the stop: ' + h.logs.join('\n'));
+  assert.ok(!h.logs.some((l) => /switched off/.test(l)), 'the switch-off while Out is no exit: ' + h.logs.join('\n'));
+  assert.strictEqual(h.status, 'out', h.logs.join('\n'));
+});
+
+// Visit 12's log read, switched off from D (fixtures/visit12-switch-off-from-d.tsv, cut from the decision log, its
+// header has the timeline). Today's behaviour, the red case of the fix that is to exit at the switch-off when P comes
+// just after it: the first switch-off moves nothing, the second does.
+const VISIT12D = { switchOff: 22787, inP: 23092, switchOffAgain: 48457, end: 57000 };
+test('visit 12 log read: switched off from D with P 0.3 s after it: not standing, no exit (today\'s behaviour); ' +
+  'the switch-on and off 26 s later exits', () => {
+  const h = new Harness({ core: AUTOMATIC, settings: VISIT12_FIXED,
+    car: { seat: { SLV: 33085, SHV: 32732 }, quiet: VISIT12_QUIET } });
+  h.replay(withGearRepeats(visit12('visit12-switch-off-from-d.tsv'), VISIT12D.end));
+  h.run(VISIT12D.switchOffAgain - 1);
+  assert.ok(h.logs.indexOf(VISIT12D.switchOff + ' switched off, not standing: no exit') >= 0, h.logs.join('\n'));
+  assert.deepStrictEqual(h.car.jobs, [], 'nothing moves, nor when P comes: ' + h.logs.join('\n'));
+  h.run(VISIT12D.end);
+  assert.ok(h.logs.indexOf(VISIT12D.switchOffAgain + ' switched off while standing: exit') >= 0, h.logs.join('\n'));
+  assertStartsAt(h, VISIT12D.switchOffAgain, 'the exit');
+  assertAt(h, VISIT12_FIXED.exitPosition, 'out');
+  assert.strictEqual(h.status, 'out', h.logs.join('\n'));
+  assertMotorsStopped(h);
+});
+
+// Visit 12's log read, the fold while Out with the car off (fixtures/visit12-fold-out-car-off.tsv, cut from the
+// decision log, its header has the timeline): the core starts Out. On the car it woke there, with the seat already
+// back at its sitting place from an earlier fold; a start reads the seat's position first, so the simulated seat starts
+// at its out position and is put back as that fold did, before the first fold here. Then it is driven forward and back
+// as the module drove it, twice.
+const VISIT12F = { putBack: 1000, folds: [[9700, 61700], [81700, 97700]], buckled: 112536, end: 114500 };
+test('visit 12 log read: the driver\'s backrest folded and raised twice while Out with the car off (no fold ' +
+  'message): nothing moves against the module\'s drives, and the buckle 10 s after its last drive back returns at ' +
+  'once, with nothing left to move', () => {
+  const sat = { SLV: 33087, SHV: 32731 };
+  const saved = { automatic: true, sitting: { SLV: 33086, SHV: 32732 }, out: { SLV: 32852, SHV: 32905 }, profile: 0 };
+  const h = new Harness({ core: { saved: saved }, settings: VISIT12_LOG_FIXED,
+    car: { seat: saved.out, quiet: VISIT12_QUIET } });
+  h.replay(withGearRepeats(visit12('visit12-fold-out-car-off.tsv'), VISIT12F.end));
+  h.at(VISIT12F.putBack, () => Object.keys(sat).forEach((axis) => h.car.driveTo(axis, sat[axis], h.t)));
+  VISIT12F.folds.forEach((f) => {
+    h.at(f[0], () => h.car.driveTo('SLV', 33283, h.t));
+    h.at(f[1], () => h.car.driveTo('SLV', sat.SLV, h.t));
+  });
+  h.run(VISIT12F.buckled - 1);
+  assert.strictEqual(h.status, 'out', h.logs.join('\n'));
+  h.run(VISIT12F.end);
+  assert.ok(h.logs.indexOf(VISIT12F.buckled + ' driver buckled, door shut: return') >= 0, h.logs.join('\n'));
+  const returned = h.logs.filter((l) => / returned$/.test(l))[0];
+  assert.ok(returned && +returned.split(' ')[0] - VISIT12F.buckled < 1000, 'returned at once: ' + h.logs.join('\n'));
+  assert.deepStrictEqual(jobsSent(h), [], 'no motor job: ' + h.logs.join('\n'));
+  assertAt(h, sat, 'where the module put it');
+  assert.strictEqual(h.status, 'ready', h.logs.join('\n'));
+});
+
 // Visit 7's P (fixtures/visit7-profile-change.tsv, its header has the timeline): four profile changes on the screen,
 // the car on in P; the car's own condition, gear, speed, parking brake, doors and profile number replayed; the
 // simulated car adds the seat and the belts (the driver buckled). Easy exit was unticked there, so the core starts
