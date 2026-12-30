@@ -25,3 +25,4 @@ How a line gets on and off this list: [releasing.md](releasing.md), "The gates".
 - Easy exit moving the seat right after a fresh install, or after an update from a version that kept it in shadow mode, without a setting changed over SSH (service 0.4.8).
 - Another driver's profile after the head unit slept: the exit on unbuckling waiting while the car moves the seat to that driver's place, or stopping if it had started (service 0.4.9).
 - The roller's volume steps unchanged in normal use, with the guard against a stray or repeated turn sending the volume to maximum (service 0.4.10).
+- The roller guard's and the roller helper's lines kept in `/var/opt/automations/roller.log` across a sleep (service 0.4.11).

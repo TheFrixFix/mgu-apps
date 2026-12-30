@@ -9,6 +9,7 @@
 //   AUTOMATIONS_SOCKET     control socket            /run/automations/ctl.sock
 //   AUTOMATIONS_SETTINGS   settings file             /var/opt/automations/settings.json
 //   AUTOMATIONS_HELPER     roller-remap-helper       <this folder>/roller-remap-helper
+//   AUTOMATIONS_ROLLER_LOG the roller remap's log    /var/opt/automations/roller.log (beside the settings file)
 //   AUTOMATIONS_HOOK_FLAG  boot guard's flag file    /var/opt/automations/hook-disabled
 //   AUTOMATIONS_PROC       /proc root (tests)        /proc
 //   AUTOMATIONS_HOOK_POLL_MS  how often the HMI's maps are read   5000
@@ -32,10 +33,12 @@ const createEasyExit = require('./lib/easy-exit').createEasyExit;
 
 const env = process.env;
 const easyExitState = env.AUTOMATIONS_EASY_EXIT_STATE || '/var/opt/automations/easy-exit.json';
+const settingsFile = env.AUTOMATIONS_SETTINGS || '/var/opt/automations/settings.json';
 const cfg = {
   socket: env.AUTOMATIONS_SOCKET || '/run/automations/ctl.sock',
-  settings: env.AUTOMATIONS_SETTINGS || '/var/opt/automations/settings.json',
+  settings: settingsFile,
   helper: env.AUTOMATIONS_HELPER || path.join(__dirname, 'roller-remap-helper'),
+  rollerLog: env.AUTOMATIONS_ROLLER_LOG || path.join(path.dirname(settingsFile), 'roller.log'),
   flag: env.AUTOMATIONS_HOOK_FLAG || '/var/opt/automations/hook-disabled',
   proc: env.AUTOMATIONS_PROC || '/proc',
   hookPollMs: parseInt(env.AUTOMATIONS_HOOK_POLL_MS, 10) || 5000,
@@ -68,7 +71,8 @@ delete helperEnv.ROLLER_REMAP_SOCKET;  // the helper's socket is the hook's fixe
 if (env.AUTOMATIONS_HELPER_SOCKET) helperEnv.ROLLER_REMAP_SOCKET = env.AUTOMATIONS_HELPER_SOCKET;
 
 const features = [
-  createRollerRemap({ helper: cfg.helper, env: helperEnv, hook: hook, timing: cfg.timing, log: log }),
+  createRollerRemap({ helper: cfg.helper, env: helperEnv, hook: hook, timing: cfg.timing, log: log,
+    logFile: cfg.rollerLog }),
   createEasyExit({ helper: cfg.easyExitHelper, env: env, stateFile: cfg.easyExitState,
     shadowStateFile: cfg.easyExitShadowState, logFile: cfg.easyExitLog, version: serviceVersion(),
     comfortFile: cfg.comfortData, comfortPollMs: cfg.comfortPollMs, timing: cfg.timing, log: log }),

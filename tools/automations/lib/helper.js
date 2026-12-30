@@ -2,9 +2,10 @@
 // Automations backend: runs a feature's helper as a child process while the feature is on, restarts it with
 // backoff, and turns its stderr into a phase: 'stopped', 'starting', 'active', 'backoff'. Commands go to the helper's
 // stdin (send(); roller-remap-helper reads it with --control-stdin); its "acceleration LEVEL" line sets
-// `acceleration`. With `stdout: true` (easy exit's car helper) the helper's stdout lines are emitted as 'out', and
-// 'up' / 'down' say when a helper process started and when it is gone; the feature calls markActive() once the
-// helper works. Node 8 compatible.
+// `acceleration`. 'up' / 'down' say when a helper process started and when it is gone. With `stdout: true` (easy
+// exit's car helper) the helper's stdout lines are emitted as 'out', and the feature calls markActive() once the
+// helper works. Each stderr line is emitted as 'line'; 'stopped' (why) says a helper stopped on request, 'backoff'
+// (reason, delay ms, failure count) that one failed and when it restarts. Node 8 compatible.
 'use strict';
 
 const childProcess = require('child_process');
@@ -125,6 +126,7 @@ class HelperRunner extends EventEmitter {
 
   onLine(line) {
     this.log('helper: ' + line);
+    this.emit('line', line);
     const a = /: acceleration (off|low|medium)$/.exec(line);
     if (a) {
       this.acceleration = a[1];
@@ -142,7 +144,7 @@ class HelperRunner extends EventEmitter {
     const why = signal ? 'killed by ' + signal : 'exit code ' + code;
     if (stopRequested || !this.wanted) {
       this.log('helper: stopped (' + why + ')');
-      this.emit('stopped');
+      this.emit('stopped', why);
       if (this.wanted) this.spawn();  // turned on again while it was stopping
       else this.setPhase('stopped');
       return;
@@ -155,6 +157,7 @@ class HelperRunner extends EventEmitter {
     const delay = Math.min(this.o.backoffMaxMs, this.o.backoffMinMs * Math.pow(2, Math.max(0, this.failures - 1)));
     this.log('helper: ' + this.lastError + '; restart in ' + delay + ' ms (failure ' + this.failures + ')');
     this.timer = setTimeout(() => this.spawn(), delay);
+    this.emit('backoff', this.lastError, delay, this.failures);
     if (this.phase === 'backoff') this.emit('change');  // the failure count or detail changed
     else this.setPhase('backoff');
   }

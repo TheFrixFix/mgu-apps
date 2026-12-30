@@ -5,7 +5,8 @@
 // read-only around a sleep) wait in memory, bounded to MAX_FAILED_LINES (the oldest dropped, with a note saying how
 // many), and are written in order with their original time stamps before the next line that can be written; nothing
 // retries until the next write. A failed write never throws (the shell logs the first failure of a period and goes
-// on). Node 8 compatible.
+// on). The roller remap's log (lib/roller-remap.js) is a second DecisionLog, with its own name and size. Node 8
+// compatible.
 'use strict';
 
 const fs = require('fs');
@@ -23,9 +24,12 @@ function mkdirp(dir) {
 }
 
 class DecisionLog {
-  // opts: { file, maxBytes, now (wall ms; tests), log (warn) }
+  // opts: { file, maxBytes, now (wall ms; tests), log (warn), name (in the dropped-lines note and the warning;
+  //   default: easy exit's) }
   constructor(opts) {
     this.file = opts.file;
+    this.name = opts.name || 'decision log';
+    this.title = opts.name || 'easy exit decision log';
     this.maxBytes = opts.maxBytes || DEFAULT_MAX_BYTES;
     this.now = opts.now || function () { return Date.now(); };
     this.log = opts.log || function () {};
@@ -66,7 +70,7 @@ class DecisionLog {
   marker(count, first) {
     const m = /^(\S+)/.exec(first || '');
     const stamp = m ? m[1] : new Date(this.now()).toISOString();
-    return stamp + ' [decision log: ' + count + ' earlier line' + (count === 1 ? '' : 's') + ' dropped]';
+    return stamp + ' [' + this.name + ': ' + count + ' earlier line' + (count === 1 ? '' : 's') + ' dropped]';
   }
 
   // The oldest failed lines are dropped beyond MAX_FAILED_LINES; this.dropped counts them until noted in the file.
@@ -125,7 +129,7 @@ class DecisionLog {
       }
       if (!this.warned) {
         this.warned = true;
-        try { this.log('easy exit decision log: cannot write ' + this.file + ': ' + e.message); } catch (e2) { /* never */ }
+        try { this.log(this.title + ': cannot write ' + this.file + ': ' + e.message); } catch (e2) { /* never */ }
       }
     }
   }
