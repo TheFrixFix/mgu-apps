@@ -1,0 +1,63 @@
+# easy exit's decision log (service 0.4.9, a Fixed position SLV 32845 SHV 32913, "Return even if moved" on; visit 12's log read): the driver's backrest folded and raised twice while the seat is Out and the car off, someone getting in behind; then the driver's buckle
+# converted to the helper's event lines (workspace bench/log-fixture.js --thin-gears): the log keeps only changes, so the car's repeats are not here (a test adds the gear's); payloads hold only the bytes the core decodes; columns 1-4 (ms from the cut's start, kind, signal, raw hex); the lines at 0 are each signal's last value before the cut
+# at the start: just woken, standby, P, the driver unbuckled and the doors shut, the seat Out (exited from SLV 33086 SHV 32732 on profile 0); an earlier fold had already put it back at its sitting place (0x800a 3c)
+# while the car is off the Check Control list carries no 0117: the folds show only as the seat module's own drive; the belts' unknown (3, occupancy 6) bursts are the car sending them again
+# from the service's log, ms on this clock: buckled 112536, "driver buckled, door shut: return" 112545, its start position SLV 33087 SHV 32731, "returned" 113214 without a motor job
+# timeline: the door open 3213, residing 3218; folded, forward 10659-15667 (3e -> 63); raised, back 62671-67671 (-> 3c); the passenger's door 72414-79814; folded again, forward 82672-86670 (-> 63); raised, back 98671-102667 (-> 3c); the door shut 105115; the passenger buckled 107653; the driver buckled 112536
+# columns: ms from the start of the cut, kind, signal, raw hex
+0	ev	0x1531 0x8002	03000000000300
+0	ev	0x1536 0x8004	03
+0	ev	0xb519 0x8008	ffff
+0	ev	0x3530 0x8001	ccf7f0e0f1f0aa
+0	ev	0xb519 0x803e	0f
+0	ev	0x5530 0x8001	01080000030300000000ffffffff00
+0	ev	0xb51b 0x801c	0000fffefffefffe
+0	ev	0xb538 0x8016	000000000000
+0	ev	0xb512 0x8017	000000000000000000000101010101
+0	ev	0xb512 0x800a	393cffffff
+0	ev	0xb512 0x8007	3a34ffffff
+0	ev	0xb512 0x8015	000000000000000000000101010101
+746	ev	0xb519 0x8008	0000
+909	ev	0xb519 0x803e	00
+3213	ev	0x5530 0x8001	01080100030300000000ffffffff00
+3218	ev	0x1531 0x8002	05000000000500
+10659	ev	0xb512 0x800a	393effffff
+11655	ev	0xb512 0x800a	3947ffffff
+12656	ev	0xb512 0x800a	3950ffffff
+12976	ev	0xb512 0x800a	3953ffffff
+13658	ev	0xb512 0x800a	3959ffffff
+14657	ev	0xb512 0x800a	3962ffffff
+15667	ev	0xb512 0x800a	3963ffffff
+62272	ev	0x3530 0x8001	66fcf3fbf3f3aa
+62470	ev	0x3530 0x8001	eefef0f8f3f3aa
+62511	ev	0x3530 0x8001	fcf1f0f8f1f0aa
+62671	ev	0xb512 0x800a	3962ffffff
+63670	ev	0xb512 0x800a	3959ffffff
+63751	ev	0x3530 0x8001	8ff2f0e0f1f0aa
+64351	ev	0xb512 0x800a	3952ffffff
+64670	ev	0xb512 0x800a	3950ffffff
+65668	ev	0xb512 0x800a	3946ffffff
+66671	ev	0xb512 0x800a	393dffffff
+67671	ev	0xb512 0x800a	393cffffff
+72414	ev	0x5530 0x8001	01080101030300000000ffffffff00
+79814	ev	0x5530 0x8001	01080100030300000000ffffffff00
+80352	ev	0x3530 0x8001	1bf3f0ecf1f0aa
+82672	ev	0xb512 0x800a	3941ffffff
+83670	ev	0xb512 0x800a	394affffff
+84606	ev	0xb512 0x800a	3953ffffff
+85672	ev	0xb512 0x800a	395cffffff
+86670	ev	0xb512 0x800a	3963ffffff
+97974	ev	0x3530 0x8001	63f8f3fbf3f3aa
+98173	ev	0x3530 0x8001	ebfaf0f8f3f3aa
+98254	ev	0x3530 0x8001	b5fcf0f8f1f0aa
+98671	ev	0xb512 0x800a	395fffffff
+99454	ev	0x3530 0x8001	4afdf0e0f1f0aa
+99667	ev	0xb512 0x800a	3956ffffff
+99733	ev	0x3530 0x8001	52fef0ecf1f0aa
+100050	ev	0xb512 0x800a	3952ffffff
+100666	ev	0xb512 0x800a	394dffffff
+101671	ev	0xb512 0x800a	3943ffffff
+102667	ev	0xb512 0x800a	393cffffff
+105115	ev	0x5530 0x8001	01080000030300000000ffffffff00
+107653	ev	0x3530 0x8001	4cf0f0edf1f0aa
+112536	ev	0x3530 0x8001	60f1f1edf1f0aa

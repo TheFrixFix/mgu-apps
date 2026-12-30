@@ -1,0 +1,40 @@
+# easy exit's decision log (service 0.4.9, a Fixed position SLV 32885 SHV 32885; visit 12's log read): switched off straight from D, the car's own P coming 0.3 s after the switch-off; switched on and off again 26 s later
+# converted to the helper's event lines (workspace bench/log-fixture.js --thin-gears): the log keeps only changes, so the car's repeats are not here (a test adds the gear's); payloads hold only the bytes the core decodes; a run of forward gears keeps its first line; columns 1-4 (ms from the cut's start, kind, signal, raw hex); the lines at 0 are each signal's last value before the cut
+# at the start: driving in D, rolling, the driver buckled, the doors shut, the seat Idle
+# from the service's log, ms on this clock: "switched off, not standing: no exit" 22788; "switched off while standing: exit" 48460 from SLV 33085 SHV 32732, done 54782 at SLV 32886 SHV 32880
+# timeline: standing 21952; N 22246; switched off 22787 (ending, residing 23029), P 23092; unbuckled 23999; the door open 38393, standby 38441, residing 39386, the door shut 41840; switched on 45973 (ready, driving 46714) and off 48457 (ending, residing 48701); the exit's own positions 49567-53570; the door open 56062, standby 56097
+# columns: ms from the start of the cut, kind, signal, raw hex
+0	ev	0x1531 0x8002	0a000000000a00
+0	ev	0x1536 0x8004	06
+0	ev	0xb519 0x8008	0021
+0	ev	0x3530 0x8001	26fbf1e0f0f0aa
+0	ev	0xb519 0x803e	00
+0	ev	0x5530 0x8001	01080000030300000000ffffffff00
+0	ev	0xb51b 0x801c	0000fffefffefffe
+0	ev	0xb538 0x8016	000000000000
+0	ev	0xb512 0x8017	000000000000000000000101010101
+0	ev	0xb512 0x800a	393bffffff
+0	ev	0xb512 0x8007	3a27ffffff
+0	ev	0xb512 0x8015	000000000000000000000101010101
+0	ev	0x100b 0x8004	00
+21952	ev	0xb519 0x8008	001d
+22246	ev	0x1536 0x8004	01
+22787	ev	0x1531 0x8002	0c000000000c00
+23029	ev	0x1531 0x8002	05000000000500
+23092	ev	0x1536 0x8004	03
+23999	ev	0x3530 0x8001	83fcf0e0f0f0aa
+38393	ev	0x5530 0x8001	01080100030300000000ffffffff00
+38441	ev	0x1531 0x8002	03000000000300
+39386	ev	0x1531 0x8002	05000000000500
+41840	ev	0x5530 0x8001	01080000030300000000ffffffff00
+45973	ev	0x1531 0x8002	08000000000800
+46714	ev	0x1531 0x8002	0a000000000a00
+48457	ev	0x1531 0x8002	0c000000000c00
+48701	ev	0x1531 0x8002	05000000000500
+49567	ev	0xb512 0x800a	3936ffffff
+50568	ev	0xb512 0x800a	392dffffff
+51568	ev	0xb512 0x800a	3924ffffff
+52564	ev	0xb512 0x800a	391bffffff
+53570	ev	0xb512 0x800a	3914ffffff
+56062	ev	0x5530 0x8001	01080100030300000000ffffffff00
+56097	ev	0x1531 0x8002	03000000000300
