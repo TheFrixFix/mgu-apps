@@ -11,8 +11,8 @@
  * the row's fixed help (HELP, joined by paneText).
  *
  * Parts: masterView, rollerView (checkbox: { available, checked, status,
- * short, live }), accelView (a list of choices: { available, selected }),
- * doubleStepsView (checkbox: { available, checked }), pressMutesView (a
+ * short, live }), stepsView (the nine step modes: { available, selected }),
+ * stepsEntryView (the wheel page's "Roller steps" row), pressMutesView (a
  * checkbox with a status, as rollerView);
  * easyExitView and passengerEasyExitView (each seat's "Easy exit", via
  * seatExitView and exitLive), rearBlockView and returnIfMovedView (each
@@ -38,9 +38,19 @@ const HELP = {
     },
     roller: 'Remaps the roller on the right side of the steering wheel to change the volume instead of scrolling lists.\n' +
         'Needs a head-unit restart: hold the volume knob for 30 s after enabling.',
-    accel: '• Off: the same step for every click.\n• Low, Medium: fast turns take bigger steps.',
-    double: '• On: two volume steps per click, about a short press of the volume buttons. Fast turns speed up less.\n' +
-        '• Off: one step per click.',
+    stepsEntry: 'How a roller click becomes volume steps: pick one of nine ways on the next page, each with its own help.',
+    /* The nine step modes' help, in STEPS order. */
+    stepModes: [
+        'One volume step per click at any speed, like the volume knob.',
+        'One step per click; a fast turn takes 2 per click, at most 2 up or 3 down at once.',
+        'One step per click; a fast turn takes 2 per click, at most 3 up or 4 down at once.',
+        'Two volume steps per click at any speed, about a short press of the volume buttons.',
+        'Two steps per click; a fast turn takes 3 per click, at most 3 up or 4 down at once.',
+        'A click after a pause of 250 ms or a change of direction is 1 step, like a tap on the volume buttons; the others 2 each, like holding them.',
+        'A click after a pause of 400 ms or a change of direction is 1 step, like a tap on the volume buttons; the others 2 each, like holding them.',
+        'A click after a pause of 600 ms or a change of direction is 1 step, like a tap on the volume buttons; the others 2 each, like holding them.',
+        'Clicks give 1, 2, 1, 2 … steps: 3 for 2 clicks. A turn starts with 1 after a pause of 0.3 s or a change of direction.'
+    ],
     press: 'Remap a press of the roller to mute/unmute audio. Same as pressing the volume knob. Roller will no longer select in the instrument cluster\'s lists.'
 };
 
@@ -129,34 +139,39 @@ function rollerView(state) {
         live: ticked && own(ROLLER_LIVE, r.status) ? ROLLER_LIVE[r.status] : null };
 }
 
-/* The roller's volume acceleration, in its list's item order (service
- * 0.1.2: Medium is the curve picked on the car at visit 5, Low a gentler one;
- * no High). */
-const ACCEL_LEVELS = ['off', 'low', 'medium'];
-const ACCEL_DEFAULT = 2;
+/* The roller's step modes, in the Roller steps page's row order. */
+const STEPS = ['1', '1-low', '1-medium', '2', '2-accel', 'button-250', 'button-400', 'button-600', '1.5'];
+const STEPS_DEFAULT = 1;
+/* A mode's short form after "Roller steps ·" in the wheel page's row. */
+const STEP_SHORT = ['1 step', '1 step, Low', '1 step, Medium', '2 steps', '2 steps, accel.',
+    'Button 250 ms', 'Button 400 ms', 'Button 600 ms', '1.5 steps'];
 
-/* The acceleration's choices: usable whenever the roller checkbox is (its
- * choice is kept while the roller is off). A backend without the field is
- * an older one, and so is a level this app doesn't offer (an older service's
- * "high"): greyed. -> { available, selected (item index) } */
-function accelView(state) {
+/* The steps' choices: usable whenever the roller checkbox is and the mode is
+ * known (its choice is kept while the roller is off). A backend without the
+ * field is an older one, and so is a mode this app doesn't offer: greyed,
+ * showing the default. -> { available, selected (row index) } */
+function stepsView(state) {
     const r = state && state.rollerRemap;
-    const i = r ? ACCEL_LEVELS.indexOf(r.acceleration) : -1;
+    const i = r ? STEPS.indexOf(r.steps) : -1;
     if (i < 0) {
-        return { available: false, selected: ACCEL_DEFAULT };
+        return { available: false, selected: STEPS_DEFAULT };
     }
     return { available: rollerView(state).available, selected: i };
 }
 
-/* "Double volume steps" (two steps per roller click): usable whenever the
- * roller checkbox is, its choice kept while the roller is off; greyed and
- * unticked with a backend without the field (older). -> { available, checked } */
-function doubleStepsView(state) {
+/* The wheel page's "Roller steps" row: its short pick after a "·", or the
+ * label alone without a known steps; usable with the steps choices. */
+function stepsEntryView(state) {
     const r = state && state.rollerRemap;
-    if (!r || typeof r.doubleSteps !== 'boolean') {
-        return { available: false, checked: false };
+    const i = r ? STEPS.indexOf(r.steps) : -1;
+    let pane = null;
+    if (!r || typeof r.enabled !== 'boolean') {
+        pane = badLive(NO_SERVICE_LIVE);
+    } else if (!masterOf(state).enabled || r.status === 'master-off') {
+        pane = live(MASTER_OFF_LIVE);
     }
-    return { available: rollerView(state).available, checked: r.doubleSteps };
+    const short = i >= 0 ? STEP_SHORT[i] : '';
+    return { available: stepsView(state).available, short, status: short, live: pane };
 }
 
 const PRESS_NO_HOOK_LIVE = badLive('Update "Automations: roller hook" in the Store, then restart the head unit.');
@@ -365,4 +380,4 @@ function exitPositionView(state, saveError, seat) {
     };
 }
 
-module.exports = { HELP, LONG_LABELS, paneText, withStatus, returnIfMovedView, rearBlockView, exitPositionView, EXIT_MODES, MOVE_BACKS, NO_EXIT_POSITION, easyExitView, passengerEasyExitView, EASY_EXIT_TEXT, NEEDS_NEWER_SERVICE, rollerView, masterView, accelView, doubleStepsView, pressMutesView, ACCEL_LEVELS, STATUS_TEXT, NO_SERVICE, MASTER_OFF_STILL_LOADED, MASTER_ON_NOT_LOADED };
+module.exports = { HELP, LONG_LABELS, paneText, withStatus, returnIfMovedView, rearBlockView, exitPositionView, EXIT_MODES, MOVE_BACKS, NO_EXIT_POSITION, easyExitView, passengerEasyExitView, EASY_EXIT_TEXT, NEEDS_NEWER_SERVICE, rollerView, masterView, stepsView, stepsEntryView, pressMutesView, STEPS, STEPS_DEFAULT, STEP_SHORT, STATUS_TEXT, NO_SERVICE, MASTER_OFF_STILL_LOADED, MASTER_ON_NOT_LOADED };

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// roller-remap: a plausibility guard on the roller's turns, before acceleration (pure, no I/O; unit-tested by
+// roller-remap: a plausibility guard on the roller's turns, before the step mode (pure, no I/O; unit-tested by
 // test/guard_test.cpp).
 //
 // TurnGuard::check passes a turn notification's clicks on, or fewer:

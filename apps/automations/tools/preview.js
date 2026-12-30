@@ -61,8 +61,12 @@ const PKG = path.join(HERE, 'package');
 const DEFAULT_PORT = 8740;
 const FONT_FILES = ['BMWTARG.ttf', 'BMWTALG.ttf'];
 
+/* Rows that open a page but name a text pane instead of the page (they are pressed like the other entry rows). */
+const PAGE_ROWS = ['autoRollerStepsEntry'];
+
 /* whether a row opens a page: in the half-width source, which has every row, its Preview names a page */
 function opensPage(name) {
+    if (PAGE_ROWS.indexOf(name) >= 0) return true;
     const pages = layouts.read('half').ui.containers;
     return Object.keys(pages).some((id) => Object.keys(pages[id].components).some((cid) => {
         const c = pages[id].components[cid];

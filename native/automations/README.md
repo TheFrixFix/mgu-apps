@@ -6,7 +6,7 @@ The three small C++ programs the Automations service needs to talk to the car:
 | Program | What it does | Installed by the Store as |
 |---|---|---|
 | `libroller-remap-hook.so` | loaded into the iDrive's own UI process; passes each steering-wheel roller turn, and with the mute on each press, to the volume helper | **Automations: roller hook** (`automations-roller-hook`), optional; needs a head-unit restart |
-| `roller-remap-helper` | turns each roller turn into a volume step, like the center-console knob, with the chosen acceleration, and a short press into a mute or unmute | part of the Automations service |
+| `roller-remap-helper` | turns each roller turn into volume steps, like the center-console knob, with the chosen step mode, and a short press into a mute or unmute | part of the Automations service |
 | `easy-exit-helper` | carries easy exit's messages to and from the car's seat and vehicle services | part of the Automations service |
 
 The Store builds no native code, so the three binaries are committed ready-built (`prebuilt/`, and `tools/automations/prebuilt/` for the two helpers).

@@ -3,8 +3,8 @@
   "components": [
     { "id": "luca_automations", "kind": "app", "path": "apps/automations", "build": "unit",
       "title": "Automations",
-      "description": "Native iDrive menus for my own automations: a master switch, the steering-wheel roller as the volume knob with volume acceleration (Off, Low, Medium), and easy exit (the driver's seat moves back when the car is switched off and returns when the driver is back; optionally the front passenger's seat too, by the passenger's belt).",
-      "requires": { "automations": "0.4.7" }, "uninstallable": true, "mguHmi": ["ID7"] },
+      "description": "Native iDrive menus for my own automations: a master switch, the steering-wheel roller as the volume knob with a choice of roller steps (1, 2, Button-like or 1.5 steps, with or without acceleration), and easy exit (the driver's seat moves back when the car is switched off and returns when the driver is back; optionally the front passenger's seat too, by the passenger's belt).",
+      "requires": { "automations": "0.5.0" }, "uninstallable": true, "mguHmi": ["ID7"] },
     { "id": "automations", "kind": "tool", "path": "tools/automations" }
   ],
   "tools": [

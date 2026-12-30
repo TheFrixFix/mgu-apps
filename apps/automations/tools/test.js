@@ -38,11 +38,36 @@ const HELP = {
         '• Off: the seat doesn\'t return if it was moved while in exit position.',
     roller: 'Remaps the roller on the right side of the steering wheel to change the volume instead of scrolling lists.\n' +
         'Needs a head-unit restart: hold the volume knob for 30 s after enabling.',
-    accel: '• Off: the same step for every click.\n• Low, Medium: fast turns take bigger steps.',
-    double: '• On: two volume steps per click, about a short press of the volume buttons. Fast turns speed up less.\n' +
-        '• Off: one step per click.',
+    stepsEntry: 'How a roller click becomes volume steps: pick one of nine ways on the next page, each with its own help.',
+    stepModes: [
+        'One volume step per click at any speed, like the volume knob.',
+        'One step per click; a fast turn takes 2 per click, at most 2 up or 3 down at once.',
+        'One step per click; a fast turn takes 2 per click, at most 3 up or 4 down at once.',
+        'Two volume steps per click at any speed, about a short press of the volume buttons.',
+        'Two steps per click; a fast turn takes 3 per click, at most 3 up or 4 down at once.',
+        'A click after a pause of 250 ms or a change of direction is 1 step, like a tap on the volume buttons; the others 2 each, like holding them.',
+        'A click after a pause of 400 ms or a change of direction is 1 step, like a tap on the volume buttons; the others 2 each, like holding them.',
+        'A click after a pause of 600 ms or a change of direction is 1 step, like a tap on the volume buttons; the others 2 each, like holding them.',
+        'Clicks give 1, 2, 1, 2 … steps: 3 for 2 clicks. A turn starts with 1 after a pause of 0.3 s or a change of direction.'
+    ],
     press: 'Remap a press of the roller to mute/unmute audio. Same as pressing the volume knob. Roller will no longer select in the instrument cluster\'s lists.'
 };
+/* The roller steps rows: [row, mode sent in steps, label shown] in item order. */
+const STEP_ROWS = [
+    [0, '1', '1 step'],
+    [1, '1-low', '1 step, Low acceleration'],
+    [2, '1-medium', '1 step, Medium acceleration'],
+    [3, '2', '2 steps'],
+    [4, '2-accel', '2 steps, with acceleration'],
+    [5, 'button-250', 'Button-like, 250 ms'],
+    [6, 'button-400', 'Button-like, 400 ms'],
+    [7, 'button-600', 'Button-like, 600 ms'],
+    [8, '1.5', '1.5 steps']
+];
+/* The short form after "Roller steps ·" in the wheel page's entry row, in STEP_ROWS order. */
+const STEP_SHORT = ['1 step', '1 step, Low', '1 step, Medium', '2 steps', '2 steps, accel.',
+    'Button 250 ms', 'Button 400 ms', 'Button 600 ms', '1.5 steps'];
+
 /* The live texts above the help, "! " where they are bad. */
 const NO_SERVICE_PANE = '! The Automations service isn\'t running. Install it from the Store, then restart.';
 const MASTER_OFF_PANE = 'Automations are off.';
@@ -125,7 +150,8 @@ function staticChecks() {
         .map((id) => `${id} ${UI.containers[k].components[id].type}`)));
     assert.deepStrictEqual(ids.slice().sort(), all.slice().sort(), 'xml and uiDescription agree');
     assert.deepStrictEqual(Object.keys(UI.containers).map((k) => UI.containers[k].name), ['ST_OnlineApps_Automations',
-        'ST_OnlineApps_AutomationsDriver', 'ST_OnlineApps_AutomationsPassenger', 'ST_OnlineApps_AutomationsWheel'], 'four pages, no Easy exit page');
+        'ST_OnlineApps_AutomationsDriver', 'ST_OnlineApps_AutomationsPassenger', 'ST_OnlineApps_AutomationsWheel',
+        'ST_OnlineApps_AutomationsRollerSteps'], 'five pages, no Easy exit page');
     const rowsOf = (name) => {
         const p = pageOf(name);
         return Object.keys(p.desc.components).filter((id) => p.desc.components[id].type !== 'preview').map((id) => rowLine(p.desc, id));
@@ -161,23 +187,28 @@ function staticChecks() {
         'title SID_AUTO_WHEEL_TITLE',
         'autoHeadRoller LT_Label_Header_1Row 1/0 Roller remap',
         `autoRoller LT_CheckBox_1Row 1/3 ${HALF ? 'Roller for volume' : 'Roller controls volume'} unticked`,
-        `autoRollerAccel ${ddWidget} 1/3 Volume acceleration: Off/Low/Medium`,
-        'autoRollerDouble LT_CheckBox_1Row 1/3 Double volume steps unticked',
+        'autoRollerStepsEntry LT_Button_1Row 1/3 Roller steps',
         'autoRollerPress LT_CheckBox_1Row 1/3 Roller press mutes unticked'
-    ], 'the Steering wheel page: the Roller remap header, the roller, its acceleration (items in ACCEL_LEVELS order, no High), its double steps and its press');
+    ], 'the Steering wheel page: the Roller remap header, the roller, the Roller steps entry row and the press');
+    assert.deepStrictEqual(rowsOf('ST_OnlineApps_AutomationsRollerSteps'), ['title SID_AUTO_ROLLER_STEPS_TITLE'].concat(
+        STEP_ROWS.map(([row, , label]) => `autoRollerStep${row} LT_CheckBox_1Row 1/3 ${label} ${row === 1 ? 'ticked' : 'unticked'}`)),
+        'the Roller steps page: nine checkbox rows in STEPS order, 1-low ticked at the start');
     const stateWidget = HALF ? 'LT_State_Regular_ContentHidden' : 'LT_State_Wide';
     assert(new RegExp(`<container id="1" type="state" widget="${stateWidget}">`).test(XML), `the main page is ${stateWidget}`);
-    ['ST_OnlineApps_AutomationsDriver', 'ST_OnlineApps_AutomationsPassenger', 'ST_OnlineApps_AutomationsWheel'].forEach((name) => {
+    [['ST_OnlineApps_AutomationsDriver', 1], ['ST_OnlineApps_AutomationsPassenger', 1], ['ST_OnlineApps_AutomationsWheel', 1],
+        ['ST_OnlineApps_AutomationsRollerSteps', 4]].forEach(([name, parent]) => {
         const p = pageOf(name);
-        assert.strictEqual(p.desc.properties.ParentState.value, 1, `${name}: a child of the main page`);
-        assert(new RegExp(`<container id="${p.id}" type="state" widget="${stateWidget}">\\s*<property id="9" value="1"\\/>`).test(XML), `${name}: ${stateWidget}, its parent in the layout too`);
+        assert.strictEqual(p.desc.properties.ParentState.value, parent, `${name}: a child of page ${parent}`);
+        assert(new RegExp(`<container id="${p.id}" type="state" widget="${stateWidget}">\\s*<property id="9" value="${parent}"\\/>`).test(XML),
+            `${name}: ${stateWidget}, its parent in the layout too`);
     });
     paneChecks();
     Object.keys(UI.containers).forEach((k) => Object.keys(UI.containers[k].components).forEach((id) => {
         const c = UI.containers[k].components[id];
         if (c.type === 'checkBox' || c.type === CHOICES) assert.strictEqual(c.properties.Enabled.value, 0, `${c.name}: greyed until a state`);
         /* a value list's item: the text in the open list first (the HMI adds the item with it), then the same text
-         * as the closed row's value, which stays empty without it; the HMI takes five items at most */
+         * as the closed row's value, which stays empty without it; the HMI creates a list with more than five
+         * items with no rows at all, so it takes five items at most (confirmed in the emulator) */
         if (c.type === 'valueList') {
             assert(c.rows.length >= 2 && c.rows.length <= 5, `${c.name}: ${c.rows.length} items`);
             c.rows.forEach((r) => {
@@ -188,15 +219,21 @@ function staticChecks() {
             c.rows.forEach((r) => assert.deepStrictEqual(Object.keys(r), ['ItemText'], `${c.name}: a drop-down's item has one text`));
         }
     }));
-    const dd = pageOf('ST_OnlineApps_AutomationsWheel').desc.components['73'];
-    assert.strictEqual(dd.cells.SelectedItem.value, 2, 'Medium shown (the backend\'s default)');
+    const stepsPage = pageOf('ST_OnlineApps_AutomationsRollerSteps').desc.components;
+    STEP_ROWS.forEach(([row, , label]) => {
+        const c = stepsPage[String(82 + row)];
+        assert.strictEqual(c.name, `autoRollerStep${row}`, `step row ${row}`);
+        assert.strictEqual(c.rows[0].Text.value, label, `step row ${row} label`);
+        assert.strictEqual(c.rows[0].eParam_RowSelected.value, row === 1, `step row ${row}: 1-low ticked at the start`);
+    });
     ['en_GB', 'en_US', 'de_DE'].forEach((l) => {
         const t = JSON.parse(fs.readFileSync(path.join(PKG, `rhmiData/variantGroups/Common/texts/${l}.json`), 'utf8'));
-        ['SID_AUTO_TITLE', 'SID_AUTO_DRIVER_TITLE', 'SID_AUTO_PASSENGER_TITLE', 'SID_AUTO_WHEEL_TITLE'].forEach((s) => assert(t[s], `${l}: ${s}`));
+        ['SID_AUTO_TITLE', 'SID_AUTO_DRIVER_TITLE', 'SID_AUTO_PASSENGER_TITLE', 'SID_AUTO_WHEEL_TITLE',
+            'SID_AUTO_ROLLER_STEPS_TITLE'].forEach((s) => assert(t[s], `${l}: ${s}`));
     });
     const en = JSON.parse(fs.readFileSync(path.join(PKG, 'rhmiData/variantGroups/Common/texts/en_GB.json'), 'utf8'));
-    assert.deepStrictEqual([en.SID_AUTO_DRIVER_TITLE, en.SID_AUTO_PASSENGER_TITLE, en.SID_AUTO_WHEEL_TITLE],
-        ['Driver seat', 'Passenger seat', 'Steering wheel'], 'each page titled as its entry row');
+    assert.deepStrictEqual([en.SID_AUTO_DRIVER_TITLE, en.SID_AUTO_PASSENGER_TITLE, en.SID_AUTO_WHEEL_TITLE, en.SID_AUTO_ROLLER_STEPS_TITLE],
+        ['Driver seat', 'Passenger seat', 'Steering wheel', 'Roller steps'], 'each page titled as its entry row');
     const ep = APPDESC.application.entryPoints[0];
     const texts = JSON.parse(fs.readFileSync(path.join(PKG, 'rhmiData/variantGroups/Common/texts/en_GB.json'), 'utf8'));
     assert.strictEqual(texts[ep.textId], 'Automations', 'app list name');
@@ -207,8 +244,9 @@ function staticChecks() {
     manifestChecks(pkg);
     ok(`UI description (${HALF ? 'half width: short labels, value lists' : 'full width: long labels, drop-downs'}): ` +
         'the main page (Automations on, its hidden restart line, Driver seat, Passenger seat, Steering wheel); ' +
-        'the two seat pages (Easy exit header and every row of that seat, each its own) and the Steering wheel page (Roller remap header), ' +
-        'each a child of the main page; entry point "Automations" with icon');
+        'the two seat pages (Easy exit header and every row of that seat, each its own); the Steering wheel page (Roller remap header) ' +
+        'and its child, the Roller steps page (nine checkbox rows in STEPS order); every value list at most five items; ' +
+        'entry point "Automations" with icon');
 }
 
 /* Half width: each focusable row names its own one-text preview (property 4, "<row>Pane") in its page's pane, but
@@ -229,7 +267,7 @@ function paneChecks() {
         ok('full width: no pane, no preview, no row names one');
         return;
     }
-    assert.strictEqual(groups.length, 4, 'a pane on each of the four pages');
+    assert.strictEqual(groups.length, 5, 'a pane on each of the five pages');
     let rows = 0;
     let entries = 0;
     let lists = 0;
@@ -272,7 +310,7 @@ function paneChecks() {
         assert.deepStrictEqual(named.sort(), paneIds.slice().sort(), `${UI.containers[k].name}: one preview per focusable row, all in its pane`);
     });
     assert.strictEqual(entries, 3, 'the three entry rows');
-    assert.strictEqual(lists, 5, 'the five value lists');
+    assert.strictEqual(lists, 4, 'the four value lists');
     ok(`half width: each page is LT_State_Regular_ContentHidden with a pane; each of ${rows} focusable rows, value lists too, names its own ` +
         'one-text preview (property 4), and each entry row the page it opens (a child of the main page) and no preview of its own; ' +
         'the headers and hidden lines name none');
@@ -464,8 +502,14 @@ async function main() {
     sdkNameCheck(sdk);
     require(path.join(HERE, MANIFEST.modules[0]));
     const roller = sdk.byName.autoRoller;
+    const stepsEntry = sdk.byName.autoRollerStepsEntry;
+    const stepRows = STEP_ROWS.map(([i]) => sdk.byName[`autoRollerStep${i}`]);
     const paneText = (name) => sdk.byName[`${name}Pane`].description();
     const row = (label, s) => (s ? `${label} · ${s}` : label);
+    /* the entry row's text, and the step rows' ticks: exactly one row, or a given index */
+    const entrySays = (short) => stepsEntry.text() === row('Roller steps', short);
+    const onlyTicked = (i) => assert.deepStrictEqual(stepRows.map((r) => r.checked()), STEP_ROWS.map(([row]) => row === i),
+        `only step row ${i} ticked`);
     /* A status row after its "·": the long status at full width; at half width the short word, and its pane's live text
      * (the help follows it, the roller's and the master's fixed, the seat's "Easy exit" none). */
     const rollerSays = (long, short, live) => (HALF ? roller.text() === row('Roller for volume', short) &&
@@ -499,8 +543,14 @@ async function main() {
     await until('status in the row', () => rollerSays('Automations service not running', 'No service', NO_SERVICE_PANE));
     assert.strictEqual(roller.enabled, false);
     assert.strictEqual(roller.checked(), false);
-    const accel = sdk.byName.autoRollerAccel;
-    assert.strictEqual(accel.enabled, false, 'drop-down greyed without a backend');
+    assert.strictEqual(stepsEntry.enabled, false, 'Roller steps row greyed without a backend');
+    assert.strictEqual(stepsEntry.text(), 'Roller steps', 'no known steps: the label alone');
+    stepRows.forEach((r, i) => {
+        assert.strictEqual(r.enabled, false, `step row ${i} greyed without a backend`);
+        assert.strictEqual(r.checked(), i === 1, `step row ${i}: only 1-low ticked as the default`);
+    });
+    if (HALF) assert.strictEqual(paneText('autoRollerStepsEntry'), pane(NO_SERVICE_PANE, HELP.stepsEntry),
+        'the Roller steps row\'s pane: the service live text above its help');
     roller.press();
     assert.strictEqual(roller.checked(), true, 'the HMI ticks it itself');
     await until('a press while greyed is written back', () => !roller.checked());
@@ -517,15 +567,16 @@ async function main() {
         : 'no backend: "Automations on" greyed with "Automations service not running" under it; both seat pages\' rows greyed, ' +
         'each "Easy exit · Automations service not running"');
     if (HALF) {
-        const fixed = [['autoRollerAccel', HELP.accel], ['autoEeMode', HELP.mode], ['autoEeMoveBack', HELP.moveBack],
+        const fixed = [['autoEeMode', HELP.mode], ['autoEeMoveBack', HELP.moveBack],
             ['autoEePassengerMode', HELP.mode], ['autoEePassengerBack', HELP.moveBack],
-            ['autoRollerDouble', HELP.double], ['autoRollerPress', HELP.press], ['autoEeAllAxes', HELP.allAxes], ['autoEeRearBlock', HELP.rearBlock], ['autoEeReturnIfMoved', HELP.retDriver],
+            ['autoRollerPress', HELP.press], ['autoEeAllAxes', HELP.allAxes], ['autoEeRearBlock', HELP.rearBlock], ['autoEeReturnIfMoved', HELP.retDriver],
             ['autoEePassengerAllAxes', HELP.allAxes], ['autoEePassengerRearBlock', HELP.rearBlock], ['autoEePassengerReturnIfMoved', HELP.retPassenger], ['autoEeSave', HELP.save],
             ['autoEePassengerSave', HELP.save]];
         fixed.forEach(([n, help]) => assert.strictEqual(paneText(n), help, `${n}'s pane`));
+        STEP_ROWS.forEach(([i]) => assert.strictEqual(paneText(`autoRollerStep${i}`), HELP.stepModes[i], `step row ${i}'s pane help`));
         Object.keys(ENTRY_PAGES).forEach((n) => assert(!sdk.byName[`${n}Pane`], `${n}: no text pane (it shows its page)`));
-        ok('half width: the checkboxes, value lists and save buttons show their help in their pane, the entry rows have none; ' +
-            'the passenger\'s "Return even if moved" its own');
+        ok('half width: the checkboxes, value lists and save buttons show their help in their pane, the Roller steps row and its ' +
+            'nine rows their own help, the main page\'s entry rows have none; the passenger\'s "Return even if moved" its own');
     }
 
     // 2. backend appears (the next retry connects) with enabled=true active
@@ -596,57 +647,67 @@ async function main() {
     assert(sdk.logs.some((l) => /not JSON/.test(l)));
     ok('a line that is not JSON is logged and ignored; showing the page sends get');
 
-    // 7b. volume acceleration drop-down
-    assert.strictEqual(accel.enabled, false, 'a backend without acceleration (older) leaves the drop-down greyed');
-    be2.push({ enabled: true, status: 'active', acceleration: 'medium', accelerationApplied: 'medium' });
-    await until('drop-down enabled, Medium', () => accel.enabled && accel.shown() === 'Volume acceleration: Medium');
-    ok('state with acceleration medium: drop-down enabled, shows "Volume acceleration: Medium"');
-    /* an action about no item (a value list opened or closed), just before the pick */
-    accel.emit('action', { row: 0xffffffff });
-    accel.emit('action', {});
-    accel.emit('action');
-    accel.pick(1);
-    await until('acceleration set', () => be2.received.some((l) => /"acceleration"/.test(l)));
-    const asets = be2.received.filter((l) => /"acceleration"/.test(l));
-    assert.strictEqual(asets.length, 1, 'an action without an item sends nothing, and the pick right after it counts');
-    const aset = JSON.parse(asets[0]);
-    assert.deepStrictEqual([aset.cmd, aset.feature, aset.acceleration, aset.enabled, typeof aset.id], ['set', 'rollerRemap', 'low', undefined, 'number']);
-    await until('Low from the state', () => be2.state.rollerRemap.acceleration === 'low' && accel.cells.SelectedItem === 1);
-    ok(`picking Low sends ${JSON.stringify(aset)}, also right after an action without an item; the pushed state keeps Low`);
-    be2.push({ acceleration: 'medium' });
-    await until('Medium written', () => accel.shown() === 'Volume acceleration: Medium');
-    ok('a pushed level (changed elsewhere) is written to the drop-down');
+    // 7b. Roller steps: the wheel page's entry row and the page of nine checkbox rows
+    assert.deepStrictEqual(stepRows.map((r) => r.text()), STEP_ROWS.map((r) => r[2]), 'the nine labels in order');
+    assert.strictEqual(stepsEntry.enabled, false, 'a backend without steps (older) greys the Roller steps row');
+    assert.strictEqual(stepsEntry.text(), 'Roller steps', 'no known steps: the label alone');
+    stepRows.forEach((r) => assert.strictEqual(r.enabled, false, 'a backend without steps leaves the step rows greyed'));
+    onlyTicked(1);
+    if (HALF) {
+        assert.strictEqual(paneText('autoRollerStepsEntry'), HELP.stepsEntry, 'no known steps: its pane only its help');
+        STEP_ROWS.forEach(([i]) => assert.strictEqual(paneText(`autoRollerStep${i}`), HELP.stepModes[i], `step row ${i}'s help`));
+    }
+    ok('Roller steps: the nine labels in order; a backend without steps greys the entry row and the nine rows, with 1-low ticked; each pane shows its help');
+    be2.push({ enabled: true, status: 'active', steps: '1-medium', stepsApplied: '1-medium' });
+    await until('steps enabled, 1 step, Medium acceleration', () => stepsEntry.enabled && entrySays('1 step, Medium') && stepRows[2].enabled);
+    onlyTicked(2);
+    ok('state with steps 1-medium: the entry row reads "Roller steps · 1 step, Medium", the rows are usable and only 1-medium is ticked');
+    /* pressing the ticked row sends nothing and keeps it ticked */
+    await pastDedupe();
+    const nTicked = be2.received.filter((l) => /"steps"/.test(l)).length;
+    stepRows[2].press();
+    await until('ticked row stays ticked', () => stepRows[2].checked());
+    await wait(60);
+    assert.strictEqual(be2.received.filter((l) => /"steps"/.test(l)).length, nTicked, 'pressing the ticked row sends nothing');
+    ok('pressing the ticked row sends nothing and it stays ticked');
+    for (const [row, mode, label] of STEP_ROWS) {
+        await pastDedupe();
+        const before = be2.received.filter((l) => /"steps"/.test(l)).length;
+        stepRows[row].press();
+        await until(`steps ${mode} sent`, () => be2.received.filter((l) => /"steps"/.test(l)).length === before + 1);
+        const sent = JSON.parse(be2.received.filter((l) => /"steps"/.test(l))[before]);
+        assert.deepStrictEqual([sent.cmd, sent.feature, sent.steps, sent.enabled, typeof sent.id],
+            ['set', 'rollerRemap', mode, undefined, 'number']);
+        await until(`${label} from the state`, () => be2.state.rollerRemap.steps === mode &&
+            entrySays(STEP_SHORT[row]) && stepRows[row].enabled && stepRows[row].checked());
+        onlyTicked(row);
+    }
+    ok('pressing each unticked row sends its matching steps; the pushed state ticks that row, and the entry row shows its short form');
+    be2.push({ steps: '2-accel' });
+    await until('2-accel written', () => entrySays('2 steps, accel.') && stepRows[4].checked());
+    onlyTicked(4);
+    ok('a pushed mode (changed elsewhere) ticks its row and updates the entry row');
     be2.push({ enabled: false, status: 'off' });
     await pastDedupe();
-    accel.pick(0);
-    await until('off sent while roller off', () => be2.received.some((l) => /"acceleration":"off"/.test(l)));
-    await until('Off shown', () => accel.shown() === 'Volume acceleration: Off' && accel.enabled);
-    ok('roller off: the drop-down stays usable (the level is kept for the next start)');
-    be2.push({ enabled: true, status: 'active', acceleration: 'medium' });
-    await until('medium again', () => accel.shown() === 'Volume acceleration: Medium');
-    be2.push({ acceleration: 'high' });
-    await until('greyed on high', () => !accel.enabled);
-    ok('a level the app doesn\'t offer (an older service\'s "high"): the drop-down is greyed');
-    be2.push({ acceleration: 'medium' });
-    await until('medium after high', () => accel.enabled && accel.shown() === 'Volume acceleration: Medium');
-
-    // 7c. double volume steps checkbox
-    const dbl = sdk.byName.autoRollerDouble;
-    const doubleSets = () => be2.received.filter((l) => /"doubleSteps"/.test(l)).map((l) => JSON.parse(l));
-    assert.deepStrictEqual([dbl.enabled, dbl.checked()], [false, false], 'a backend without doubleSteps (older): greyed, unticked');
-    be2.push({ doubleSteps: false });
-    await until('double steps usable', () => dbl.enabled && !dbl.checked());
-    dbl.press();
-    await until('double steps set', () => doubleSets().length === 1);
-    const dset = doubleSets()[0];
-    assert.deepStrictEqual([dset.cmd, dset.feature, dset.doubleSteps, dset.enabled, dset.acceleration], ['set', 'rollerRemap', true, undefined, undefined]);
-    await until('ticked by the state', () => be2.state.rollerRemap.doubleSteps === true && dbl.checked());
-    be2.push({ enabled: false, status: 'off' });
-    await until('roller off', () => !roller.checked());
-    assert.deepStrictEqual([dbl.enabled, dbl.checked()], [true, true], 'usable while the roller is off, its tick kept');
-    be2.push({ enabled: true, status: 'active' });
-    await until('roller on again', () => roller.checked());
-    ok(`"Double volume steps": greyed with an older service; a press sends ${JSON.stringify(dset)}, the state ticks it; kept while the roller is off`);
+    const beforeOff = be2.received.filter((l) => /"steps"/.test(l)).length;
+    stepRows[3].press();
+    await until('2 shown while roller off', () => be2.received.filter((l) => /"steps"/.test(l)).length === beforeOff + 1 &&
+        entrySays('2 steps') && stepRows[3].checked() && stepsEntry.enabled);
+    ok('roller off: the entry row and the step rows stay usable (the mode is kept for the next start)');
+    be2.push({ enabled: true, status: 'active', steps: '1-medium' });
+    await until('1-medium again', () => entrySays('1 step, Medium') && stepRows[2].checked());
+    onlyTicked(2);
+    be2.push({ steps: 'high' });
+    await until('greyed on unknown mode', () => !stepsEntry.enabled && stepsEntry.text() === 'Roller steps' && !stepRows[0].enabled);
+    stepRows.forEach((r) => assert.strictEqual(r.enabled, false, 'unknown mode greys every step row'));
+    onlyTicked(1);
+    ok('a mode the app doesn\'t offer: the entry row and the step rows are greyed, the entry row drops its pick, row 1 is ticked');
+    be2.push({ steps: '1-medium' });
+    await until('1-medium after unknown', () => stepsEntry.enabled && entrySays('1 step, Medium') && stepRows[2].enabled);
+    onlyTicked(2);
+    assert(!sdk.byName.autoRollerDouble && !sdk.byName.autoRollerDoublePane, 'the double volume steps checkbox is gone');
+    assert(!sdk.byName.autoRollerSteps, 'the old steps value list is gone');
+    ok('the double volume steps checkbox and the old steps value list are gone');
 
     // 7d. roller press mutes checkbox
     const press = sdk.byName.autoRollerPress;
@@ -699,18 +760,18 @@ async function main() {
     assert.strictEqual(be2.received.filter((l) => /"feature":"rollerRemap"/.test(l)).length, nSet, 'no set while master off');
     assert.strictEqual(roller.checked(), true, 'the kept tick is written back');
     ok('a press on the greyed roller sends nothing and the kept tick stays');
-    assert.strictEqual(accel.enabled, false, 'drop-down greyed while master is off');
-    const nAccel = be2.received.filter((l) => /"acceleration"/.test(l)).length;
+    assert.strictEqual(stepsEntry.enabled, false, 'Roller steps row greyed while master is off');
+    assert(entrySays('1 step, Medium'), `master off keeps the short mode: ${stepsEntry.text()}`);
+    if (HALF) assert.strictEqual(paneText('autoRollerStepsEntry'), pane(MASTER_OFF_PANE, HELP.stepsEntry),
+        'master off: the entry row\'s pane says automations are off');
+    stepRows.forEach((r) => assert.strictEqual(r.enabled, false, 'step row greyed while master is off'));
+    onlyTicked(2);
+    const nSteps = be2.received.filter((l) => /"steps"/.test(l)).length;
     await pastDedupe();
-    accel.pick(1);
-    await until('Medium written back', () => accel.shown() === 'Volume acceleration: Medium');
-    assert.strictEqual(be2.received.filter((l) => /"acceleration"/.test(l)).length, nAccel, 'no acceleration set while master off');
-    ok('master off: the drop-down is greyed; an item picked anyway sends nothing and the kept level is written back');
-    assert.deepStrictEqual([dbl.enabled, dbl.checked()], [false, true], 'master off: double steps greyed, its tick kept');
-    dbl.press();
-    await until('the tick written back', () => dbl.checked());
-    assert.strictEqual(doubleSets().length, 1, 'no double steps set while master off');
-    ok('master off: "Double volume steps" is greyed and keeps its tick; a press sends nothing');
+    stepRows[0].press();
+    await until('kept mode written back', () => stepRows[2].checked() && !stepRows[0].checked());
+    assert.strictEqual(be2.received.filter((l) => /"steps"/.test(l)).length, nSteps, 'no steps set while master off');
+    ok('master off: the Roller steps row and the nine rows are greyed with the kept mode ticked; a press on a greyed row sends nothing and keeps the tick');
     assert.deepStrictEqual([press.enabled, press.checked()], [false, true], 'master off: the press greyed, its tick kept');
     be2.push({ status: 'master-off' }, { enabled: false, hookLoaded: false, restartNeeded: false });
     await until('fully off', () => masterSays('', null) && !roller.enabled && rollerSays('Automations are off', 'Off', MASTER_OFF_PANE));
@@ -740,10 +801,10 @@ async function main() {
     assert(sdk.logs.some((l) => /master off/.test(l)));
     ok('a feature set while master is off is refused "master off" and logged; the page is unchanged');
 
-    // 10. the entry rows and the pages under the main page
+    // 10. the entry rows and the pages they open
     const gets = () => be2.received.filter((l) => /"cmd":"get"/.test(l)).length;
     const entries = [['autoDriverSeat', 'ST_OnlineApps_AutomationsDriver'], ['autoPassengerSeat', 'ST_OnlineApps_AutomationsPassenger'],
-        ['autoWheel', 'ST_OnlineApps_AutomationsWheel']];
+        ['autoWheel', 'ST_OnlineApps_AutomationsWheel'], ['autoRollerStepsEntry', 'ST_OnlineApps_AutomationsRollerSteps']];
     for (const [button, page] of entries) {
         const opened = sdk.rhmi.openedStates.length;
         sdk.byName[button].press();
@@ -761,7 +822,7 @@ async function main() {
     const ue = sdk.rhmi.openedStates.length;
     sdk.rhmi.emit('userEvent', { eventType: 'ACTION', sourceId: sdk.byName.autoWheel.getId() });
     await until('an entry press as userEvent', () => sdk.rhmi.openedStates.length === ue + 1);
-    ok('"Driver seat", "Passenger seat" and "Steering wheel" each open their page (also as a userEvent); showing a page sends get, ' +
+    ok('"Driver seat", "Passenger seat", "Steering wheel" and "Roller steps" each open their page (also as a userEvent); showing a page sends get, ' +
         'and so does the main page shown again after Back');
 
     // 10b. the Driver seat page: "Easy exit" and its status in the row
@@ -1074,13 +1135,15 @@ async function renderChecks() {
     const render = require('./render.js');
     const texts = JSON.parse(fs.readFileSync(path.join(PKG, 'rhmiData/variantGroups/Common/texts/en_GB.json'), 'utf8'));
     const layout = render.parseLayout(XML);
-    /* each page's components; at half width with one preview per focusable row but the entry rows */
+    /* each page's components; at half width with one preview per focusable row but the main page's entry rows */
     assert.deepStrictEqual(layout.map((p) => [p.id, p.parent, p.components.length]),
-        HALF ? [['1', null, 7], ['2', '1', 17], ['3', '1', 17], ['4', '1', 10]] : [['1', null, 6], ['2', '1', 10], ['3', '1', 10], ['4', '1', 6]]);
+        HALF ? [['1', null, 7], ['2', '1', 17], ['3', '1', 17], ['4', '1', 8], ['5', '4', 19]]
+            : [['1', null, 6], ['2', '1', 10], ['3', '1', 10], ['4', '1', 5], ['5', '4', 10]]);
     const pages = await render.capture(render.EXAMPLE_STATE, UI, APPDESC, (sdk) => render.pageModel(layout, UI, sdk, texts));
     const show = (r) => [r.kind, r.text, r.value, r.checked, r.enabled].filter((v) => v !== undefined).join(' ');
     assert.deepStrictEqual(pages.map((p) => [p.title, p.wide, p.pane]), [['Automations', !HALF, HALF], ['Driver seat', !HALF, HALF],
-        ['Passenger seat', !HALF, HALF], ['Steering wheel', !HALF, HALF]], `four ${HALF ? 'half-width pages with a pane' : 'full-width pages'}, titled`);
+        ['Passenger seat', !HALF, HALF], ['Steering wheel', !HALF, HALF], ['Roller steps', !HALF, HALF]],
+        `five ${HALF ? 'half-width pages with a pane' : 'full-width pages'}, titled`);
     const kind = HALF ? 'valuelist' : 'dropdown';
     const L = (half, full) => (HALF ? half : full);
     assert.deepStrictEqual(pages[0].rows.map(show), [
@@ -1110,23 +1173,26 @@ async function renderChecks() {
     assert.deepStrictEqual(pages[3].rows.map(show), [
         'header Roller remap true',
         `checkbox ${L('Roller for volume · On', 'Roller controls volume')} true true`,
-        `${kind} Volume acceleration Medium true`,
-        'checkbox Double volume steps false true',
+        'button Roller steps · 1 step, Medium true',
         'checkbox Roller press mutes false true'
-    ]);
+    ], 'the wheel: the roller, the Roller steps entry row showing the current pick, and the press');
+    assert.deepStrictEqual(pages[4].rows.map(show), STEP_ROWS.map(([row, , label]) =>
+        `checkbox ${label} ${row === 2 ? 'true' : 'false'} true`), 'the Roller steps page: the nine rows, 1-medium ticked');
     const panes = pages.map((p) => p.rows.filter((r) => r.focusable).map((r) => r.pane));
     if (HALF) {
         assert.deepStrictEqual(panes[1], [LIVE.readyDriver, HELP.mode, pane('Saved: fore-aft and height.', HELP.save), HELP.allAxes,
             HELP.rearBlock, HELP.retDriver], 'the driver page\'s panes, its value list\'s too');
         assert.deepStrictEqual(panes[2].slice(0, 3), [LIVE.untick, HELP.mode, HELP.moveBack],
             'the passenger\'s unticked "Easy exit" and its two value lists');
+        assert.deepStrictEqual(panes[3], [HELP.roller, HELP.stepsEntry, HELP.press], 'the wheel page\'s panes');
+        assert.deepStrictEqual(panes[4], HELP.stepModes, 'the Roller steps page\'s panes: each row\'s own help');
         assert.deepStrictEqual(pages[0].rows.slice(1).map((r) => [r.pane, r.panePage.title, r.panePage.rows]),
             [1, 2, 3].map((i) => [undefined, pages[i].title, pages[i].rows]), 'each entry row\'s pane is the page it opens, as drawn');
         assert(pages.slice(1).every((p) => p.rows.every((r) => !r.panePage)) && !pages[0].rows[0].panePage, 'no other row has one');
-        const entryHtml = render.pageHtml(pages[0], { focus: 'autoDriverSeat' });
-        const ppage = entryHtml.split('<div class="ppage down">')[1];
+        const entryPageHtml = render.pageHtml(pages[0], { focus: 'autoDriverSeat' });
+        const ppage = entryPageHtml.split('<div class="ppage down">')[1];
         const own = render.pageHtml(pages[1], { focus: 'none' }).split('<div class="list down">\n')[1].split('\n</div>')[0];
-        assert(entryHtml.indexOf('class="ptext"') < 0, 'focus on "Driver seat": its page in the pane, no text');
+        assert(entryPageHtml.indexOf('class="ptext"') < 0, 'focus on "Driver seat": its page in the pane, no text');
         assert.strictEqual((own.match(/class="row /g) || []).length, pages[1].rows.length, 'every row of the driver page');
         assert(ppage.indexOf(own) === 0 && ppage.indexOf(' focus') < 0, 'its rows as drawn on the page itself, no row focused');
     } else {
@@ -1138,22 +1204,28 @@ async function renderChecks() {
     if (HALF) {
         assert(html.indexOf('<div class="pane"><div class="ptext"><p>Remaps the roller on the right side of the steering wheel to change the volume instead of scrolling lists.</p>' +
             '<p>Needs a head-unit restart: hold the volume knob for 30 s after enabling.</p></div></div>') > 0, 'the pane shows the focused row\'s text, a paragraph a line');
-        const accelHtml = render.pageHtml(pages[3], { focus: 'autoRollerAccel' });
-        assert(accelHtml.indexOf('<p>• Off: the same step for every click.</p>') > 0 && /class="row valuelist two focus" style="top:208px;height:144px/.test(accelHtml),
-            'focus on a value list: its help in the pane; closed, it holds two lines');
-        const opened = render.openLists(pages[3], ['autoRollerAccel']);
-        assert.deepStrictEqual(opened.rows.slice(2, 6).map((r) => [r.name, r.kind, r.text, r.checked, r.open, r.enabled, r.focusable]), [
-            ['autoRollerAccel', 'valuelist', 'Volume acceleration', undefined, true, true, true],
-            ['autoRollerAccel#0', 'choice', 'Off', false, undefined, true, true],
-            ['autoRollerAccel#1', 'choice', 'Low', false, undefined, true, true],
-            ['autoRollerAccel#2', 'choice', 'Medium', true, undefined, true, true]
-        ], 'opened: the header, then the choices, the selected one checked');
-        const openHtml = render.pageHtml(opened, { focus: 'autoRollerAccel#2' });
+        const stepsEntryHtml = render.pageHtml(pages[3], { focus: 'autoRollerStepsEntry' });
+        assert(/class="row button focus"/.test(stepsEntryHtml) &&
+            stepsEntryHtml.indexOf('<p>How a roller click becomes volume steps: pick one of nine ways on the next page, each with its own help.</p>') > 0,
+            'focus on the Roller steps row: its help in the pane');
+        const stepsHtml = render.pageHtml(pages[4], { focus: 'autoRollerStep2' });
+        assert(/class="row checkbox focus"/.test(stepsHtml) && stepsHtml.indexOf('1 step, Medium acceleration') > 0 &&
+            stepsHtml.indexOf('<p>One step per click; a fast turn takes 2 per click, at most 3 up or 4 down at once.</p>') > 0,
+            'the Roller steps page: the focused row\'s help in the pane');
+        const opened = render.openLists(pages[1], ['autoEeMode']);
+        const expectedOpen = [['autoEeMode', 'valuelist', 'Exit position', undefined, true, true, true]];
+        ['Fixed', 'Automatic'].forEach((label, row) => expectedOpen.push(
+            [`autoEeMode#${row}`, 'choice', label, row === 0, undefined, true, true]));
+        assert.deepStrictEqual(opened.rows.slice(2, 3 + 2)
+            .map((r) => [r.name, r.kind, r.text, r.checked, r.open, r.enabled, r.focusable]),
+            expectedOpen, 'opened: the header, then the two choices, the selected one checked');
+        const openHtml = render.pageHtml(opened, { focus: 'autoEeMode#0' });
         assert(/class="row valuelist open" style="top:208px;height:104px/.test(openHtml) && openHtml.indexOf('class="v"') < 0 &&
-            /class="row choice" style="top:312px;height:104px/.test(openHtml) && /class="row choice checked focus" style="top:520px;height:104px/.test(openHtml) &&
-            openHtml.indexOf('<p>• Off: the same step for every click.</p>') > 0, 'open: a one-line header without its value, a line per choice, the same help');
-        const greyed = Object.assign({}, pages[3], { rows: pages[3].rows.map((r) => Object.assign({}, r, { enabled: false })) });
-        assert.deepStrictEqual(render.openLists(greyed, ['autoRollerAccel']), greyed, 'a greyed list doesn\'t open');
+            /class="row choice checked focus" style="top:312px;height:104px/.test(openHtml) &&
+            openHtml.indexOf('<p>• Fixed: moves to your saved exit position.</p>') > 0,
+            'open: a one-line header without its value, a line per choice, the same help');
+        const greyed = Object.assign({}, pages[1], { rows: pages[1].rows.map((r) => Object.assign({}, r, { enabled: false })) });
+        assert.deepStrictEqual(render.openLists(greyed, ['autoEeMode']), greyed, 'a greyed list doesn\'t open');
     } else {
         assert(html.indexOf('class="pane"') < 0, 'full width: no pane drawn');
     }
@@ -1167,7 +1239,7 @@ async function renderChecks() {
     assert(long.indexOf('<div class="list down">') > 0 && long.indexOf('class="sbar"') > 0 &&
         render.pageHtml(pages[1], { tall: true }).indexOf('class="sbar"') < 0, 'a longer page fades at its foot beside a scroll bar, unless drawn whole');
     assert(mainHtml.indexOf('class="caret"') > 0 && render.pageHtml(pages[0], { touch: true }).indexOf('class="tab"') > 0, 'the controller\'s look, and a finger\'s');
-    ok(`render.js (${HALF ? 'half width' : 'full width'}): the four pages' visible rows as the app writes them for a state, in application.xml order; ` +
+    ok(`render.js (${HALF ? 'half width' : 'full width'}): the five pages' visible rows as the app writes them for a state, in application.xml order; ` +
         (HALF ? 'the focused row\'s pane text right of the list, value lists closed and open; ' : 'no pane; ') +
         'no font without --fonts; the scrolling list');
 }
@@ -1252,7 +1324,8 @@ async function previewChecks() {
         r.end(data);
     });
     const SHORT = { ST_OnlineApps_Automations: 'main', ST_OnlineApps_AutomationsDriver: 'driver',
-        ST_OnlineApps_AutomationsPassenger: 'passenger', ST_OnlineApps_AutomationsWheel: 'wheel' };
+        ST_OnlineApps_AutomationsPassenger: 'passenger', ST_OnlineApps_AutomationsWheel: 'wheel',
+        ST_OnlineApps_AutomationsRollerSteps: 'steps' };
     const shown = (v) => v.events.map((e) => `${SHORT[e.state]} ${e.visible}`);
     const row = (v, name) => v.rows.filter((r) => r.name === name)[0];
     const openIn = (v) => v.rows.filter((r) => r.open).map((r) => r.name);
@@ -1324,15 +1397,44 @@ async function previewChecks() {
         await pastDedupe();
         v = await post('/press', { name: 'autoRoller' });
         assert.strictEqual(row(v, 'autoRoller').checked, true);
-        v = await choose('autoRollerAccel', 1);
-        assert.strictEqual(v.state.rollerRemap.acceleration, 'low');
-        assert.strictEqual(row(v, 'autoRollerAccel').value, 'Low');
         v = await post('/patch', { patch: { status: 'no-hook' } });
         assert.strictEqual(row(v, 'autoRoller').text, HALF ? 'Roller for volume · Restart' : 'Roller controls volume · Needs a head-unit restart',
             'a roller patch (no feature) shows');
+        assert.strictEqual(row(v, 'autoRollerStepsEntry').text, 'Roller steps · 1 step, Medium',
+            'the Roller steps entry row shows the current pick');
+
+        v = await post('/key', { key: 'down' });
+        assert.strictEqual(v.focus, 'autoRollerStepsEntry', 'down from the roller to the Roller steps row');
+        assert.strictEqual(row(v, 'autoRollerStepsEntry').pane, HALF ? HELP.stepsEntry : undefined, 'its help in the pane');
+        v = await post('/key', { key: 'right' });
+        assert.strictEqual(v.page.title, 'Roller steps', 'right opens the Roller steps page');
+        assert.strictEqual(v.page.depth, 3);
+        assert.deepStrictEqual(shown(v).slice(-2), ['wheel false', 'steps true'], 'the wheel page left, the Roller steps page shown');
+        assert.strictEqual(v.focus, 'autoRollerStep0', 'the new page focuses its first stop');
+        assert.deepStrictEqual(STEP_ROWS.map(([i]) => [row(v, `autoRollerStep${i}`).text, row(v, `autoRollerStep${i}`).checked,
+            row(v, `autoRollerStep${i}`).enabled]), STEP_ROWS.map(([i, , label]) => [label, i === 2, true]),
+            'nine rows in order, only 1-medium ticked, all usable');
+        if (HALF) assert.deepStrictEqual(STEP_ROWS.map(([i]) => row(v, `autoRollerStep${i}`).pane), HELP.stepModes, 'each row\'s help in the pane');
+        else assert(STEP_ROWS.every(([i]) => row(v, `autoRollerStep${i}`).pane === undefined), 'full width: no pane');
+        v = await post('/press', { name: 'autoRollerStep0' });
+        assert.strictEqual(v.state.rollerRemap.steps, '1', 'pressing an unticked row sends its steps');
+        assert.deepStrictEqual(STEP_ROWS.map(([i]) => row(v, `autoRollerStep${i}`).checked),
+            STEP_ROWS.map(([i]) => i === 0), 'only the pressed row is ticked');
+        await pastDedupe();
+        const nStepSets = p.preview.session.backend.received.filter((l) => /"steps"/.test(l)).length;
+        v = await post('/press', { name: 'autoRollerStep0' });
+        await wait(60);
+        assert.strictEqual(p.preview.session.backend.received.filter((l) => /"steps"/.test(l)).length, nStepSets,
+            'pressing the ticked row sends nothing');
+        assert.strictEqual(row(v, 'autoRollerStep0').checked, true, 'and it stays ticked');
+        v = await post('/back');
+        assert.strictEqual(v.page.title, 'Steering wheel', 'Back returns to the wheel page');
+        assert.deepStrictEqual(shown(v).slice(-2), ['steps false', 'wheel true'], 'the steps page left, the wheel page shown');
+        assert.strictEqual(v.focus, 'autoRollerStepsEntry', 'back on the row that opened the page');
+        assert.strictEqual(row(v, 'autoRollerStepsEntry').text, 'Roller steps · 1 step', 'the entry row shows the new pick');
 
         v = await post('/key', { key: 'up' });
-        assert.strictEqual(v.focus, 'autoRoller', 'up from the drop-down');
+        assert.strictEqual(v.focus, 'autoRoller', 'up from the Roller steps row');
         v = await post('/key', { key: 'up' });
         assert.strictEqual(v.focus, 'autoRoller', 'up skips the header: the first stop stays');
         v = await post('/key', { key: 'esc' });
@@ -1362,14 +1464,14 @@ async function previewChecks() {
         assert.strictEqual(stale.status, 409, 'an older tab\'s input is refused');
         await req('GET', '/');
         assert.strictEqual(p.preview.id, session + 1);
-        assert.strictEqual(p.preview.session.backend.state.rollerRemap.acceleration, 'medium', 'a reload starts from the state again');
+        assert.strictEqual(p.preview.session.backend.state.rollerRemap.steps, '1-medium', 'a reload starts from the state again');
         assert.strictEqual(p.preview.stack.length, 1);
         assert.strictEqual((await req('POST', '/back', { session })).status, 409, 'the first tab is stale after a reload');
     } finally {
         await preview.close(p);
     }
-    ok('preview.js: the seat and wheel pages opened and left with the HMI\'s visible events, picks kept after the push, a checkbox, ' +
-        'backend patches, keys, and a reload starting afresh');
+    ok('preview.js: the seat, wheel and Roller steps pages opened and left with the HMI\'s visible events, picks kept after the push, ' +
+        'checkbox rows, backend patches, keys, and a reload starting afresh');
 }
 
 const realExit = process.exit.bind(process);

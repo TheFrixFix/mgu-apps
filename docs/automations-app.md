@@ -3,7 +3,7 @@
 The detail behind [`apps/automations/README.md`](../apps/automations/README.md); file paths below are inside `apps/automations/` unless they start at the repo root.
 
 The app is native BMW list pages (title bar, section headers, checkbox and button rows, and lists of choices that open in place), drawn by the HMI from an RHMI UI description, in the style of "Maps on cluster".
-They are arranged by place in the car (0.4.0): a main page, and under it one page for each seat and one for the steering wheel.
+They are arranged by place in the car (0.4.0): a main page, and under it one page for each seat and one for the steering wheel, with the steering wheel's Roller steps page under that.
 Each is a half-width list with a help pane on the right, like the car's own settings pages (below, "Half width and full width").
 
 - **Main page:** "Automations on", the master switch.
@@ -11,9 +11,8 @@ Each is a half-width list with a help pane on the right, like the car's own sett
   Under it, one row per page: "Driver seat", "Passenger seat", "Steering wheel".
 - **Driver seat** and **Passenger seat**, under an *Easy exit* header (0.2.0 with service 0.2.0; the passenger seat 0.3.0 with service 0.3.0): the driver's seat moves back when the car is switched off, or when the driver unbuckles and opens the door in P (service 0.4.4), and returns when the driver is back, and the passenger seat (off by default) moves back when the passenger unbuckles while standing and returns on a new buckle with the passenger door shut.
   Each page has that seat's "Easy exit" on/off row with its status in the row, its exit position (Fixed or Automatic), "Not with rear passengers" and "Return even if moved"; nothing is shared between the two pages (each seat's own rear block and return-if-moved need service 0.4.0).
-- **Steering wheel**, under a *Roller remap* header: "Roller for volume" turns the roller-to-volume remap on or off; "Volume acceleration" is a list of choices, Off / Low / Medium (default): how much a fast roller spin multiplies the volume steps (a slow click is always one step); "Double volume steps" (off by default) makes every click two steps, with less acceleration on top; "Roller press mutes" (off by default) makes a short press of the roller mute and unmute like the volume knob's.
-  Medium is the level picked on the car at visit 5 (then called Low); Low is gentler.
-  There is no High (0.1.6, with service 0.1.2).
+- **Steering wheel**, under a *Roller remap* header: "Roller for volume" turns the roller-to-volume remap on or off; "Roller steps" opens a page of nine choices that sets how the roller turns the volume: one step, one step with Low or Medium acceleration, two steps, two steps with acceleration, Button-like with a 250, 400 or 600 ms pause, or 1.5 steps; "Roller press mutes" (off by default) makes a short press of the roller mute and unmute like the volume knob's.
+  Low and Medium acceleration are the curves: Medium is the level picked on the car at visit 5 (then called Low), Low is gentler, and there is no High (0.1.6, with service 0.1.2).
 
 It is UI only.
 The work is done by the backend tool `automations` (`tools/automations/`), reached over `/run/automations/ctl.sock` as `docs/automations-protocol.md` specifies.
@@ -25,12 +24,12 @@ The work is done by the backend tool `automations` (`tools/automations/`), reach
 | `mgu-app.json` | source-package manifest: id `luca_automations`, the modules (entry first), the oap-sdk names the unit's link resolves. The Store's listing (`build: unit`, `requires: { automations }`, ID7 only) is this app's entry in the repo's `mgu-repo.json` |
 | `package/` | the OAP package tree: `package.json`, `manifest.json` (SOME/IP proxies), `permissions.json` (joynr ACL), `rhmiData/` |
 | `package/rhmiData/uiDescriptions/ID7/` | the shipped description, half width, written by `node tools/layout.js --write` from `ui/half/`: never edited by hand |
-| `ui/half/` | the source description: `application.xml` (layout, widgets, focus) and `uiDescription.json` (names, texts, initial values) of the four pages, half width: the main page (container 1, `ST_OnlineApps_Automations`), and with parent 1 the Driver seat (2, `…AutomationsDriver`), Passenger seat (3, `…AutomationsPassenger`) and Steering wheel (4, `…AutomationsWheel`) pages, each with its pane of previews; the titles are `SID_AUTO_*` texts in `rhmiData/variantGroups/Common/texts/` |
+| `ui/half/` | the source description: `application.xml` (layout, widgets, focus) and `uiDescription.json` (names, texts, initial values) of the five pages, half width: the main page (container 1, `ST_OnlineApps_Automations`), with parent 1 the Driver seat (2, `…AutomationsDriver`), Passenger seat (3, `…AutomationsPassenger`) and Steering wheel (4, `…AutomationsWheel`) pages, and with parent 4 the Roller steps page (5, `…AutomationsRollerSteps`), each with its pane of previews; the titles are `SID_AUTO_*` texts in `rhmiData/variantGroups/Common/texts/` |
 | `src/main.js` | entry: installs the file log, then starts the app |
 | `src/filelog.js` | the log readable on the car (below) |
-| `src/app.js` | OnlineApp glue: finds the widgets, maps the entry point, an entry row → its page (`ENTRIES`), checkbox press → `set` (the passenger seat's rows nest `passenger`; both seats' rows in one table, `SEATS`), a choice picked → `set …`, state → widgets |
+| `src/app.js` | OnlineApp glue: finds the widgets, maps the entry point, an entry row → its page (`ENTRIES`, and the Roller steps row), checkbox press → `set` (the passenger seat's rows nest `passenger`; both seats' rows in one table, `SEATS`), a Roller steps row pressed → `setSteps` (one ticked), a choice picked → `set …`, state → widgets |
 | `src/backend_client.js` | socket client, newline JSON, reconnect every 2 s |
-| `src/view.js` | state → `{available, checked, status, short, live}` for the master switch, the roller, easy exit and the passenger seat (`passengerEasyExitView`), `{available, selected}` for the acceleration's choices, and the per-seat exit position rows (`exitPositionView(state, saveError, seat)`), each seat's rear block and return-if-moved (`rearBlockView`, `returnIfMovedView`), a status row's text (`withStatus`) and a pane's text (`paneText`); each row's help (`HELP`) and the full-width labels (`LONG_LABELS`) (pure) |
+| `src/view.js` | state → `{available, checked, status, short, live}` for the master switch, the roller, easy exit and the passenger seat (`passengerEasyExitView`), `{available, selected}` for the roller steps choices and the wheel page's entry row (`stepsEntryView`), and the per-seat exit position rows (`exitPositionView(state, saveError, seat)`), each seat's rear block and return-if-moved (`rearBlockView`, `returnIfMovedView`), a status row's text (`withStatus`) and a pane's text (`paneText`); each row's help (`HELP`) and the full-width labels (`LONG_LABELS`) (pure) |
 | `tools/build.js` | packs `dist/luca_automations@<v>.src.tgz`; with `--sdk <donor>` also the linked OAP tgz; with `--layout full` the full-width pages |
 | `tools/layout.js` | the full-width description made from the half-width one (`fullWidth`), for the package (`--write`; `--check` compares), the build, the test, `render.js` and `preview.js`; `SHIPPED` names the layout the package holds |
 | `tools/vendor/` | `oap_link.js`, `oap_pack.js` vendored unchanged from robertnisipeanu/idrive-apps (GPL-3.0-or-later) |
@@ -46,20 +45,24 @@ The source UI description (`ui/half/`) is half width, the list state the car's o
 The package ships it as it is.
 The HMI refuses a whole description over one thing it doesn't take (`RhmiApplication::init()` fails with `INVALID_PARAMETER`), and then the app doesn't open: 0.4.1's did, because its drop-downs named a preview.
 0.4.3's opens on the car: drop-downs that name none, and otherwise the pages below.
-The value lists that replace those drop-downs opened and worked on the car in a test build (2026-12-20), each naming its preview; that build lacked "Double volume steps" and "Roller press mutes".
+The value lists that replace those drop-downs opened and worked on the car in a test build (2026-12-20), each naming its preview; that build lacked the roller steps choices and "Roller press mutes".
 The half-width description:
 - Each page is `LT_State_Regular_ContentHidden`: the list on the left half, and a `ContentPreview` layout group on the right (the pane) holding one `LT_PreviewTable_1Text` preview per focusable row.
   A row names its preview by property 4 (`Preview` in `uiDescription.json`), and the HMI shows that preview while the row has focus; previews are named after their row (`autoEeOnPane` for `autoEeOn`).
   Headers and the hidden lines under rows take no focus and name none.
-- The five settings with choices ("Exit position" and "Auto move distance" on each seat page, "Volume acceleration") are value lists (`valueList`, `LT_ValueList_Regular`), the widget of the car's own Units page: a press opens the choices in place under the row, and the rows below move down.
+- The four settings with choices ("Exit position" and "Auto move distance" on each seat page) are value lists (`valueList`, `LT_ValueList_Regular`), the widget of the car's own Units page: a press opens the choices in place under the row, and the rows below move down.
   Each item has its text twice: `ItemText` is the choice in the open list, `ItemSelectionText` what the closed row shows as the value.
   `ItemText` comes first, because the HMI adds the item with it; a list takes at most five items.
+  Confirmed in the emulator (2026-12-29): with six or nine items the HMI creates the list with no rows and doesn't draw the row at all, with no refusal of the page, and DLT says `CRhmiValueListComponent::setSelectedItem Row index (1) exceeds existing row count (0)!`.
+  More than five choices therefore use another form: the nine "Roller steps" choices are checkbox rows on their own page (container 5, a child of the steering wheel page), one ticked by the app.
   Opening and closing is the HMI's own; the app hears of a choice as it does from a drop-down, and ignores an action that names no item.
 - **A drop-down (`dropDownMenu`) must not name a preview;** a value list names its own like any other row.
 - The main page's entry rows ("Driver seat", "Passenger seat", "Steering wheel") have no preview of their own: their property 4 names the page they open (2, 3 and 4), so while one has focus the pane shows that page, as BMW's own apps do (the HMI's state preview).
   A previewed page must be a child of the page that shows it, as these are (property 9).
   The car shows the page there; on its own settings pages that is the page at full size, a little greyer, without the list's panel and cut at the screen's foot.
-- The rows have short labels: "Save as exit position", "Not with rear passengers", "Return even if moved", "Roller for volume".
+- The steering wheel page's "Roller steps" row opens page 5 with its action, like an entry row, but names a text preview of its own (its help pane) instead of the page.
+  Its text is "Roller steps · <short>" or just "Roller steps" without a known mode.
+- The rows have short labels: "Save as exit position", "Not with rear passengers", "Return even if moved", "Roller for volume", "Roller steps".
   Entry rows show no ›.
 - A status row shows a short word after its "·" ("Easy exit · Out", "Roller for volume · Restart"); the pane says what it means and what to do.
 - Each pane shows the row's live text, if it has one, above the row's fixed help (`HELP` in `src/view.js`), one text with a line per `\n`.
@@ -216,19 +219,21 @@ Under a *Roller remap* header, "Roller for volume" ("Roller controls volume" at 
 | `error` | ticked | "Not working" (`detail` goes to the log only) | "Not working" | ! "The roller helper failed. A head-unit restart may help." |
 | master off (`master-off`) | greyed, showing the kept setting | "Automations are off" | "Off" | "Automations are off." |
 
-Volume acceleration (a value list at half width, a drop-down at full width as in Waze on cluster; items Off, Low, Medium):
+"Roller steps" is a button row that opens the **Roller steps** page (container 5), and shows the current pick after "·" in its short form: "Roller steps · 1 step", "Roller steps · 1 step, Low", "Roller steps · 1 step, Medium", "Roller steps · 2 steps", "Roller steps · 2 steps, accel.", "Roller steps · Button 250 ms", "Roller steps · Button 400 ms", "Roller steps · Button 600 ms" or "Roller steps · 1.5 steps".
+At half width its pane shows its help (`HELP.stepsEntry`), with the service live text above it when there is no service and "Automations are off." when master is off.
 
-| Backend | Volume acceleration |
+| Backend | Roller steps row |
 |---|---|
-| no connection / no state, a backend without `acceleration`, or a level the app doesn't offer (an older service's `high`) | greyed, Medium (the backend's default) |
-| `acceleration` given | the backend's level; usable whenever the roller checkbox is (also while the roller is off: the level is kept) |
-| master off | greyed, showing the kept level |
+| no connection / no state, a backend without `steps`, or a mode the app doesn't offer | greyed, the label alone ("Roller steps") |
+| `steps` given | usable whenever the roller checkbox is (also while the roller is off: the mode is kept), showing its short form |
+| master off | greyed, keeping the short form of the known mode |
 
-Picking an item sends `{"cmd":"set","id":n,"feature":"rollerRemap","acceleration":"off"|"low"|"medium"}`; an item picked while greyed sends nothing and the kept level is written back.
-The HMI moves the choice itself; the next state push writes the backend's level over it.
-
-"Double volume steps" (a checkbox, the same label at both widths) shows and sets `rollerRemap.doubleSteps` (`{"cmd":"set","id":n,"feature":"rollerRemap","doubleSteps":<the opposite>}`).
-It is usable whenever the roller checkbox is, also while the roller is off, and greyed and unticked with a backend without the field (older); with the master off it is greyed and keeps its tick.
+The **Roller steps** page has nine checkbox rows with their own help in their panes at half width: "1 step", "1 step, Low acceleration", "1 step, Medium acceleration", "2 steps", "2 steps, with acceleration", "Button-like, 250 ms", "Button-like, 400 ms", "Button-like, 600 ms" and "1.5 steps".
+Exactly the row of the current `steps` is ticked; with no known steps (no service, an older backend or an unknown mode) row 1 (`1-low`) is ticked as the default.
+The rows are greyed with the entry row (no service, master off, unknown mode), keeping that tick.
+Pressing an unticked row sends `{"cmd":"set","id":n,"feature":"rollerRemap","steps":"1"|"1-low"|"1-medium"|"2"|"2-accel"|"button-250"|"button-400"|"button-600"|"1.5"}`.
+Pressing the ticked row sends nothing and keeps it ticked; a press on a greyed row sends nothing and the current tick is written back.
+`rollerRemap.stepsApplied` is the mode the running helper confirmed; the app does not show it.
 
 "Roller press mutes" (a checkbox, the same label at both widths) shows and sets `rollerRemap.pressMutes` (`{"cmd":"set","id":n,"feature":"rollerRemap","pressMutes":<the opposite>}`):
 

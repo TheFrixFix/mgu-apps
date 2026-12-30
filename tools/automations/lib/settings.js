@@ -8,10 +8,11 @@ const path = require('path');
 
 // The file: { version, master: { enabled }, <feature name>: <its section>, ... }. Each feature module reads its own
 // section (loadSettings, lib/backend.js); this file owns only the version and the master switch.
-// Settings version 2 (service 0.1.2, 2026-12-14): the roller's levels were renamed (lib/roller-remap.js).
+// Settings version 2 (service 0.1.2, 2026-12-14): the roller's acceleration levels were renamed (gone since version 5).
 // Settings version 3: easy exit added (lib/easy-exit.js); a file from before reads as easy exit off.
 // Settings version 4 (service 0.4.8): easy exit's shadow mode off by default; a file from before reads it as off.
-const VERSION = 4;
+// Settings version 5 (service 0.5.0): the roller's acceleration and double steps replaced by one step mode; a file from before starts on the default.
+const VERSION = 5;
 
 // A feature's parseSet checks (lib/backend.js): why msg[key] is refused, or '' (absent counts as fine).
 function notOneOf(msg, key, list) {

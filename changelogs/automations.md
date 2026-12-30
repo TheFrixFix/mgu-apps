@@ -6,6 +6,11 @@ An entry's `Parts:` line names each part it changed and the version that first h
 
 ## 2026-12-29
 
+### One "Roller steps" choice with nine behaviours to compare
+Parts: service 0.5.0, app 0.5.0
+Service 0.5.0 (works with app 0.5.0; older apps can't change the roller's steps): `rollerRemap.steps` replaces `rollerRemap.acceleration` and `rollerRemap.doubleSteps`, with nine ways of turning roller clicks into volume steps: 1 step (without, with low or with medium acceleration), 2 steps (flat or with acceleration), Button-like (a click after a pause of 250, 400 or 600 ms is 1 step, the rest of a turn 2 each) and 1.5 steps (1, 2, 1, 2 …); every install starts on 1 step with low acceleration (settings version 5).
+App 0.5.0 (needs service 0.5.0): "Roller steps" on the Steering wheel page opens a page of the nine, one ticked, each with its own help, in place of "Volume acceleration" and "Double volume steps".
+
 ### The roller guard's log lines are kept in a file
 Parts: service 0.4.11
 Service 0.4.11 (works with apps 0.3.0 to 0.4.6): the service writes what the roller's guard held back (each ignored or limited turn, with its raw value) and the roller helper's start, stop and restarts to `/var/opt/automations/roller.log`, with their time, bounded at 64 KB with one older file; it outlives a sleep, which the journal doesn't, and goes with the tool on uninstall.

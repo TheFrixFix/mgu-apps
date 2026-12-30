@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Automations backend: runs a feature's helper as a child process while the feature is on, restarts it with
 // backoff, and turns its stderr into a phase: 'stopped', 'starting', 'active', 'backoff'. Commands go to the helper's
-// stdin (send(); roller-remap-helper reads it with --control-stdin); its "acceleration LEVEL" line sets
-// `acceleration`. 'up' / 'down' say when a helper process started and when it is gone. With `stdout: true` (easy
+// stdin (send(); roller-remap-helper reads it with --control-stdin); its "steps MODE" line sets
+// `steps`. 'up' / 'down' say when a helper process started and when it is gone. With `stdout: true` (easy
 // exit's car helper) the helper's stdout lines are emitted as 'out', and the feature calls markActive() once the
 // helper works. Each stderr line is emitted as 'line'; 'stopped' (why) says a helper stopped on request, 'backoff'
 // (reason, delay ms, failure count) that one failed and when it restarts. Node 8 compatible.
@@ -35,7 +35,7 @@ class HelperRunner extends EventEmitter {
     this.lastError = '';
     this.timer = null;
     this.startedAt = 0;
-    this.acceleration = null;  // the level the running helper last confirmed; null while none runs
+    this.steps = null;  // the step mode the running helper last confirmed; null while none runs
   }
 
   get failing() { return this.failures >= this.o.errorAfter; }
@@ -102,7 +102,7 @@ class HelperRunner extends EventEmitter {
     const finish = (code, signal, err) => {
       if (done) return;
       done = true;
-      if (child === this.child) { this.child = null; this.acceleration = null; this.emit('down'); }
+      if (child === this.child) { this.child = null; this.steps = null; this.emit('down'); }
       this.onExit(code, signal, err || lastLine, child.stopRequested === true);
     };
     child.on('error', (e) => finish(null, null, 'spawn failed: ' + e.message));
@@ -127,9 +127,9 @@ class HelperRunner extends EventEmitter {
   onLine(line) {
     this.log('helper: ' + line);
     this.emit('line', line);
-    const a = /: acceleration (off|low|medium)$/.exec(line);
+    const a = /: steps (\S+)$/.exec(line);
     if (a) {
-      this.acceleration = a[1];
+      this.steps = a[1];
       this.emit('change');
     } else if (/CommandControl available/.test(line)) {
       this.failures = 0;

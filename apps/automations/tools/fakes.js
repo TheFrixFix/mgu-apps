@@ -25,6 +25,7 @@
 const EventEmitter = require('events');
 const fs = require('fs');
 const net = require('net');
+const { STEPS } = require('../src/view.js');
 
 class FakeBackend extends EventEmitter {
     constructor(socketPath, state) {
@@ -110,17 +111,15 @@ class FakeBackend extends EventEmitter {
             }
         } else if (m.cmd === 'set' && m.feature === 'rollerRemap' && !this.state.master.enabled) {
             this._send(sock, { ok: false, id: m.id, error: 'master off' });
-        } else if (m.cmd === 'set' && m.feature === 'rollerRemap' && m.acceleration !== undefined) {
-            if (['off', 'low', 'medium'].indexOf(m.acceleration) < 0) {
-                this._send(sock, { ok: false, id: m.id, error: 'acceleration must be one of off, low, medium' });
+        } else if (m.cmd === 'set' && m.feature === 'rollerRemap' && m.steps !== undefined) {
+            const modes = STEPS;
+            if (modes.indexOf(m.steps) < 0) {
+                this._send(sock, { ok: false, id: m.id, error: `steps must be one of ${modes.join(', ')}` });
                 return;
             }
             this._send(sock, { ok: true, id: m.id });
             const r = this.state.rollerRemap;
-            this.push({ acceleration: m.acceleration, accelerationApplied: r.status === 'active' ? m.acceleration : null });
-        } else if (m.cmd === 'set' && m.feature === 'rollerRemap' && m.doubleSteps !== undefined) {
-            this._send(sock, { ok: true, id: m.id });
-            this.push({ doubleSteps: m.doubleSteps });
+            this.push({ steps: m.steps, stepsApplied: r.status === 'active' ? m.steps : null });
         } else if (m.cmd === 'set' && m.feature === 'rollerRemap' && m.pressMutes !== undefined) {
             this._send(sock, { ok: true, id: m.id });
             this.push({ pressMutes: m.pressMutes });

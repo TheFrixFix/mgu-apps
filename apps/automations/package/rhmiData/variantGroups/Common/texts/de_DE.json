@@ -2,5 +2,6 @@
   "SID_AUTO_TITLE": "Automatisierungen",
   "SID_AUTO_DRIVER_TITLE": "Fahrersitz",
   "SID_AUTO_PASSENGER_TITLE": "Beifahrersitz",
-  "SID_AUTO_WHEEL_TITLE": "Lenkrad"
+  "SID_AUTO_WHEEL_TITLE": "Lenkrad",
+  "SID_AUTO_ROLLER_STEPS_TITLE": "Roller-Schritte"
 }

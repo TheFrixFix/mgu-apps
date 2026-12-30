@@ -17,7 +17,7 @@ Change it only together with both sides and their tests (the lists that repeat i
 On connect, and to every client after any change (coalesced, at most every 100 ms), the **whole state**:
 
 ```json
-{"state":{"version":1,"master":{"enabled":true,"hookLoaded":true,"restartNeeded":false},"rollerRemap":{"enabled":true,"status":"active","detail":"","acceleration":"medium","accelerationApplied":"medium","doubleSteps":false,"pressMutes":false,"pressSupported":true},"easyExit":{"enabled":true,"status":"ready","detail":"","exitMode":"fixed","moveBack":"medium","saveAllAxes":false,"exitPosition":{"SLV":32800,"SHV":32500},"rearBlock":true,"returnIfMoved":true,"shadow":false,"passenger":{"enabled":false,"status":"off","detail":"","exitMode":"automatic","moveBack":"medium","saveAllAxes":false,"exitPosition":null,"rearBlock":true,"returnIfMoved":true}}}}
+{"state":{"version":1,"master":{"enabled":true,"hookLoaded":true,"restartNeeded":false},"rollerRemap":{"enabled":true,"status":"active","detail":"","steps":"1-low","stepsApplied":"1-low","pressMutes":false,"pressSupported":true},"easyExit":{"enabled":true,"status":"ready","detail":"","exitMode":"fixed","moveBack":"medium","saveAllAxes":false,"exitPosition":{"SLV":32800,"SHV":32500},"rearBlock":true,"returnIfMoved":true,"shadow":false,"passenger":{"enabled":false,"status":"off","detail":"","exitMode":"automatic","moveBack":"medium","saveAllAxes":false,"exitPosition":null,"rearBlock":true,"returnIfMoved":true}}}}
 ```
 
 | Field | Meaning |
@@ -29,9 +29,8 @@ On connect, and to every client after any change (coalesced, at most every 100 m
 | `rollerRemap.enabled` | the user's setting, persisted by the backend (survives restarts). Default off (service 0.1.2; 0.1.1 defaulted to on while the app couldn't open its page, and a settings file from it without this field still reads as on) |
 | `rollerRemap.status` | what is actually happening, below |
 | `rollerRemap.detail` | short English text for logs or a status line; may be empty |
-| `rollerRemap.acceleration` | the user's acceleration level for the roller's volume steps, persisted: `off`, `low` or `medium` (default; also for a settings file without it or with an unknown level). Since service 0.1.2: `medium` is the curve picked on the car at visit 5, which 0.1.1 called `low`; `low` is gentler; there is no `high` (0.1.1's `low`, `medium` and `high` in a saved file read as `medium`). What each level does: `native/automations/src/accel.h` and the workspace's `car-docs/steering-wheel-remap.md` |
-| `rollerRemap.accelerationApplied` | the level the running helper last confirmed (its `acceleration LEVEL` log line), or `null` while no helper runs. Differs from `acceleration` only for the moment a change takes to reach the helper |
-| `rollerRemap.doubleSteps` | two volume steps per roller click instead of one, persisted, default off (anything but `true` in the settings file reads as off). `acceleration` then adds less on top (`native/automations/src/accel.h`). A backend without the field is older: the app greys the row |
+| `rollerRemap.steps` | the user's step mode for the roller, persisted: `1`, `1-low`, `1-medium`, `2`, `2-accel`, `button-250`, `button-400`, `button-600` or `1.5` (default `1-low`; also for a settings file without it, with an unknown mode, or from before step mode: the old `acceleration` and `doubleSteps` fields are dropped). What each mode does: `native/automations/src/accel.h` and the workspace's `car-docs/steering-wheel-remap.md` |
+| `rollerRemap.stepsApplied` | the step mode the running helper last confirmed (its `steps <mode>` log line), or `null` while no helper runs. Differs from `steps` only for the moment a change takes to reach the helper |
 | `rollerRemap.pressMutes` | a short press of the roller mutes and unmutes, as a press of the volume knob does, persisted, default off (anything but `true` in the settings file reads as off). Works only while `rollerRemap.enabled`; kept while that is off. A backend without the field is older: the app greys the row |
 | `rollerRemap.pressSupported` | the hook loaded in the HMI takes the roller's press (its version, read from its path in the HMI's maps, is 0.2.0 or later). `false` with an older hook, or none: the press stays stock whatever `pressMutes` says, and the volume works all the same with an older one |
 
@@ -91,8 +90,7 @@ Replies to commands:
 {"cmd":"get","id":1}
 {"cmd":"set","id":2,"feature":"rollerRemap","enabled":false}
 {"cmd":"set","id":3,"feature":"master","enabled":false}
-{"cmd":"set","id":4,"feature":"rollerRemap","acceleration":"low"}
-{"cmd":"set","id":14,"feature":"rollerRemap","doubleSteps":true}
+{"cmd":"set","id":4,"feature":"rollerRemap","steps":"2"}
 {"cmd":"set","id":15,"feature":"rollerRemap","pressMutes":true}
 {"cmd":"set","id":5,"feature":"easyExit","enabled":true}
 {"cmd":"set","id":6,"feature":"easyExit","exitMode":"fixed"}
@@ -112,10 +110,9 @@ Replies to commands:
 - `set` of a feature while the master switch is off is refused: `ok:false`, `error:"master off"`.
 - `set` of `easyExit` with `enabled: true` while Comfort's easy exit is on is refused: `ok:false`, `error:"Comfort's easy exit is on"` (the setting stays as it was; other fields in the same line aren't set).
 - `master` takes only `enabled`; any other field is refused (`error:"master takes only enabled (not …)"`).
-- `acceleration` (only with `rollerRemap`) sets the level; `enabled` may then be left out, or sent in the same line.
-  A level other than the three: `ok:false`, `error:"acceleration must be one of off, low, medium"`.
+- `steps` (only with `rollerRemap`) sets the step mode; `enabled` may then be left out, or sent in the same line.
+  A mode other than the nine: `ok:false`, `error:"steps must be one of 1, 1-low, 1-medium, 2, 2-accel, button-250, button-400, button-600, 1.5"`.
   Allowed while the feature is off (kept for its next start).
-- `doubleSteps` (only with `rollerRemap`) sets the steps per click, by the same rules; not a boolean: `ok:false`, `error:"doubleSteps must be true or false"`.
 - `pressMutes` (only with `rollerRemap`) sets whether the press mutes, by the same rules: `error:"pressMutes must be true or false"`.
 - `exitMode`, `moveBack`, `saveAllAxes`, `rearBlock`, `returnIfMoved`, `shadow` (only with `easyExit`) set those settings for the driver (`shadow`: shared), alone or together, with or without `enabled`; `passenger` is an object with the passenger seat's own `enabled`, `exitMode`, `moveBack`, `saveAllAxes`, `rearBlock`, `returnIfMoved`, any of them alone or together (its `enabled` is off by default, also for an older file).
   A top-level `rearBlock` or `returnIfMoved` (as an older app sends) sets the driver's only.
@@ -139,7 +136,7 @@ Every key of the state other than `version` and `master` is a **feature**, and `
 In the backend each feature is a module behind one interface (`tools/automations/lib/backend.js` says it), so the rules below hold for every feature alike, and a new feature adds its own key and its own `set` fields without changing them:
 
 - Its state is an object with at least `enabled` (the user's setting, persisted), `status` and `detail`; while the master switch is off, `status` is `master-off` and `detail` empty, whatever the feature would report.
-- `set` with `enabled` (a boolean) and/or the feature's own fields (`rollerRemap`: `acceleration`, `doubleSteps`, `pressMutes`).
+- `set` with `enabled` (a boolean) and/or the feature's own fields (`rollerRemap`: `steps`, `pressMutes`).
   Fields the feature doesn't know are ignored; a line with neither is refused (`enabled must be true or false`).
   Checks run in this order: unknown feature, `enabled` not a boolean, the feature's own fields, nothing to set, master off.
 - Its settings are a section of the same name in the backend's settings file.
@@ -158,11 +155,11 @@ In the backend each feature is a module behind one interface (`tools/automations
 
 ## How the backend carries out `rollerRemap`
 
-- **On:** runs `roller-remap-helper --accel <acceleration> --control-stdin` (`native/automations/`), with `--double` while `doubleSteps` is on and `--mute` while `pressMutes` is, as a child process, restarts it with backoff if it exits.
+- **On:** runs `roller-remap-helper --steps <steps> --control-stdin` (`native/automations/`), with `--mute` while `pressMutes` is, as a child process, restarts it with backoff if it exits.
   The helper listens on `/run/roller-remap/roller.sock`; the HMI hook sends roller turns there and steps the volume through it.
   With `--mute` it also listens on `/run/roller-remap/roller.sock.press`, where the hook sends the roller's presses; without that socket the hook leaves the press to the HMI.
-- **Acceleration changed while the helper runs:** the backend writes `accel <level>` to the helper's stdin; the helper switches at once (no restart) and logs `acceleration <level>`, which becomes `accelerationApplied`.
-  `doubleSteps` likewise: `double on` or `double off`, logged as `double steps on` or `double steps off`, and `pressMutes`: `mute on` or `mute off`, logged as `press mutes on` or `press mutes off`.
+- **Step mode changed while the helper runs:** the backend writes `steps <mode>` to the helper's stdin; the helper switches at once (no restart) and logs `steps <mode>`, which becomes `stepsApplied`.
+  `pressMutes` likewise: `mute on` or `mute off`, logged as `press mutes on` or `press mutes off`.
 - **Off:** stops the helper (SIGTERM).
   Its sockets disappear, and the HMI hook passes roller turns and presses to the HMI again: **no HMI restart is needed either way.**
 - **`no-hook`:** the hook is loaded when `/proc/<HmiMain3D pid>/maps` lists `libroller-remap-hook.so`.
@@ -250,7 +247,7 @@ A client needs the settings and statuses above; this section adds the facts a se
   It is on unless exactly `false`: a missing or unreadable file, or one that isn't JSON, is on; with no `/var/opt/iteriodev-comfort` folder Comfort isn't installed, and it is off.
   Comfort may stay installed; only its easy exit has to be off (Seats app).
   Details: `docs/automations-backend.md`, "Comfort's easy exit".
-- **Settings:** `easyExit: { "enabled": bool, "exitMode", "moveBack", "saveAllAxes", "exitPosition", "passenger": { "enabled": bool, "exitMode", "moveBack", "saveAllAxes", "exitPosition", "rearBlock", "returnIfMoved" }, "rearBlock", "returnIfMoved", "shadow" }` in `settings.json`, settings version 4.
+- **Settings:** `easyExit: { "enabled": bool, "exitMode", "moveBack", "saveAllAxes", "exitPosition", "passenger": { "enabled": bool, "exitMode", "moveBack", "saveAllAxes", "exitPosition", "rearBlock", "returnIfMoved" }, "rearBlock", "returnIfMoved", "shadow" }` in `settings.json`, settings version 5.
   A missing or unknown value reads as its default; `shadow` is off unless exactly `true` in a file of version 4 or newer: an older file reads it as off whatever it holds, and the service log says `settings: version <n> file: easy exit shadow mode turned off` when that changed a saved `true`; `passenger.enabled` defaults to off; an invalid passenger part falls back to the whole passenger part off with defaults.
   The top-level `rearBlock` and `returnIfMoved` are the driver's; `shadow` is shared by both seats.
   A passenger part without its own `rearBlock` or `returnIfMoved` (or an invalid part) takes the top-level value as loaded, and the next write saves it in the part, so from then on the two are independent.

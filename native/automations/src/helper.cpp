@@ -5,30 +5,29 @@
 // AudioManager (0xB020, instance 1, method 4): the call the center-console knob's own handler ends in
 // (car-docs/steering-wheel-remap.md; car-tested as root on 2026-12-11, volume popup included). First a guard drops an
 // implausible notification and limits an upward burst (guard.h, on_turn), logging what it held back at most once a
-// second (log_guarded); then, with acceleration on, the clicks are scaled by how fast the roller turns (accel.h).
+// second (log_guarded); then the step mode turns the clicks into volume steps by the hand's speed or pattern
+// (accel.h).
 //
 // With the mute on, a short press of the roller (press.h) becomes one setMainSinkSoundProperty(sink, {27, 1}) request
 // (method 6): the call a short press of the knob ends in. It toggles the mute, so it is sent once per press and never
 // again, whatever the answer. Turns are ignored while the roller is held down.
 //
-//   roller-remap-helper [--socket PATH] [--uid UID] [--sink ID] [--accel LEVEL] [--double] [--mute] [--control-stdin]
+//   roller-remap-helper [--socket PATH] [--uid UID] [--sink ID] [--steps MODE] [--mute] [--control-stdin]
 //                       [--verbose]
 //
 // --socket  where to listen (default /run/roller-remap/roller.sock, or $ROLLER_REMAP_SOCKET)
 // --uid     owner of the socket, the only user (besides root) that may send to it: the HMI's (default 5000,
 //           hmi_5000). -1 leaves it to the helper's own user
 // --sink    the sink to step (default 1, MainSink, as the knob)
-// --accel   off (default: exactly the clicks, as stage 1 on visit 4), low or medium (accel.h)
-// --double  2 volume steps per click, with a gentler acceleration (accel.h); default 1 step per click
+// --steps   how clicks become volume steps (accel.h): 1, 1-low (default), 1-medium, 2, 2-accel,
+//           button-250, button-400, button-600 or 1.5
 // --mute    a short press mutes and unmutes: listens for presses too (PATH.press, protocol.h); default off, and then
 //           that socket doesn't exist, so the hook leaves the press to the HMI
-// --control-stdin  read commands from stdin, one per line (the Automations backend's pipe): "accel LEVEL" changes the
-//           level, "double on" / "double off" the steps per click and "mute on" / "mute off" the press, at once.
-//           Without it stdin is never read (a hand run streamed over SSH must not eat the script). EOF stops the
-//           reading, nothing else.
+// --control-stdin  read commands from stdin, one per line (the Automations backend's pipe): "steps MODE" changes the
+//           step mode and "mute on" / "mute off" the press, at once. Without it stdin is never read (a hand run
+//           streamed over SSH must not eat the script). EOF stops the reading, nothing else.
 //
-// Logs "acceleration LEVEL" at start and after each change (the backend reports it back as accelerationApplied), and
-// "double steps on|off" and "press mutes on|off" likewise.
+// Logs "steps MODE" at start and after each change, and "press mutes on|off" likewise.
 // Runs until SIGTERM or SIGINT, then removes its sockets. Logs to stderr.
 //
 // First of all it sets its own core-file limit to 1 byte (soft and hard). The head unit's core_pattern pipes every
@@ -77,8 +76,7 @@ struct Options {
     std::string socket_path;
     long uid = 5000;
     uint16_t sink = 1;
-    roller_remap::Accel accel = roller_remap::Accel::Off;
-    bool double_steps = false;
+    roller_remap::StepMode steps = roller_remap::StepMode::OneLow;
     bool mute = false;
     bool control_stdin = false;
     bool verbose = false;
@@ -91,7 +89,7 @@ int g_stop_pipe[2] = {-1, -1};
 // touched only by the socket thread (after main sets them up)
 roller_remap::TurnGuard g_guard;
 roller_remap::LogGate g_guard_log;
-roller_remap::Accelerator g_accel;
+roller_remap::Stepper g_steps;
 roller_remap::PressTimer g_press;
 int g_press_fd = -1;  // the presses' socket, open only while the mute is on
 
@@ -105,8 +103,9 @@ void logf(const char *fmt, ...) {
 }
 
 [[noreturn]] void usage() {
-    fprintf(stderr, "usage: roller-remap-helper [--socket PATH] [--uid UID] [--sink ID] [--accel off|low|medium]"
-                    " [--double] [--mute] [--control-stdin] [--verbose]\n");
+    fprintf(stderr, "usage: roller-remap-helper [--socket PATH] [--uid UID] [--sink ID]"
+                    " [--steps 1|1-low|1-medium|2|2-accel|button-250|button-400|button-600|1.5]"
+                    " [--mute] [--control-stdin] [--verbose]\n");
     exit(2);
 }
 
@@ -122,10 +121,9 @@ bool parse(int argc, char **argv) {
         if (a == "--socket") g_opt.socket_path = next();
         else if (a == "--uid") g_opt.uid = strtol(next(), nullptr, 10);
         else if (a == "--sink") g_opt.sink = static_cast<uint16_t>(strtoul(next(), nullptr, 0));
-        else if (a == "--accel") {
-            if (!roller_remap::accel_parse(next(), &g_opt.accel)) usage();
-        } else if (a == "--double") g_opt.double_steps = true;
-        else if (a == "--mute") g_opt.mute = true;
+        else if (a == "--steps") {
+            if (!roller_remap::step_mode_parse(next(), &g_opt.steps)) usage();
+        } else if (a == "--mute") g_opt.mute = true;
         else if (a == "--control-stdin") g_opt.control_stdin = true;
         else if (a == "--verbose" || a == "-v") g_opt.verbose = true;
         else usage();
@@ -200,8 +198,8 @@ void volume_step(int clicks, int step_by) {
     send_request(kVolumeStep, {sink, static_cast<uint16_t>(static_cast<int16_t>(step_by))});
     if (g_opt.verbose) {
         if (step_by == clicks) logf("volumeStep(%u, %+d) sent", sink, step_by);
-        else logf("volumeStep(%u, %+d) sent (%+d click(s), %s)", sink, step_by, clicks,
-                  step_by == clicks * g_accel.per_click() ? "doubled" : "accelerated");
+        else logf("volumeStep(%u, %+d) sent (%+d click(s), steps %s)", sink, step_by, clicks,
+                  roller_remap::step_mode_name(g_steps.mode()));
     }
 }
 
@@ -215,14 +213,9 @@ void toggle_mute() {
     if (g_opt.verbose) logf("mute toggle sent");
 }
 
-void set_accel(roller_remap::Accel a) {
-    g_accel.set(a, g_accel.double_steps());
-    logf("acceleration %s", roller_remap::accel_name(a));
-}
-
-void set_double(bool on) {
-    g_accel.set(g_accel.level(), on);
-    logf("double steps %s", on ? "on" : "off");
+void set_steps(roller_remap::StepMode m) {
+    g_steps.set(m);
+    logf("steps %s", roller_remap::step_mode_name(m));
 }
 
 void close_press_socket() {
@@ -242,9 +235,8 @@ void set_mute(bool on) {
 
 // One command line from the backend's pipe.
 void on_command(const std::string &line) {
-    roller_remap::Accel a;
-    if (line.compare(0, 6, "accel ") == 0 && roller_remap::accel_parse(line.c_str() + 6, &a)) set_accel(a);
-    else if (line == "double on" || line == "double off") set_double(line == "double on");
+    roller_remap::StepMode m;
+    if (line.compare(0, 6, "steps ") == 0 && roller_remap::step_mode_parse(line.c_str() + 6, &m)) set_steps(m);
     else if (line == "mute on" || line == "mute off") set_mute(line == "mute on");
     else logf("ignored command: %.60s", line.c_str());
 }
@@ -302,7 +294,7 @@ void on_turn(int value) {
     if (clicks == 0 || g_press.held(now)) return;
     const roller_remap::GuardedTurn r = g_guard.check(clicks, now);
     if (r.verdict != roller_remap::TurnVerdict::Ok) log_guarded(value, clicks, r, now);
-    if (r.clicks != 0) volume_step(r.clicks, g_accel.steps(r.clicks, now));
+    if (r.clicks != 0) volume_step(r.clicks, g_steps.steps(r.clicks, now));
 }
 
 void socket_loop(int fd) {
@@ -385,8 +377,7 @@ int main(int argc, char **argv) {
         if (write(g_stop_pipe[1], "x", 1) < 0) {}
         g_app->stop();
     });
-    set_accel(g_opt.accel);
-    set_double(g_opt.double_steps);
+    set_steps(g_opt.steps);
     set_mute(g_opt.mute);
     std::thread sock_thread(socket_loop, fd);
     logf("listening on %s, sink %u", g_opt.socket_path.c_str(), g_opt.sink);
