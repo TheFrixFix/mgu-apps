@@ -19,6 +19,9 @@ If `../AGENTS.md` exists, you are inside the research workspace this repo is dev
   What each version changed goes in its product's changelog, `changelogs/automations.md` (the top-level `CHANGELOG.md` lists them), one entry per change with a `Parts:` line that `scripts/bump.js` fills in; a module README only links it.
   Test counts stay out of both: each suite prints its own.
   Rules for agents go here, in one section per module.
+- **A bug in this repo is a GitHub issue** on `TheFrixFix/mgu-apps` (`gh issue create --label bug`), so others can see it; a workspace ticket that plans the fix links it, and the fix says `Fixes #NN`.
+  The issue is public: it carries what a stranger needs to reproduce the bug, with no car address, host keys, raw captures or personal details.
+  The workspace's `docs/agents/issue-tracker.md`, "Bugs in the dev repo", has the rest.
 - **Markdown: one sentence per line, no hard wrapping at a width.**
   A list item's later sentences go on their own lines at the item's indent; tables, code blocks and headings are left alone.
   `node scripts/md-lines.js` checks every tracked `*.md` (CI runs it), and `--write` fixes them.
