@@ -27,7 +27,8 @@ Plain Node, no dependencies; written for the head unit's **Node 8.16.2**.
   It carries out what the core says: lines to the helper (through `sendLine`, where shadow mode cuts them off), the saved state, each seat's status, log lines and the next tick.
   It reports `comfort`, `off` and `error` itself, over the core's status; it answers `saveExitPosition`; and it writes the decision log (`lib/easy-exit/decision-log.js`).
   Its settings, files and environment variables: the protocol doc's "How the backend carries out `easyExit`".
-  Each seat has its own settings: the driver's at the top level of the section, the passenger's in `passenger`, `rearBlock` and `returnIfMoved` included; a passenger part loaded without those two takes the top-level values; only `shadow` is shared.
+  Each seat has its own settings: the driver's at the top level of the section, the passenger's in `passenger`, `rearBlock` included; a passenger part loaded without it takes the top-level value; only `shadow` is shared.
+  A `returnIfMoved` from an older file or app is ignored.
 - **Comfort's easy exit** (`lib/easy-exit.js`): Comfort (`iteriodev-comfort`, the Seats app's tool) may stay installed, but its easy exit and ours must not both run.
   The backend reads Comfort's setting from its data file (`AUTOMATIONS_COMFORT_DATA`, default `/var/opt/iteriodev-comfort/data.json`) every 2 s (`AUTOMATIONS_COMFORT_POLL_MS`) while the master switch is on.
   Where Comfort keeps it:

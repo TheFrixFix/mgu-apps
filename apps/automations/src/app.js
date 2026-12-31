@@ -17,7 +17,7 @@
  * itself, "Exit position" (Fixed, Automatic), "Save current position as exit
  * position" with a line under it saying what is saved (or why a save was
  * refused), "Save all axes", "Auto move distance" (A little, Medium, Max),
- * "Disabled with rear passengers" and "Return even if the seat was moved".
+ * and "Disabled with rear passengers".
  * Every row sets that seat's own value: the driver's top-level easyExit
  * fields, the passenger's nested in "passenger". The rows that don't apply
  * to the chosen exit mode are hidden.
@@ -34,7 +34,7 @@
  * settings with choices are drop-downs at full width and value lists at half
  * width, which the HMI opens in place; the app drives both the same way.
  * At half width the rows have short labels ("Save as exit position", "Not with
- * rear passengers", "Return even if moved", "Roller for volume"), a status row
+ * rear passengers", "Roller for volume"), a status row
  * shows a short word after its "·" ("Easy exit · Out"), and each row's pane
  * shows its live text (what the status means, the restart texts, what is
  * saved) above its help; the lines under rows stay hidden. The app knows its
@@ -55,7 +55,7 @@ const logging = require('oap-sdk/src/logging/logging');
 const { BackendClient } = require('./backend_client.js');
 const filelog = require('./filelog.js');
 const { HELP, LONG_LABELS, paneText, withStatus, rollerView, masterView, accelView, doubleStepsView, pressMutesView, easyExitView,
-    passengerEasyExitView, rearBlockView, returnIfMovedView, exitPositionView, ACCEL_LEVELS, EXIT_MODES, MOVE_BACKS } = require('./view.js');
+    passengerEasyExitView, rearBlockView, exitPositionView, ACCEL_LEVELS, EXIT_MODES, MOVE_BACKS } = require('./view.js');
 
 const logger = logging.getSDKLogger();
 
@@ -83,10 +83,10 @@ const MAIN_HELP = { autoRollerAccel: HELP.accel, autoRollerDouble: HELP.double }
 /* each seat page's rows, and the view of its "Easy exit" row */
 const SEATS = {
     driver: { on: 'autoEeOn', mode: 'autoEeMode', save: 'autoEeSave', saved: 'autoEeSaved', all: 'autoEeAllAxes',
-        back: 'autoEeMoveBack', rear: 'autoEeRearBlock', ret: 'autoEeReturnIfMoved', view: easyExitView },
+        back: 'autoEeMoveBack', rear: 'autoEeRearBlock', view: easyExitView },
     passenger: { on: 'autoEePassenger', mode: 'autoEePassengerMode', save: 'autoEePassengerSave', saved: 'autoEePassengerSaved',
         all: 'autoEePassengerAllAxes', back: 'autoEePassengerBack', rear: 'autoEePassengerRearBlock',
-        ret: 'autoEePassengerReturnIfMoved', view: passengerEasyExitView }
+        view: passengerEasyExitView }
 };
 /* the lines under rows, shown at full width only (their text goes into a pane at half width) */
 const LINES = [MASTER_STATUS_NAME, SEATS.driver.saved, SEATS.passenger.saved];
@@ -215,7 +215,6 @@ class AutomationsApp extends OnlineApp {
             presses[s.save] = () => this._onSave(seat);
             presses[s.all] = () => this._onSeatBox(s.all, seat, 'saveAllAxes', (state) => this._exitView(state, seat).allAxes);
             presses[s.rear] = () => this._onSeatBox(s.rear, seat, 'rearBlock', (state) => rearBlockView(state, seat));
-            presses[s.ret] = () => this._onSeatBox(s.ret, seat, 'returnIfMoved', (state) => returnIfMovedView(state, seat));
         });
         const byId = {};
         Object.keys(presses).forEach((name) => {
@@ -317,7 +316,7 @@ class AutomationsApp extends OnlineApp {
         logger.info(`${name} set ${!view.checked} (id ${id})`);
     }
 
-    /* A seat's checkbox for one easyExit field (saveAllAxes, rearBlock, returnIfMoved): sets that seat's field to the opposite. */
+    /* A seat's checkbox for one easyExit field (saveAllAxes, rearBlock): sets that seat's field to the opposite. */
     _onSeatBox(name, seat, field, viewOf) {
         this._onPress(name, viewOf, (view) => {
             const fields = {};
@@ -440,8 +439,6 @@ class AutomationsApp extends OnlineApp {
         this._renderPane(s.all, HELP.allAxes);
         this._renderBox(s.rear, rearBlockView(state, seat));
         this._renderPane(s.rear, HELP.rearBlock);
-        this._renderBox(s.ret, returnIfMovedView(state, seat));
-        this._renderPane(s.ret, HELP.returnIfMoved[seat]);
     }
 
     /* A status row's text: its short label and short word at half width, its long label and long status at full width. */

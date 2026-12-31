@@ -90,11 +90,6 @@
                 <property id="3" value="3"/>
                 <property id="4" value="45"/>
             </component>
-            <component id="39" type="checkBox" widget="LT_CheckBox_1Row">
-                <property id="2" value="1"/>
-                <property id="3" value="3"/>
-                <property id="4" value="46"/>
-            </component>
         </layoutGroup>
         <layoutGroup id="350" name="ContentPreview">
             <component id="40" type="preview" widget="LT_PreviewTable_1Text"/>
@@ -103,7 +98,6 @@
             <component id="43" type="preview" widget="LT_PreviewTable_1Text"/>
             <component id="44" type="preview" widget="LT_PreviewTable_1Text"/>
             <component id="45" type="preview" widget="LT_PreviewTable_1Text"/>
-            <component id="46" type="preview" widget="LT_PreviewTable_1Text"/>
         </layoutGroup>
     </container>
     <container id="3" type="state" widget="LT_State_Regular_ContentHidden">
@@ -153,11 +147,6 @@
                 <property id="3" value="3"/>
                 <property id="4" value="65"/>
             </component>
-            <component id="59" type="checkBox" widget="LT_CheckBox_1Row">
-                <property id="2" value="1"/>
-                <property id="3" value="3"/>
-                <property id="4" value="66"/>
-            </component>
         </layoutGroup>
         <layoutGroup id="550" name="ContentPreview">
             <component id="60" type="preview" widget="LT_PreviewTable_1Text"/>
@@ -166,7 +155,6 @@
             <component id="63" type="preview" widget="LT_PreviewTable_1Text"/>
             <component id="64" type="preview" widget="LT_PreviewTable_1Text"/>
             <component id="65" type="preview" widget="LT_PreviewTable_1Text"/>
-            <component id="66" type="preview" widget="LT_PreviewTable_1Text"/>
         </layoutGroup>
     </container>
     <container id="4" type="state" widget="LT_State_Regular_ContentHidden">

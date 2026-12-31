@@ -15,8 +15,8 @@
  * doubleStepsView (checkbox: { available, checked }), pressMutesView (a
  * checkbox with a status, as rollerView);
  * easyExitView and passengerEasyExitView (each seat's "Easy exit", via
- * seatExitView and exitLive), rearBlockView and returnIfMovedView (each
- * seat's own flag, via seatFlagView), exitPositionView (a seat's exit
+ * seatExitView and exitLive), rearBlockView (each seat's own flag, via
+ * seatFlagView), exitPositionView (a seat's exit
  * position rows); withStatus (a status row's text), paneText (a pane's
  * text); HELP (each row's help), LONG_LABELS (the full-width labels).
  */
@@ -30,12 +30,6 @@ const HELP = {
     allAxes: 'Saves the backrest and seat angles in addition to fore-aft and height.',
     moveBack: 'How far the seat slides back with Automatic.',
     rearBlock: 'When on, easy exit isn\'t triggered while a rear passenger is detected.',
-    returnIfMoved: {
-        driver: '• On: the seat returns even if it was moved while in exit position.\n' +
-            '• Off: the seat doesn\'t return if it was moved while in exit position.\n• A profile change cancels it.',
-        passenger: '• On: the seat returns even if it was moved while in exit position.\n' +
-            '• Off: the seat doesn\'t return if it was moved while in exit position.'
-    },
     roller: 'Remaps the roller on the right side of the steering wheel to change the volume instead of scrolling lists.\n' +
         'Needs a head-unit restart: hold the volume knob for 30 s after enabling.',
     accel: '• Off: the same step for every click.\n• Low, Medium: fast turns take bigger steps.',
@@ -48,7 +42,6 @@ const HELP = {
 const LONG_LABELS = {
     'Save as exit position': 'Save current position as exit position',
     'Not with rear passengers': 'Disabled with rear passengers',
-    'Return even if moved': 'Return even if the seat was moved',
     'Roller for volume': 'Roller controls volume'
 };
 
@@ -288,7 +281,7 @@ function passengerEasyExitView(state) {
     return seatExitView(state, 'passenger');
 }
 
-/* A seat's own easy exit flag (rearBlock, returnIfMoved): the driver's is
+/* A seat's own easy exit flag (rearBlock): the driver's is
  * easyExit's, the passenger's easyExit.passenger's. Usable with that seat's
  * "Easy exit" row; greyed when the backend doesn't report it for that seat
  * (older), then showing the value it uses (the shared one), ticked if none.
@@ -308,11 +301,6 @@ function seatFlagView(state, key, seat) {
 /* "Disabled with rear passengers" (rearBlock) of seat 'driver' (default) or 'passenger'. -> { available, checked } */
 function rearBlockView(state, seat) {
     return seatFlagView(state, 'rearBlock', seat);
-}
-
-/* "Return even if the seat was moved" (returnIfMoved) of seat 'driver' (default) or 'passenger'. -> { available, checked } */
-function returnIfMovedView(state, seat) {
-    return seatFlagView(state, 'returnIfMoved', seat);
 }
 
 /* A row with its status after it, as a full-width page shows it: "Easy exit · Ready", or the label alone. */
@@ -365,4 +353,4 @@ function exitPositionView(state, saveError, seat) {
     };
 }
 
-module.exports = { HELP, LONG_LABELS, paneText, withStatus, returnIfMovedView, rearBlockView, exitPositionView, EXIT_MODES, MOVE_BACKS, NO_EXIT_POSITION, easyExitView, passengerEasyExitView, EASY_EXIT_TEXT, NEEDS_NEWER_SERVICE, rollerView, masterView, accelView, doubleStepsView, pressMutesView, ACCEL_LEVELS, STATUS_TEXT, NO_SERVICE, MASTER_OFF_STILL_LOADED, MASTER_ON_NOT_LOADED };
+module.exports = { HELP, LONG_LABELS, paneText, withStatus, rearBlockView, exitPositionView, EXIT_MODES, MOVE_BACKS, NO_EXIT_POSITION, easyExitView, passengerEasyExitView, EASY_EXIT_TEXT, NEEDS_NEWER_SERVICE, rollerView, masterView, accelView, doubleStepsView, pressMutesView, ACCEL_LEVELS, STATUS_TEXT, NO_SERVICE, MASTER_OFF_STILL_LOADED, MASTER_ON_NOT_LOADED };

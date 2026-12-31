@@ -22,7 +22,7 @@
 // behind another's is stopped early by that wait.
 //
 // API (ctx: the core's step context, { now, out, log(text) }; link: lib/easy-exit/link.js state):
-//   start(link, ctx, targets, overrides, learned, only, seat) -> motion state
+//   start(link, ctx, targets, overrides, learned, seat) -> motion state
 //       targets: { SLV: { by: -200 } | { to: 33000, noForward: true }, SHV: { to: 32500 }, ... }; noForward: the
 //       axis is left alone where reaching the target would move it forward (plus). learned: what an earlier result
 //       gave (its `learned`), or null. seat: 'driver' (default) or 'passenger' (its module unit and request tag)
@@ -30,16 +30,18 @@
 //   tick(m, link, ctx) -> null | result
 //   abort(m, link, ctx, why)        stop now; the result follows as for any move (aborted), in every phase: also
 //                                   after the move has failed or its motors have stopped
-//   seatSwitch(m, link, ctx, why)   the seat switch: stop as abort() does, with switched set (no learning, no failure)
+//   seatSwitch(m, link, ctx, why, folded)   the seat switch: stop as abort() does, with switched set (no learning,
+//                                   no failure); folded: a backrest fold rather than the switch
 //   holdRearward(m, link, ctx)      no rearward fore-aft drive for the rest of the move (STOP if it runs)
 //   wakeAt(m) -> ms | Infinity
 //   ctx.mayRearward() is asked before every rearward fore-aft job: false holds the axis
-//   only: { at: { axis: [counts...] }, counts } | null: after the first read, an axis further than counts from all
-//       its values ends the move before any motor runs (result notAt)
-// result: { ok, why, aborted, switched, notAt, held, from: { axis: counts }, pos: { axis: counts }, learned }
+// result: { ok, why, aborted, switched, folded, reached, held, from: { axis: counts }, pos: { axis: counts }, learned }
 //   from: every target axis as read before the move (none if never read); pos: as read after it. aborted: stopped
-//   on purpose (abort, in any phase; ok as well when the move had already finished its motors); switched: stopped because the seat moved by itself (the seat switch, or a fold: why says which); held: axes left short
-//   because a rearward drive wasn't allowed; notAt: the axis that wasn't where `only` said.
+//   on purpose (abort, in any phase; ok as well when the move had already finished its motors); switched: stopped
+//   because the seat moved by itself (the seat switch, or a fold); folded: a fold (heard, or the seat driving
+//   forward by itself); reached: every axis got its STOP
+//   for reaching its target, or needed no move (a STOP for a hold, a deadline, a stall, a failure or an abort is not
+//   one); held: axes left short because a rearward drive wasn't allowed.
 'use strict';
 
 const P = require('./protocol');
@@ -89,15 +91,15 @@ function kindOf(req) {
 }
 function axisOf(req) { return P.AXES[req[3]]; }
 
-function start(link, ctx, targets, overrides, learned, only, seat) {
+function start(link, ctx, targets, overrides, learned, seat) {
   const seatName = seat === 'passenger' ? 'passenger' : 'driver';
-  const m = { cfg: overrides || null, only: only || null, learned: JSON.parse(JSON.stringify(learned || {})), phase: 'session', axes: {},
+  const m = { cfg: overrides || null, learned: JSON.parse(JSON.stringify(learned || {})), phase: 'session', axes: {},
     seen: {}, seat: seatName, unit: P.SEAT_UNIT[seatName], tag: 'motion:' + seatName,
     order: P.AXES.filter((a) => targets[a]), startedAt: ctx.now, deadline: null, endBy: null, failed: null, rtt: null,
     busy: null, last: null, settleUntil: null };
   m.order.forEach((a) => {
     const t = targets[a];
-    m.axes[a] = { by: t.by, to: t.to, noForward: !!t.noForward, from: null, pos: null, dir: 0, st: 'wait',
+    m.axes[a] = { by: t.by, to: t.to, noForward: !!t.noForward, from: null, pos: null, dir: 0, st: 'wait', reached: false,
       startAt: null, firstJobAt: null, lastJobAt: null, stopAt: null, stopSentAt: null, stops: 0, endStop: false,
       confirmAt: null, confirmPos: null, confirmNextAt: null, best: undefined, reversed: 0, hist: [] };
   });
@@ -116,8 +118,8 @@ function send(m, link, ctx, req) {
 }
 
 function result(m) {
-  const r = { ok: !m.failed, why: m.failed || '', aborted: !!m.aborted, switched: !!m.switched, notAt: m.notAt || null, from: {}, pos: {}, held: [],
-    learned: m.learned };
+  const r = { ok: !m.failed, why: m.failed || '', aborted: !!m.aborted, switched: !!m.switched,
+    folded: !!m.folded, reached: m.order.every((a) => m.axes[a].reached), from: {}, pos: {}, held: [], learned: m.learned };
   m.order.forEach((a) => {
     const x = m.axes[a];
     if (x.from !== null) r.from[a] = x.from;
@@ -205,9 +207,10 @@ function planFromJob(m, ctx, axis) {
 
 // The STOP: urgent in the helper protocol, but link.js sends it one at a time (waiting for the answer in flight)
 // and resends it itself when unanswered; motion waits for the answer, confirms it stopped with position reads and
-// stops again if the seat still moves.
-function sendStop(m, link, ctx, axis) {
+// stops again if the seat still moves. target: the STOP planned for reaching the axis' target.
+function sendStop(m, link, ctx, axis, target) {
   const x = m.axes[axis];
+  if (target) x.reached = true;
   x.st = 'stopping';
   x.stops++;
   x.stopAt = null;
@@ -280,7 +283,7 @@ function plan(m, link, ctx) {
   }).sort((p, q) => p.at - q.at);
   order.forEach((o) => {
     const at = o.at - queueWait(m, ctx, Math.max(ctx.now, o.at));
-    if (at <= ctx.now) sendStop(m, link, ctx, o.a);
+    if (at <= ctx.now) sendStop(m, link, ctx, o.a, true);
     else if ((ctx.otherMoving && ctx.otherMoving()) || at < ctx.now + 2 * r + 50) o.x.stopAt = Math.round(at);
     else o.x.stopAt = null;   // with both seats sharing the gateway the next read may come later: always planned
   });
@@ -486,6 +489,7 @@ function stopMovedByItself(m, link, ctx, axis, pos) {
   m.switched = true;
   if (axis === 'SLV' && pos > from) {
     m.byItself = true;
+    m.folded = true;
     ctx.log('move: SLV ' + from + ' -> ' + pos + ': the seat moved by itself (a backrest fold?): stop');
     abort(m, link, ctx, 'the seat moved by itself');
     return;
@@ -587,21 +591,11 @@ function onAnswer(m, link, ctx, a) {
 function begin(m, link, ctx) {
   const c = cfg(m);
   let worst = 0;
-  const moved = m.only && Object.keys(m.only.at).filter((a) => m.axes[a] && m.axes[a].pos !== null &&
-    m.only.at[a].every((v) => Math.abs(m.axes[a].pos - v) > m.only.counts))[0];
-  if (moved) {
-    ctx.log('move: ' + moved + ' at ' + m.axes[moved].pos + ', not at ' + m.only.at[moved].join(' or ') + ': not moved');
-    m.order.forEach((a) => { m.axes[a].from = m.axes[a].pos; m.axes[a].st = 'done'; });
-    m.notAt = moved;
-    m.endBy = ctx.now + c.endMs;
-    close(m, link, ctx);
-    return;
-  }
   m.order.forEach((a) => {
     const x = m.axes[a];
     x.from = x.pos;
     if (x.to === undefined || x.to === null) x.to = x.from + x.by;
-    if (Math.abs(x.to - x.pos) <= c.tolerance) { x.st = 'done'; return; }
+    if (Math.abs(x.to - x.pos) <= c.tolerance) { x.st = 'done'; x.reached = true; return; }
     x.dir = x.to > x.pos ? P.PLUS : P.MINUS;
     x.best = x.from;
     if (x.noForward && x.dir === P.PLUS) {
@@ -641,7 +635,7 @@ function onStopAnswer(m, link, ctx, a) {
 function tick(m, link, ctx) {
   if (ctx.now >= m.endBy) return expire(m, link, ctx);
   if (m.phase !== 'run') return null;
-  running(m).forEach((a) => { if (m.axes[a].stopAt !== null && ctx.now >= m.axes[a].stopAt) sendStop(m, link, ctx, a); });
+  running(m).forEach((a) => { if (m.axes[a].stopAt !== null && ctx.now >= m.axes[a].stopAt) sendStop(m, link, ctx, a, true); });
   if (m.deadline !== null && ctx.now >= m.deadline && running(m).length) {
     fail(m, link, ctx, 'deadline: ' + running(m).map((a) => a + ' at ' + m.axes[a].pos + ', target ' + m.axes[a].to).join('; '));
   }
@@ -669,9 +663,10 @@ function expire(m, link, ctx) {
 // The seat switch seen from the car's signal: stop at once as abort() does, with switched set, so nothing is
 // learned from it and the core's result is the same as the position-detected seat switch (also after a failed
 // move's STOPs: abort marks it aborted, so no retry and no Fault count).
-function seatSwitch(m, link, ctx, why) {
+function seatSwitch(m, link, ctx, why, folded) {
   if (m.aborted) return;
   m.switched = true;
+  if (folded) m.folded = true;
   abort(m, link, ctx, why || 'seat switch');
 }
 

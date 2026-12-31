@@ -52,9 +52,9 @@ const EXAMPLE_STATE = {
         pressMutes: false, pressSupported: true },
     easyExit: {
         enabled: true, status: 'ready', detail: '', exitMode: 'fixed', moveBack: 'medium', saveAllAxes: false,
-        exitPosition: { SLV: 32800, SHV: 32500 }, rearBlock: true, returnIfMoved: true, shadow: true,
+        exitPosition: { SLV: 32800, SHV: 32500 }, rearBlock: true, shadow: true,
         passenger: { enabled: false, status: 'off', detail: '', exitMode: 'automatic', moveBack: 'medium', saveAllAxes: false, exitPosition: null,
-            rearBlock: true, returnIfMoved: true }
+            rearBlock: true }
     }
 };
 
