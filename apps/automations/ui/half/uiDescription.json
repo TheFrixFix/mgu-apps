@@ -482,47 +482,12 @@
             }
           ]
         },
-        "39": {
-          "type": "checkBox",
-          "name": "autoEeReturnIfMoved",
-          "properties": {
-            "Preview": {
-              "value": 46,
-              "type": "UInt"
-            },
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 3,
-              "type": "UInt"
-            },
-            "Enabled": {
-              "value": 0,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "Return even if moved",
-                "type": "Text"
-              },
-              "eParam_RowSelected": {
-                "value": true,
-                "type": "Bool"
-              }
-            }
-          ]
-        },
         "40": { "type": "preview", "name": "autoEeOnPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
         "41": { "type": "preview", "name": "autoEeModePane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
         "42": { "type": "preview", "name": "autoEeSavePane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
         "43": { "type": "preview", "name": "autoEeAllAxesPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
         "44": { "type": "preview", "name": "autoEeMoveBackPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
-        "45": { "type": "preview", "name": "autoEeRearBlockPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
-        "46": { "type": "preview", "name": "autoEeReturnIfMovedPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] }
+        "45": { "type": "preview", "name": "autoEeRearBlockPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] }
       }
     },
     "3": {
@@ -847,47 +812,12 @@
             }
           ]
         },
-        "59": {
-          "type": "checkBox",
-          "name": "autoEePassengerReturnIfMoved",
-          "properties": {
-            "Preview": {
-              "value": 66,
-              "type": "UInt"
-            },
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 3,
-              "type": "UInt"
-            },
-            "Enabled": {
-              "value": 0,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "Return even if moved",
-                "type": "Text"
-              },
-              "eParam_RowSelected": {
-                "value": true,
-                "type": "Bool"
-              }
-            }
-          ]
-        },
         "60": { "type": "preview", "name": "autoEePassengerPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
         "61": { "type": "preview", "name": "autoEePassengerModePane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
         "62": { "type": "preview", "name": "autoEePassengerSavePane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
         "63": { "type": "preview", "name": "autoEePassengerAllAxesPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
         "64": { "type": "preview", "name": "autoEePassengerBackPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
-        "65": { "type": "preview", "name": "autoEePassengerRearBlockPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] },
-        "66": { "type": "preview", "name": "autoEePassengerReturnIfMovedPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] }
+        "65": { "type": "preview", "name": "autoEePassengerRearBlockPane", "rows": [{ "Description": { "value": "", "type": "Text" } }] }
       }
     },
     "4": {

@@ -819,7 +819,7 @@ const INVARIANTS = [
   {
     // the published detail 'buckle again' on status 'out' is shown exactly while that seat's
     // conditions all hold: Out with no other detail (not off/master-off/comfort/fault, no door wait, rear-passenger
-    // block, waiting rearward rest, return event waiting for the seat module or the driver's out position check), its
+    // block, waiting rearward rest, return event waiting for the seat module, or a position read of the seat), its
     // own belt heard as exactly 1, its own
     // door heard shut, standing; the driver's also with the car on (a remote start does not hide it), the
     // passenger's with no car-on condition.
@@ -834,14 +834,14 @@ const INVARIANTS = [
         const belt = seat === 'driver' ? car.beltDR : car.beltPS;
         const door = seat === 'driver' ? car.doorDR : car.doorPS;
         const carOn = seat === 'driver' ? (car.cond === READY || car.cond === DRIVING) : true;
-        const checking = seat === 'driver' && !!r.state.outCheck;   // plain Out until the out position read answers
+        const checking = !!d.outCheck;   // plain Out until a position read of the seat (start, or its switch) answers
         const expected = st.status === 'out' && d.phase === 'out' && !d.doorWait && !d.moduleWait && !d.blocked &&
           !d.resume && !checking && belt === 1 && door === 'shut' && carOn && standing;
         assert.strictEqual(st.detail === 'buckle again', expected, seat + ' at ' + now + ': status ' + st.status +
           (st.detail ? ': ' + st.detail : '') + ', phase ' + d.phase + ', belt ' + belt + ', door ' + door +
           ', cond ' + car.cond + ', remote ' + car.remoteStart + ', standing ' + standing + ', automatic ' +
           r.state.automatic + ', doorWait ' + d.doorWait + ', blocked ' + JSON.stringify(d.blocked) + ', resume ' + d.resume +
-          (seat === 'driver' ? ', outCheck ' + JSON.stringify(r.state.outCheck) : ''));
+          ', outCheck ' + JSON.stringify(d.outCheck));
         if (st.detail === 'buckle again') {
           if (seat === 'driver') run.buckleAgainDR++;
           else run.buckleAgainPS++;
@@ -980,8 +980,9 @@ function stopEvent(run, input, before, seat) {
     if (seat === 'passenger' && msg.key === P.EV.belt && b.length >= 7 && (b[3] & 3) === 1 && before.car.beltPS !== 1) {
       return 'the passenger buckling';
     }
+    // from 0, or through unknown values (a late buckle), as for the passenger
     if (seat === 'driver' && before.exitOnUnbuckling && msg.key === P.EV.belt && b.length >= 7 && (b[2] & 3) === 1 &&
-      before.car.beltDR === 0) return 'the driver buckling';
+      before.car.beltDR !== 1) return 'the driver buckling';
   }
   if (bs.phase === 'returning' && msg.key === P.EV.door && b.length >= 3) {
     const open = seat === 'driver' ? b[2] === 1 : b[3] === 1;
@@ -1055,9 +1056,6 @@ function makeRun(seed) {
   // each seat's rear passenger block: on (the default, unset) in most runs, off in some
   if (rand() < 0.2) driverExit.rearBlock = false;
   if (rand() < 0.2) passengerExit.rearBlock = false;
-  // each seat's "Return even if the seat was moved": on (the default, unset) in most runs, off in some
-  if (rand() < 0.3) driverExit.returnIfMoved = false;
-  if (rand() < 0.3) passengerExit.returnIfMoved = false;
   const exit = Object.assign({}, driverExit, { passenger: passengerExit });
   car.beltRL = rand() < 0.15 ? 1 : 0;
   // the active driver profile number: heard from the start in most runs, unheard (null) until a change in some

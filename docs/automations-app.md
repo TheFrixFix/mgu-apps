@@ -10,7 +10,7 @@ Each is a half-width list with a help pane on the right, like the car's own sett
   Off stops every automation at once, without uninstalling (the loaded HMI hook then passes everything on, so the car is stock right away; removing the hook in the Store takes it out of the HMI); the features keep their own settings.
   Under it, one row per page: "Driver seat", "Passenger seat", "Steering wheel".
 - **Driver seat** and **Passenger seat**, under an *Easy exit* header (0.2.0 with service 0.2.0; the passenger seat 0.3.0 with service 0.3.0): the driver's seat moves back when the car is switched off, or when the driver unbuckles and opens the door in P (service 0.4.4), and returns when the driver is back, and the passenger seat (off by default) moves back when the passenger unbuckles while standing and returns on a new buckle with the passenger door shut.
-  Each page has that seat's "Easy exit" on/off row with its status in the row, its exit position (Fixed or Automatic), "Not with rear passengers" and "Return even if moved"; nothing is shared between the two pages (each seat's own rear block and return-if-moved need service 0.4.0).
+  Each page has that seat's "Easy exit" on/off row with its status in the row, its exit position (Fixed or Automatic) and "Not with rear passengers"; nothing is shared between the two pages (each seat's own rear block needs service 0.4.0).
 - **Steering wheel**, under a *Roller remap* header: "Roller for volume" turns the roller-to-volume remap on or off; "Volume acceleration" is a list of choices, Off / Low / Medium (default): how much a fast roller spin multiplies the volume steps (a slow click is always one step); "Double volume steps" (off by default) makes every click two steps, with less acceleration on top; "Roller press mutes" (off by default) makes a short press of the roller mute and unmute like the volume knob's.
   Medium is the level picked on the car at visit 5 (then called Low); Low is gentler.
   There is no High (0.1.6, with service 0.1.2).
@@ -30,7 +30,7 @@ The work is done by the backend tool `automations` (`tools/automations/`), reach
 | `src/filelog.js` | the log readable on the car (below) |
 | `src/app.js` | OnlineApp glue: finds the widgets, maps the entry point, an entry row → its page (`ENTRIES`), checkbox press → `set` (the passenger seat's rows nest `passenger`; both seats' rows in one table, `SEATS`), a choice picked → `set …`, state → widgets |
 | `src/backend_client.js` | socket client, newline JSON, reconnect every 2 s |
-| `src/view.js` | state → `{available, checked, status, short, live}` for the master switch, the roller, easy exit and the passenger seat (`passengerEasyExitView`), `{available, selected}` for the acceleration's choices, and the per-seat exit position rows (`exitPositionView(state, saveError, seat)`), each seat's rear block and return-if-moved (`rearBlockView`, `returnIfMovedView`), a status row's text (`withStatus`) and a pane's text (`paneText`); each row's help (`HELP`) and the full-width labels (`LONG_LABELS`) (pure) |
+| `src/view.js` | state → `{available, checked, status, short, live}` for the master switch, the roller, easy exit and the passenger seat (`passengerEasyExitView`), `{available, selected}` for the acceleration's choices, and the per-seat exit position rows (`exitPositionView(state, saveError, seat)`), each seat's rear block (`rearBlockView`), a status row's text (`withStatus`) and a pane's text (`paneText`); each row's help (`HELP`) and the full-width labels (`LONG_LABELS`) (pure) |
 | `tools/build.js` | packs `dist/luca_automations@<v>.src.tgz`; with `--sdk <donor>` also the linked OAP tgz; with `--layout full` the full-width pages |
 | `tools/layout.js` | the full-width description made from the half-width one (`fullWidth`), for the package (`--write`; `--check` compares), the build, the test, `render.js` and `preview.js`; `SHIPPED` names the layout the package holds |
 | `tools/vendor/` | `oap_link.js`, `oap_pack.js` vendored unchanged from robertnisipeanu/idrive-apps (GPL-3.0-or-later) |
@@ -59,7 +59,7 @@ The half-width description:
 - The main page's entry rows ("Driver seat", "Passenger seat", "Steering wheel") have no preview of their own: their property 4 names the page they open (2, 3 and 4), so while one has focus the pane shows that page, as BMW's own apps do (the HMI's state preview).
   A previewed page must be a child of the page that shows it, as these are (property 9).
   The car shows the page there; on its own settings pages that is the page at full size, a little greyer, without the list's panel and cut at the screen's foot.
-- The rows have short labels: "Save as exit position", "Not with rear passengers", "Return even if moved", "Roller for volume".
+- The rows have short labels: "Save as exit position", "Not with rear passengers", "Roller for volume".
   Entry rows show no ›.
 - A status row shows a short word after its "·" ("Easy exit · Out", "Roller for volume · Restart"); the pane says what it means and what to do.
 - Each pane shows the row's live text, if it has one, above the row's fixed help (`HELP` in `src/view.js`), one text with a line per `\n`.
@@ -69,7 +69,7 @@ The half-width description:
 - The app writes a pane's text with `setValue(0, 'Description', text, 'Text')` on the preview.
 
 The full-width pages, which 0.4.2 shipped, are the way back; `node tools/build.js --layout full` builds them.
-`tools/layout.js` makes the full-width pages from the half-width description, so they have no rows of their own: each state becomes `LT_State_Wide`, the pane and every row's preview go, a value list becomes a drop-down (`LT_DropDownMenu_1Row_2Col3070`), and the long labels of 0.4.0 come back ("Save current position as exit position", "Disabled with rear passengers", "Return even if the seat was moved", "Roller controls volume").
+`tools/layout.js` makes the full-width pages from the half-width description, so they have no rows of their own: each state becomes `LT_State_Wide`, the pane and every row's preview go, a value list becomes a drop-down (`LT_DropDownMenu_1Row_2Col3070`), and the long labels of 0.4.0 come back ("Save current position as exit position", "Disabled with rear passengers", "Roller controls volume").
 There a status row shows the long status in the row ("Easy exit · Out, returns when the door shuts"), the lines under rows show, and there is no help.
 The app finds its layout at the start by whether the description has the panes (`autoMasterPane`).
 `node tools/layout.js --write` writes the shipped layout into the package after a change to `ui/half/`; `tools/test.js` fails while the package differs.
@@ -193,13 +193,14 @@ The oap-sdk gives a value list and a drop-down no `setVisible`, so the app write
 
 Picks and presses send `{"cmd":"set","id":n,"feature":"easyExit","exitMode"|"moveBack"|"saveAllAxes":…}` for the driver and the same fields nested in `"passenger": {…}` for the passenger; a pick on a greyed row sends nothing and the backend's value is written back.
 
-Last, "Not with rear passengers" (`rearBlock`: rear-left blocks the driver, rear-right the passenger; "Disabled with rear passengers" at full width) and "Return even if moved" (`returnIfMoved`; "Return even if the seat was moved"), two checkboxes, each that seat's own (the passenger's "Return even if moved" has its own help): a press sends `{"cmd":"set","id":n,"feature":"easyExit","rearBlock"|"returnIfMoved":<the opposite>}` for the driver, nested as `"passenger":{"rearBlock"|"returnIfMoved":…}` for the passenger.
+Last, "Not with rear passengers" (`rearBlock`: rear-left blocks the driver, rear-right the passenger; "Disabled with rear passengers" at full width), a checkbox, that seat's own: a press sends `{"cmd":"set","id":n,"feature":"easyExit","rearBlock":<the opposite>}` for the driver, nested as `"passenger":{"rearBlock":…}` for the passenger.
+App 0.4.7 dropped the "Return even if moved" row; an older service keeps the value it last saved.
 
-| Backend (for that seat) | Each of the two rows |
+| Backend (for that seat) | The row |
 |---|---|
 | that seat's "Easy exit" greyed (no state, master off, an older backend) | greyed, showing the kept value |
-| the driver's without top-level `rearBlock` / `returnIfMoved` (older) | greyed, ticked (the default) |
-| the passenger's without `easyExit.passenger.rearBlock` / `returnIfMoved` (a service before 0.4.0, which uses the shared top-level value for both seats) | greyed, showing the top-level value |
+| the driver's without top-level `rearBlock` (older) | greyed, ticked (the default) |
+| the passenger's without `easyExit.passenger.rearBlock` (a service before 0.4.0, which uses the shared top-level value for both seats) | greyed, showing the top-level value |
 | reported | usable, the backend's value |
 
 ### Steering wheel page

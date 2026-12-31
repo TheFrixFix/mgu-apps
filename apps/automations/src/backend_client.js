@@ -75,7 +75,7 @@ class BackendClient extends EventEmitter {
     }
 
     /* Sends {"cmd":"set","feature":"easyExit",...fields} (exitMode, moveBack, saveAllAxes, rearBlock,
-     * returnIfMoved, or passenger: { enabled, exitMode, moveBack, saveAllAxes }); its id, or null. */
+     * or passenger: { enabled, exitMode, moveBack, saveAllAxes, rearBlock }); its id, or null. */
     setEasyExit(fields) {
         return this._send(Object.assign({ cmd: 'set', id: this._nextId++, feature: 'easyExit' }, fields));
     }

@@ -4,6 +4,15 @@
 What changed in the Automations app, its service and its roller hook, one entry per change, newest first, under the date it was merged.
 An entry's `Parts:` line names each part it changed and the version that first has it; `scripts/bump.js` fills the versions in ([docs/releasing.md](../docs/releasing.md)).
 
+## 2026-12-30
+
+### A seat adjusted while out stays where it was put
+Parts: service 0.4.12, app 0.4.7
+Service (works with apps 0.3.0 to 0.4.7): a seat moved with its own switch, or the driver's memory 1 or 2, while it is in its exit position is ready from where it was put, with no return, and the next exit moves it back from there; a touch that doesn't move it keeps it out.
+The seat switch or a memory button pressed during a return ends it where the seat is.
+A front backrest folded during a return counts as a finished return once the seat had reached its place.
+The app's seat pages no longer have "Return even if moved"; the service ignores the setting from an older app or settings file.
+
 ## 2026-12-29
 
 ### The roller guard's log lines are kept in a file
